@@ -120,6 +120,10 @@ likely to break, with the reason.
      `com.padzy.autocoach` listed under *Client IDs*. The native flow uses
      `signInWithIdToken`, so a Services ID and generated client secret are **only** needed if a
      web OAuth flow is added later — not for the iOS app.
+   - **Checked 2026-12-01 (#86):** the Apple provider is **on** in project `mzvpuuadfyspnkospztm`
+     (`GET /auth/v1/settings` → `external.apple: true`). Still unconfirmed: that
+     `com.padzy.autocoach` is in its *Client IDs* (only visible in the dashboard) and the App ID
+     capability (Apple Developer portal). The code needs no change; only a device run proves it.
 2. **App Group / Keychain access group are declared but inert on this build.** `DEVELOPMENT_TEAM`
    is unset, so the entitlement is stripped and the container falls back to local storage. Chosen
    identifiers — `group.com.padzy.autocoach` and `$(AppIdentifierPrefix)com.padzy.autocoach` —
