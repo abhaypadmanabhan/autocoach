@@ -9,8 +9,10 @@ import Supabase
 ///   email confirmation (#88), so `signUp` returns a user and no session. The
 ///   app registers no URL scheme, so the link opens the web app and never returns
 ///   a session here. The screen therefore resolves itself: once the link is
-///   clicked, Continue signs in with the address and password it still holds.
-///   It echoes the address in mono, offers Resend, and always leaves a way out.
+///   clicked, Continue signs in with the address and password frozen at
+///   submission (``PendingSignup``). It echoes the address in mono, shows the
+///   three-step handoff, offers Resend, and always leaves a way out, except
+///   while a sign-in is in flight.
 /// - **duplicate account** — Supabase hides this behind an empty `identities`
 ///   array (see `AuthStore.signUp`). Surfacing "Sign in instead" turns a dead end
 ///   into the one-tap route the user actually wanted.
@@ -28,9 +30,8 @@ struct SignupView: View {
     @State private var submitting = false
     @State private var duplicate = false
     @State private var failure: String?
-    @State private var pendingAddress: String = ""
+    @State private var confirmation: SignupConfirmation?
     @State private var resendState: ResendState = .idle
-    @State private var continueState: ContinueState = .idle
     @FocusState private var focused: Field?
 
     private enum Field { case email, password }
@@ -39,11 +40,12 @@ struct SignupView: View {
         case idle, sending, sent, throttled, failed(String)
     }
 
-    private enum ContinueState: Equatable {
-        case idle, checking, notConfirmed, failed(String)
-    }
-
     private var isValid: Bool { AuthValidation.isValidSignup(email: email, password: password) }
+
+    /// A signup or a post-confirmation sign-in is in flight. Leaving now would let
+    /// a late response sign in an account the user walked away from, so every exit
+    /// (system back, swipe-back, the in-screen links) is held until it returns.
+    private var isBusy: Bool { submitting || confirmation?.isChecking == true }
 
     var body: some View {
         ScrollView {
@@ -59,6 +61,8 @@ struct SignupView: View {
         }
         .scrollContentBackground(.hidden)
         .background(GroundBackground())
+        // Hiding the back button also disables the swipe-back gesture.
+        .navigationBarBackButtonHidden(isBusy)
         .onAppear { if phase == .form { focused = .email } }
     }
 
@@ -123,6 +127,7 @@ struct SignupView: View {
                     .foregroundStyle(ACXColor.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
+            .disabled(isBusy)
             .padding(.top, 12)
         }
     }
@@ -152,7 +157,7 @@ struct SignupView: View {
                    subtitle: "We sent a confirmation link to:")
                 .padding(.bottom, 24)
 
-            Text(pendingAddress)
+            Text(confirmation?.pending.email ?? "")
                 .font(ACXFont.monoBold(16))
                 .foregroundStyle(ACXColor.ink)
                 .textSelection(.enabled)
@@ -160,14 +165,11 @@ struct SignupView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(Rectangle().stroke(ACXColor.surface, lineWidth: 1))
 
-            Text("Open the link in that email, then come back here and tap Continue.")
-                .font(ACXFont.body(15))
-                .foregroundStyle(ACXColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 20)
+            ConfirmationSteps()
+                .padding(.top, 24)
 
             continueRow
-                .padding(.top, 28)
+                .padding(.top, 24)
 
             resendRow
                 .padding(.top, 28)
@@ -176,15 +178,17 @@ struct SignupView: View {
                 .padding(.top, 28)
 
             // The escape hatch. Without it this screen is a trap for anyone who
-            // mistyped their address or already had an account.
+            // mistyped their address or already had an account. Held while a
+            // sign-in is in flight (see `isBusy`).
             VStack(alignment: .leading, spacing: 8) {
                 Button("Use a different email") {
                     phase = .form
+                    confirmation = nil
                     resendState = .idle
-                    continueState = .idle
                     focused = .email
                 }
                 .buttonStyle(GhostButtonStyle())
+                .disabled(isBusy)
 
                 Button(action: onSignIn) {
                     Text("← BACK TO SIGN IN")
@@ -193,6 +197,7 @@ struct SignupView: View {
                         .foregroundStyle(ACXColor.ink)
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .disabled(isBusy)
             }
             .padding(.top, 20)
         }
@@ -200,16 +205,17 @@ struct SignupView: View {
 
     /// The one primary action: resolves the screen once the link is clicked.
     private var continueRow: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let state = confirmation?.state ?? .idle
+        return VStack(alignment: .leading, spacing: 12) {
             Button {
                 Task { await continueAfterConfirming() }
             } label: {
-                Text(continueState == .checking ? "Checking…" : "I've confirmed, continue")
+                Text(state == .checking ? "Checking…" : "I've confirmed, continue")
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(continueState == .checking)
+            .disabled(state == .checking)
 
-            switch continueState {
+            switch state {
             case .idle, .checking:
                 EmptyView()
             case .notConfirmed:
@@ -279,16 +285,16 @@ struct SignupView: View {
         submitting = true
         duplicate = false
         failure = nil
-        let address = AuthValidation.normalized(email)
+        // Freeze what is submitted: the fields stay editable while the request runs.
+        let pending = PendingSignup(email: AuthValidation.normalized(email), password: password)
 
-        switch await auth.signUp(email: address, password: password) {
+        switch await auth.signUp(email: pending.email, password: pending.password) {
         case .signedIn:
             // `AuthStore.state` flipped; the root router takes it from here.
             break
         case .confirmationRequired:
-            pendingAddress = address
+            confirmation = SignupConfirmation(pending: pending)
             resendState = .idle
-            continueState = .idle
             phase = .checkInbox
         case .duplicateAccount:
             duplicate = true
@@ -299,27 +305,85 @@ struct SignupView: View {
     }
 
     private func continueAfterConfirming() async {
-        guard continueState != .checking else { return }
-        continueState = .checking
-        switch await auth.signInAfterConfirmation(email: pendingAddress, password: password) {
-        case .signedIn:
-            // `AuthStore.state` flipped; the root router takes it to onboarding.
-            continueState = .idle
-        case .notConfirmedYet:
-            continueState = .notConfirmed
-        case .failed(let message):
-            continueState = .failed(message)
+        await confirmation?.continueAfterConfirming { email, password in
+            await auth.signInAfterConfirmation(email: email, password: password)
         }
     }
 
     private func resend() async {
         guard resendState != .sending else { return }
+        guard let address = confirmation?.pending.email else { return }
         resendState = .sending
-        switch await auth.resendConfirmation(email: pendingAddress) {
+        switch await auth.resendConfirmation(email: address) {
         case .sent:        resendState = .sent
         case .rateLimited: resendState = .throttled
         case .failed(let message): resendState = .failed(message)
         }
+    }
+}
+
+/// The email handoff as one joined sequence: what is done, what to do now, what
+/// comes after. The line between the marks makes it read as one path, and the
+/// count says how far along it is.
+private struct ConfirmationSteps: View {
+    private static let steps: [(label: String, done: Bool)] = [
+        ("Account created", true),
+        ("Open the link in the email we sent", false),
+        ("Come back here and tap Continue", false),
+    ]
+    private static let doneCount = steps.filter(\.done).count
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Finish signing up")
+                    .font(ACXFont.bodyMedium(15))
+                    .foregroundStyle(ACXColor.muted)
+                Spacer(minLength: 8)
+                Text("\(Self.doneCount)/\(Self.steps.count)")
+                    .font(ACXFont.monoBold(13))
+                    .monospacedDigit()
+                    .foregroundStyle(ACXColor.ink)
+            }
+            .padding(.bottom, 12)
+
+            ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
+                row(step, isLast: index == Self.steps.count - 1)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "Finish signing up, \(Self.doneCount) of \(Self.steps.count) done. "
+            + Self.steps.enumerated()
+                .map { "Step \($0.offset + 1), \($0.element.label), \($0.element.done ? "done" : "not done yet")." }
+                .joined(separator: " "))
+    }
+
+    private func row(_ step: (label: String, done: Bool), isLast: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            // Mark plus the connector down to the next mark.
+            VStack(spacing: 0) {
+                StatusMark(step.done ? .ready : .pending)
+                    .padding(.top, 6)
+                if !isLast {
+                    Rectangle()
+                        .fill(ACXColor.ink)
+                        .frame(width: 1)
+                        .frame(maxHeight: .infinity)
+                        .padding(.top, 4)
+                }
+            }
+            .frame(width: 8)
+
+            Text(step.label)
+                .font(ACXFont.body(15))
+                .foregroundStyle(step.done ? ACXColor.muted : ACXColor.ink)
+                .strikethrough(step.done, color: ACXColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, isLast ? 0 : 14)
+            Spacer(minLength: 0)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
