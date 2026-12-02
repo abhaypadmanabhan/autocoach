@@ -140,6 +140,10 @@ likely to break, with the reason.
      'com.padzy.autocoach'": open the project in Xcode signed in to team A47GG9FV27 and let
      automatic signing create the profile (it also adds Sign in with Apple to the App ID), then
      run *Continue with Apple* on an iPhone.
+   - **Rechecked 2026-12-02 (#86):** a paired iPhone 17 Pro Max is visible to `devicectl`, but
+     `xcodebuild -allowProvisioningUpdates` for it fails with "No Accounts": Xcode on this Mac has
+     no Apple ID signed in, so automatic signing cannot run unattended. The simulator build signs
+     with `com.apple.developer.applesignin`, and `external.apple` is still `true`.
 3. ~~Is email confirmation ON in the Supabase project?~~ **Answered 2026-07-29: it is ON** (#88).
    The check-your-inbox state is reachable and must be tested. Duplicate-account detection still
    relies on Supabase returning an empty `identities` array — observed behaviour, not a documented
