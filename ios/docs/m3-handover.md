@@ -132,6 +132,14 @@ likely to break, with the reason.
    - **Update 2026-12-02 (#86):** `ios/project.yml` now sets `DEVELOPMENT_TEAM: A47GG9FV27` with
      automatic signing, so a device build asks for these entitlements (and Sign in with Apple's)
      instead of stripping them. They still have to exist on the App ID.
+   - **Update 2026-12-02 (#86):** the *committed* `AutoCoach.xcodeproj` still had
+     `DEVELOPMENT_TEAM = ""` (#87 never regenerated it), so opening it without `xcodegen generate`
+     stripped every entitlement, Sign in with Apple included. Fixed, and
+     `backend/tests/test_ios_signing_config.py` now fails CI if the project drifts from
+     `project.yml` again. A device build now stops only at "No profiles for
+     'com.padzy.autocoach'": open the project in Xcode signed in to team A47GG9FV27 and let
+     automatic signing create the profile (it also adds Sign in with Apple to the App ID), then
+     run *Continue with Apple* on an iPhone.
 3. ~~Is email confirmation ON in the Supabase project?~~ **Answered 2026-07-29: it is ON** (#88).
    The check-your-inbox state is reachable and must be tested. Duplicate-account detection still
    relies on Supabase returning an empty `identities` array — observed behaviour, not a documented
