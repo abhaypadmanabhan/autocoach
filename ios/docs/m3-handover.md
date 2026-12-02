@@ -41,12 +41,20 @@ likely to break, with the reason.
 
 ### Auth
 - [ ] Fresh install → Welcome renders, not Login
-- [ ] Continue with email → Signup → create a genuinely new account → lands in onboarding
-- [ ] **Email confirmation is ON** (confirmed in the Supabase dashboard 2026-07-29, #88). So
-      signup MUST show "check your inbox" with a working Resend, and a new account is not usable
-      until the link is clicked. That state is live, not dead code — test it.
-- [ ] ⚠ Signing up with an **existing** email offers "Sign in instead". Detection relies on
-      Supabase returning an empty `identities` array, which is observed behaviour, not contract.
+- [ ] **Email confirmation is ON** (#88). Dashboard 2026-07-29; re-checked live 2026-12-01:
+      `GET https://mzvpuuadfyspnkospztm.supabase.co/auth/v1/settings` with the publishable key
+      returns `"mailer_autoconfirm": false` (and `"phone_autoconfirm": false`). Re-run that one
+      request to re-check; no dashboard needed. So the check-your-inbox state is the live path.
+- [ ] Continue with email → Signup → a genuinely new address → "Confirm your email" with the
+      address echoed → Resend works → open the link (it opens the web app: the iOS app registers
+      no URL scheme, so the link cannot hand a session back) → back in the app tap
+      **I've confirmed, continue** → lands in onboarding. Tapping it before opening the link shows
+      "Not confirmed yet", never a raw error.
+- [ ] ⚠ Signing up with an **existing** email offers "Sign in instead". With both confirm-email and
+      confirm-phone on (above), Supabase returns an obfuscated user with an **empty `identities`
+      array** and sends no email (Supabase docs, Identity Linking FAQ and `signUp` reference);
+      with either off it returns `user_already_exists`. `AuthStore.signUp` maps both to "Sign in
+      instead". Not yet driven live: every confirmed account in the project is a real person's.
 - [ ] ⚠ **Sign in with Apple needs two console changes nobody has made** (see Blockers). Until
       then it will fail. This is config, not code.
 - [ ] Forgot password sends a real reset email
@@ -125,10 +133,11 @@ likely to break, with the reason.
    identifiers — `group.com.padzy.autocoach` and `$(AppIdentifierPrefix)com.padzy.autocoach` —
    need registering. Worth renaming *now* if you want different ones, before the widget and share
    extension exist.
-3. ~~Is email confirmation ON in the Supabase project?~~ **Answered 2026-07-29: it is ON** (#88).
-   The check-your-inbox state is reachable and must be tested. Duplicate-account detection still
-   relies on Supabase returning an empty `identities` array — observed behaviour, not a documented
-   contract — so re-verify it against this setting.
+3. ~~Is email confirmation ON in the Supabase project?~~ **It is ON** (#88): dashboard 2026-07-29,
+   re-checked live 2026-12-01 (`mailer_autoconfirm: false`, request in the Auth checklist). The
+   check-your-inbox screen now resolves itself with **I've confirmed, continue** (signs in with the
+   held address and password). If you later want the link itself to open the app, that needs a
+   URL scheme, `redirectTo` on sign-up and the scheme added to Supabase's allowed redirect URLs.
 
 ---
 

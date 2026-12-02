@@ -12,12 +12,26 @@ enum AuthState: Equatable, Sendable {
 /// state; none of them is a raw error string in an alert.
 enum SignUpOutcome: Equatable, Sendable {
     /// Project has email confirmation off — we already hold a session.
+    /// Not the live path: confirmation is ON (`mailer_autoconfirm: false`,
+    /// checked 2026-12-01, #88). Kept so turning it off cannot strand anyone.
     case signedIn
     /// Supabase sent a confirmation link. The user is stranded unless we render
     /// the check-your-inbox state, which is the whole point of this case existing.
     case confirmationRequired
     /// This address already has an account — offer "Sign in instead".
     case duplicateAccount
+    case failed(String)
+}
+
+/// Outcome of "I've confirmed" on the check-your-inbox screen.
+///
+/// The app registers no URL scheme, so the confirmation link opens the web Site
+/// URL and never hands a session back to the app. The screen resolves by signing
+/// in with the address and password it already holds once the link is clicked.
+enum ConfirmationCheck: Equatable, Sendable {
+    case signedIn
+    /// Supabase answered `email_not_confirmed`: the link has not been opened yet.
+    case notConfirmedYet
     case failed(String)
 }
 
@@ -131,6 +145,23 @@ final class AuthStore {
             default:
                 return .failed(friendlyMessage(error))
             }
+        } catch {
+            return .failed(friendlyMessage(error))
+        }
+    }
+
+    /// Signs in after the user says they opened the confirmation link.
+    ///
+    /// Kept apart from ``signIn(email:password:)`` so the check-your-inbox screen
+    /// can tell "not confirmed yet" from a real failure, and so a failure never
+    /// lands in the login form's ``signInErrorMessage``.
+    func signInAfterConfirmation(email: String, password: String) async -> ConfirmationCheck {
+        do {
+            _ = try await supabase.auth.signIn(email: AuthValidation.normalized(email), password: password)
+            state = .signedIn
+            return .signedIn
+        } catch let error as AuthError where error.errorCode == .emailNotConfirmed {
+            return .notConfirmedYet
         } catch {
             return .failed(friendlyMessage(error))
         }

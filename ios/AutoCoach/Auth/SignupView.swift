@@ -5,10 +5,12 @@ import Supabase
 ///
 /// Two states matter more than the form itself:
 ///
-/// - **confirmation pending** — when the Supabase project requires email
-///   confirmation, `signUp` returns a user and no session. Without a dedicated
-///   screen the user sits on a form that looks like it failed. This one echoes the
-///   address in mono, offers Resend, and always leaves a way out.
+/// - **confirmation pending** — the live path: the Supabase project requires
+///   email confirmation (#88), so `signUp` returns a user and no session. The
+///   app registers no URL scheme, so the link opens the web app and never returns
+///   a session here. The screen therefore resolves itself: once the link is
+///   clicked, Continue signs in with the address and password it still holds.
+///   It echoes the address in mono, offers Resend, and always leaves a way out.
 /// - **duplicate account** — Supabase hides this behind an empty `identities`
 ///   array (see `AuthStore.signUp`). Surfacing "Sign in instead" turns a dead end
 ///   into the one-tap route the user actually wanted.
@@ -28,12 +30,17 @@ struct SignupView: View {
     @State private var failure: String?
     @State private var pendingAddress: String = ""
     @State private var resendState: ResendState = .idle
+    @State private var continueState: ContinueState = .idle
     @FocusState private var focused: Field?
 
     private enum Field { case email, password }
 
     private enum ResendState: Equatable {
         case idle, sending, sent, throttled, failed(String)
+    }
+
+    private enum ContinueState: Equatable {
+        case idle, checking, notConfirmed, failed(String)
     }
 
     private var isValid: Bool { AuthValidation.isValidSignup(email: email, password: password) }
@@ -153,11 +160,14 @@ struct SignupView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(Rectangle().stroke(ACXColor.surface, lineWidth: 1))
 
-            Text("Open the link on this device and you'll land straight back here, signed in.")
+            Text("Open the link in that email, then come back here and tap Continue.")
                 .font(ACXFont.body(15))
                 .foregroundStyle(ACXColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 20)
+
+            continueRow
+                .padding(.top, 28)
 
             resendRow
                 .padding(.top, 28)
@@ -171,6 +181,7 @@ struct SignupView: View {
                 Button("Use a different email") {
                     phase = .form
                     resendState = .idle
+                    continueState = .idle
                     focused = .email
                 }
                 .buttonStyle(GhostButtonStyle())
@@ -184,6 +195,34 @@ struct SignupView: View {
                 }
             }
             .padding(.top, 20)
+        }
+    }
+
+    /// The one primary action: resolves the screen once the link is clicked.
+    private var continueRow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                Task { await continueAfterConfirming() }
+            } label: {
+                Text(continueState == .checking ? "Checking…" : "I've confirmed, continue")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(continueState == .checking)
+
+            switch continueState {
+            case .idle, .checking:
+                EmptyView()
+            case .notConfirmed:
+                Text("Not confirmed yet. Open the link in the email, then try again.")
+                    .font(ACXFont.body(15))
+                    .foregroundStyle(ACXColor.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .failed(let message):
+                Text(message)
+                    .font(ACXFont.body(15))
+                    .foregroundStyle(ACXColor.error)
+                    .accessibilityLabel("Error: \(message)")
+            }
         }
     }
 
@@ -249,6 +288,7 @@ struct SignupView: View {
         case .confirmationRequired:
             pendingAddress = address
             resendState = .idle
+            continueState = .idle
             phase = .checkInbox
         case .duplicateAccount:
             duplicate = true
@@ -256,6 +296,20 @@ struct SignupView: View {
             failure = message
         }
         submitting = false
+    }
+
+    private func continueAfterConfirming() async {
+        guard continueState != .checking else { return }
+        continueState = .checking
+        switch await auth.signInAfterConfirmation(email: pendingAddress, password: password) {
+        case .signedIn:
+            // `AuthStore.state` flipped; the root router takes it to onboarding.
+            continueState = .idle
+        case .notConfirmedYet:
+            continueState = .notConfirmed
+        case .failed(let message):
+            continueState = .failed(message)
+        }
     }
 
     private func resend() async {
