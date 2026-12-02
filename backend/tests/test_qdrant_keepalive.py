@@ -19,32 +19,23 @@ async def test_keepalive_disabled_when_interval_zero(caplog):
 
 
 @pytest.mark.asyncio
-async def test_keepalive_pings_then_cancels():
-    """The loop pings on each interval; cancellation is honored cleanly.
+@pytest.mark.parametrize("ping_fails", [False, True], ids=["success", "retry-after-error"])
+async def test_keepalive_pings_then_cancels(ping_fails):
+    """Wait for repeated pings, including after a failure, before cancelling."""
+    loop = asyncio.get_running_loop()
+    pinged_twice = asyncio.Event()
 
-    We don't mock asyncio.sleep (global patch is hazardous) — instead we run
-    with a short real interval and let the loop tick a few times before cancel.
-    """
-    with patch.object(qdrant_module.qdrant_client, "get_collections") as mock_get:
+    def ping():
+        if mock_get.call_count == 2:
+            loop.call_soon_threadsafe(pinged_twice.set)
+        if ping_fails:
+            raise RuntimeError("boom")
+
+    with patch.object(qdrant_module.qdrant_client, "get_collections", side_effect=ping) as mock_get:
         task = asyncio.create_task(qdrant_module.keepalive_loop(0.01))
-        await asyncio.sleep(0.06)  # ~5 ticks at 10ms each
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    assert mock_get.call_count >= 2, f"expected ≥2 pings, got {mock_get.call_count}"
-
-
-@pytest.mark.asyncio
-async def test_keepalive_swallows_exceptions():
-    """A failed ping must not kill the loop."""
-    with patch.object(
-        qdrant_module.qdrant_client, "get_collections", side_effect=RuntimeError("boom")
-    ) as mock_get:
-        task = asyncio.create_task(qdrant_module.keepalive_loop(0.01))
-        await asyncio.sleep(0.06)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    assert mock_get.call_count >= 2, f"loop should keep going across failures; got {mock_get.call_count}"
+        try:
+            await asyncio.wait_for(pinged_twice.wait(), timeout=10)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task

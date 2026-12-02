@@ -14,6 +14,7 @@ before/after concurrency evidence the brief asks for.
 
 import asyncio
 import inspect
+import threading
 import time
 from unittest.mock import MagicMock, patch
 from uuid import UUID
@@ -95,9 +96,8 @@ def test_auth_dependency_offloads_blocking_get_user():
 # ---------------------------------------------------------------------------
 
 
-def _build_probe_app(slow_seconds: float) -> FastAPI:
-    """Tiny app with an async-blocking and a sync-blocking version of the same
-    blocking work, plus a fast async /ping (stand-in for /health)."""
+async def _probe_blocking_async_handler(slow_seconds: float, n: int):
+    """Measure the negative control where the handler blocks the loop."""
     probe = FastAPI()
 
     @probe.get("/slow-async")
@@ -105,25 +105,10 @@ def _build_probe_app(slow_seconds: float) -> FastAPI:
         time.sleep(slow_seconds)
         return {"ok": True}
 
-    @probe.get("/slow-sync")
-    def slow_sync():  # threadpooled by Starlette → loop stays free
-        time.sleep(slow_seconds)
-        return {"ok": True}
-
     @probe.get("/ping")
     async def ping():
         return {"pong": True}
 
-    return probe
-
-
-async def _run_concurrency_probe(target_path: str, slow_seconds: float, n: int):
-    """Fire n concurrent slow requests; mid-flight, hit a fast /ping. Returns
-    (total_seconds, ping_offset_seconds, ping_status), where ping_offset is the
-    time from probe start until /ping *completes* — a frozen loop pushes that
-    late (the ping can't be served while a blocking handler owns the loop),
-    while a free loop serves it almost immediately."""
-    probe = _build_probe_app(slow_seconds)
     transport = httpx.ASGITransport(app=probe)
     t0 = 0.0
     async with httpx.AsyncClient(transport=transport, base_url="http://probe") as client:
@@ -134,7 +119,7 @@ async def _run_concurrency_probe(target_path: str, slow_seconds: float, n: int):
             return time.perf_counter() - t0, r.status_code
 
         t0 = time.perf_counter()
-        slow_tasks = [client.get(target_path) for _ in range(n)]
+        slow_tasks = [client.get("/slow-async") for _ in range(n)]
         *slow_results, ping_result = await asyncio.gather(*slow_tasks, ping_timing())
         total = time.perf_counter() - t0
 
@@ -148,7 +133,7 @@ def test_async_handler_serializes_and_starves_loop():
     requests and the loop cannot serve /ping until it frees."""
     slow, n = 0.2, 4
     total, ping_offset, ping_status = asyncio.run(
-        _run_concurrency_probe("/slow-async", slow, n)
+        _probe_blocking_async_handler(slow, n)
     )
     assert ping_status == 200
     # Serialized: total is near the SUM of the blocking calls.
@@ -162,79 +147,70 @@ def test_async_handler_serializes_and_starves_loop():
     )
 
 
-def test_sync_handler_keeps_loop_free():
-    """AFTER picture: a sync (threadpooled) handler runs the same blocking work
-    in parallel and the loop serves /ping immediately."""
-    slow, n = 0.2, 4
-    total, ping_offset, ping_status = asyncio.run(
-        _run_concurrency_probe("/slow-sync", slow, n)
-    )
-    assert ping_status == 200
-    # Parallel: total is near a SINGLE blocking call, not the sum.
-    assert total < slow * n * 0.6, (
-        f"expected sync handler to parallelize (<{slow*n*0.6:.2f}s), got {total:.2f}s"
-    )
-    # Loop free: /ping completes early, well within one blocking unit.
-    assert ping_offset < slow * 0.7, (
-        f"expected /ping to stay fast (<{slow*0.7:.3f}s), got {ping_offset:.3f}s"
-    )
+class _ConcurrentRequests:
+    """Hold four handlers in their blocking work until a fast request finishes."""
+
+    def __init__(self):
+        self.loop = asyncio.get_running_loop()
+        self.loop_thread = threading.get_ident()
+        self.started: asyncio.Queue[None] = asyncio.Queue()
+        self.release = threading.Event()
+
+    def block(self):
+        assert threading.get_ident() != self.loop_thread, "blocking work ran on the event loop"
+        self.loop.call_soon_threadsafe(self.started.put_nowait, None)
+        self.release.wait()
+
+    async def run(self, target: FastAPI, slow_path: str, fast_path: str):
+        transport = httpx.ASGITransport(app=target)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            async with asyncio.TaskGroup() as group:
+                requests = [group.create_task(client.get(slow_path)) for _ in range(4)]
+                try:
+                    # The deadline bounds a stalled test. It does not measure latency.
+                    async with asyncio.timeout(10):
+                        for _ in requests:
+                            await self.started.get()
+                        response = await client.get(fast_path)
+                    assert response.status_code == 200
+                    assert all(not request.done() for request in requests)
+                finally:
+                    self.release.set()
+
+        return [request.result() for request in requests]
 
 
-# ---------------------------------------------------------------------------
-# 4. Real app: the actual /quiz/sessions/{id}/next handler runs off the loop —
-#    concurrent long-polls parallelize and /health stays responsive.
-# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_sync_handler_keeps_loop_free():
+    """A sync handler leaves /ping responsive while all four workers wait."""
+    probe = FastAPI()
+    concurrent = _ConcurrentRequests()
+
+    @probe.get("/slow-sync")
+    def slow_sync():
+        concurrent.block()
+        return {"ok": True}
+
+    @probe.get("/ping")
+    async def ping():
+        return {"pong": True}
+
+    responses = await concurrent.run(probe, "/slow-sync", "/ping")
+    assert all(response.status_code == 200 for response in responses)
 
 
-async def _probe_real_next(slow_seconds: float, n: int):
-    transport = httpx.ASGITransport(app=app)
-    t0 = 0.0
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-
-        async def health_timing():
-            await asyncio.sleep(slow_seconds * 0.25)
-            r = await client.get("/health")
-            return time.perf_counter() - t0, r.status_code
-
-        t0 = time.perf_counter()
-        next_tasks = [
-            client.get(f"/quiz/sessions/{SESSION_ID}/next") for _ in range(n)
-        ]
-        *next_results, health_result = await asyncio.gather(
-            *next_tasks, health_timing()
-        )
-        total = time.perf_counter() - t0
-
-    return next_results, total, health_result
-
-
-def test_real_next_handler_runs_off_loop():
-    """The real /next handler (now plain `def`) must threadpool its blocking
-    long-poll so concurrent polls run in parallel and /health is not starved."""
-    slow, n = 0.2, 4
+@pytest.mark.asyncio
+async def test_real_next_handler_runs_off_loop(monkeypatch):
+    """The real /next handler leaves /health responsive during four long-polls."""
+    concurrent = _ConcurrentRequests()
 
     def slow_wait(session_id, user_id, wait_ms):
-        time.sleep(slow)
+        concurrent.block()
         return {"status": "preparing", "retry_after_ms": 500}
 
-    # Bypass auth + rate limit; the route's only real work is wait_for_next_question.
-    app.dependency_overrides[sessions.enforce_quiz_rate_limit] = lambda: USER_ID
-    try:
-        with patch.object(sessions, "wait_for_next_question", slow_wait):
-            next_results, total, (health_offset, health_status) = asyncio.run(
-                _probe_real_next(slow, n)
-            )
-    finally:
-        app.dependency_overrides.pop(sessions.enforce_quiz_rate_limit, None)
+    monkeypatch.setitem(app.dependency_overrides, sessions.enforce_quiz_rate_limit, lambda: USER_ID)
+    monkeypatch.setattr(sessions, "wait_for_next_question", slow_wait)
 
+    next_results = await concurrent.run(app, f"/quiz/sessions/{SESSION_ID}/next", "/health")
     assert all(r.status_code == 200 for r in next_results)
     assert all(r.json()["status"] == "preparing" for r in next_results)
-    assert health_status == 200
-    # Concurrent long-polls parallelize (off the loop), not serialize.
-    assert total < slow * n * 0.6, (
-        f"expected /next polls to parallelize (<{slow*n*0.6:.2f}s), got {total:.2f}s"
-    )
-    # /health completes early while polls are in flight (loop not frozen).
-    assert health_offset < slow * 0.7, (
-        f"expected /health to stay fast (<{slow*0.7:.3f}s), got {health_offset:.3f}s"
-    )
