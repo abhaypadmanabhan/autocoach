@@ -46,15 +46,27 @@ likely to break, with the reason.
       returns `"mailer_autoconfirm": false` (and `"phone_autoconfirm": false`). Re-run that one
       request to re-check; no dashboard needed. So the check-your-inbox state is the live path.
 - [ ] Continue with email → Signup → a genuinely new address → "Confirm your email" with the
-      address echoed → Resend works → open the link (it opens the web app: the iOS app registers
-      no URL scheme, so the link cannot hand a session back) → back in the app tap
-      **I've confirmed, continue** → lands in onboarding. Tapping it before opening the link shows
-      "Not confirmed yet", never a raw error.
+      address echoed and a joined 3-step list (1/3 done) → Resend works → open the link → back
+      in the app tap **I've confirmed, continue** → lands in onboarding. Tapping it before
+      opening the link shows "Not confirmed yet", never a raw error. While it is checking, back,
+      swipe-back and both exits are held, and it signs in with the password that was submitted,
+      not whatever is in the field now.
 - [ ] ⚠ Signing up with an **existing** email offers "Sign in instead". With both confirm-email and
       confirm-phone on (above), Supabase returns an obfuscated user with an **empty `identities`
       array** and sends no email (Supabase docs, Identity Linking FAQ and `signUp` reference);
       with either off it returns `user_already_exists`. `AuthStore.signUp` maps both to "Sign in
-      instead". Not yet driven live: every confirmed account in the project is a real person's.
+      instead".
+- **Driven live against the real project 2026-12-01 (API level, the same calls the app makes),
+  one fresh address:** signup → no session, 1 identity, confirmation email sent
+  (→ check-your-inbox) · sign-in before the link → `email_not_confirmed` (→ "Not confirmed yet")
+  · Resend at once → 429 `over_email_send_rate_limit` (→ "wait a minute"), after 60 s → 200 ·
+  open the link → 303 · sign-in → session (→ onboarding) · same address again → no session,
+  `identities: []` (→ "Sign in instead"). Not yet tapped through in the app UI itself.
+- [ ] ⚠ **The confirmation link lands on the Railway backend**, not the web app: `/verify`
+      redirects to `https://autocoach-production.up.railway.app/#access_token=…`, so the
+      project's Site URL is the API host. The account is confirmed either way, but the person
+      sees a bare API page. Fix in the Supabase dashboard (Auth → URL Configuration → Site URL →
+      `https://autocoach-rho.vercel.app`); not changed here.
 - [ ] ⚠ **Sign in with Apple needs two console changes nobody has made** (see Blockers). Until
       then it will fail. This is config, not code.
 - [ ] Forgot password sends a real reset email
@@ -136,7 +148,8 @@ likely to break, with the reason.
 3. ~~Is email confirmation ON in the Supabase project?~~ **It is ON** (#88): dashboard 2026-07-29,
    re-checked live 2026-12-01 (`mailer_autoconfirm: false`, request in the Auth checklist). The
    check-your-inbox screen now resolves itself with **I've confirmed, continue** (signs in with the
-   held address and password). If you later want the link itself to open the app, that needs a
+   address and password frozen at submission). New and duplicate signup were driven live
+   2026-12-01 (Auth checklist). If you later want the link itself to open the app, that needs a
    URL scheme, `redirectTo` on sign-up and the scheme added to Supabase's allowed redirect URLs.
 
 ---

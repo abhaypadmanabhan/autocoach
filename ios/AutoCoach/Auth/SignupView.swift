@@ -7,7 +7,7 @@ import Supabase
 ///
 /// - **confirmation pending** — the live path: the Supabase project requires
 ///   email confirmation (#88), so `signUp` returns a user and no session. The
-///   app registers no URL scheme, so the link opens the web app and never returns
+///   app registers no URL scheme, so the link opens the Site URL and never returns
 ///   a session here. The screen therefore resolves itself: once the link is
 ///   clicked, Continue signs in with the address and password frozen at
 ///   submission (``PendingSignup``). It echoes the address in mono, shows the
