@@ -129,6 +129,9 @@ likely to break, with the reason.
    identifiers — `group.com.padzy.autocoach` and `$(AppIdentifierPrefix)com.padzy.autocoach` —
    need registering. Worth renaming *now* if you want different ones, before the widget and share
    extension exist.
+   - **Update 2026-12-02 (#86):** `ios/project.yml` now sets `DEVELOPMENT_TEAM: A47GG9FV27` with
+     automatic signing, so a device build asks for these entitlements (and Sign in with Apple's)
+     instead of stripping them. They still have to exist on the App ID.
 3. ~~Is email confirmation ON in the Supabase project?~~ **Answered 2026-07-29: it is ON** (#88).
    The check-your-inbox state is reachable and must be tested. Duplicate-account detection still
    relies on Supabase returning an empty `identities` array — observed behaviour, not a documented
