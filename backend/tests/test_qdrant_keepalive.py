@@ -8,19 +8,6 @@ import pytest
 from app.core import qdrant as qdrant_module
 
 
-async def _wait_for_calls(mock, n: int, timeout_s: float = 5.0) -> None:
-    """Yield until `mock` has been called n times or the deadline passes.
-
-    Waiting on the condition, not a fixed window, keeps these tests green on a
-    loaded machine (each ping goes through the default thread pool). A loop that
-    stops pinging still fails: the assertion after cancel sees fewer than n calls.
-    """
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout_s
-    while mock.call_count < n and loop.time() < deadline:
-        await asyncio.sleep(0.01)
-
-
 @pytest.mark.asyncio
 async def test_keepalive_disabled_when_interval_zero(caplog):
     caplog.set_level("INFO")
@@ -40,7 +27,7 @@ async def test_keepalive_pings_then_cancels():
     """
     with patch.object(qdrant_module.qdrant_client, "get_collections") as mock_get:
         task = asyncio.create_task(qdrant_module.keepalive_loop(0.01))
-        await _wait_for_calls(mock_get, 2)
+        await asyncio.sleep(0.06)  # ~5 ticks at 10ms each
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -55,7 +42,7 @@ async def test_keepalive_swallows_exceptions():
         qdrant_module.qdrant_client, "get_collections", side_effect=RuntimeError("boom")
     ) as mock_get:
         task = asyncio.create_task(qdrant_module.keepalive_loop(0.01))
-        await _wait_for_calls(mock_get, 2)
+        await asyncio.sleep(0.06)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

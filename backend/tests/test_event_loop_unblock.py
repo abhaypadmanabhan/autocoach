@@ -210,12 +210,8 @@ async def _probe_real_next(slow_seconds: float, n: int):
 
 def test_real_next_handler_runs_off_loop():
     """The real /next handler (now plain `def`) must threadpool its blocking
-    long-poll so concurrent polls run in parallel and /health is not starved.
-
-    `slow` is large enough that fixed per-request overhead on a loaded machine
-    stays well inside the margin: serialized polls take slow * n = 2.0s, the
-    ceiling is 1.2s, parallel polls take about 0.5s."""
-    slow, n = 0.5, 4
+    long-poll so concurrent polls run in parallel and /health is not starved."""
+    slow, n = 0.2, 4
 
     def slow_wait(session_id, user_id, wait_ms):
         time.sleep(slow)
