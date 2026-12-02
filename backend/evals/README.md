@@ -48,14 +48,10 @@ For each doc:
    ```json
    { "document_id": "11111111-1111-1111-1111-111111111111", "label": "DDIA Ch. 1-3" }
    ```
-3. **Write 30 tuples** to `golden/<doc>.jsonl`, one JSON object per line:
-   ```json
-   { "question": "What problem does the write-ahead log solve?", "source_chunk_text": "A write-ahead log (WAL) ensures durability by ...", "ideal_answer": "It guarantees durability: changes are persisted to disk before being applied to the in-memory state.", "concept_label": "WAL" }
-   ```
-   - `question`: a real question a learner would ask.
-   - `source_chunk_text`: ~200–500 chars of the chunk that should be retrieved. Used by deterministic `retrieval_hit_at_k` matching after whitespace/hyphenation normalization.
-   - `ideal_answer`: 1–3 sentence reference answer. Used as the Ragas reference for `context_precision` and `context_recall`.
-   - `concept_label`: short label for grouping in the CSV.
+3. **Write 30 tuples** to `golden/<doc>.jsonl`, one JSON object per line. Use
+   questions and reference answers written in your own words, and store
+   a `source_ref` fingerprint for each privately curated excerpt. See the
+   [curation guide](tuples/README.md) for the schema and fingerprint command.
 
 Aim for 10 easy / 10 medium / 10 hard questions covering different chapters.
 
@@ -90,8 +86,8 @@ The error lists affected row indexes and questions. This gate is separate from `
 | Metric | What it measures | Pass bar |
 | --- | --- | --- |
 | `context_precision` | Of retrieved chunks, how many are relevant? | ≥ 0.6 |
-| `context_recall` | Whether claims in the `ideal_answer` reference are supported by retrieved contexts. It is not a direct `source_chunk_text` substring check. | ≥ 0.7 |
-| `retrieval_hit_at_k` | Deterministic normalized match: did any retrieved context contain the curated `source_chunk_text` evidence? | ≥ 0.85 |
+| `context_recall` | Whether claims in the `ideal_answer` reference are supported by retrieved contexts. | ≥ 0.7 |
+| `retrieval_hit_at_k` | Whether a normalized passage in one retrieved context matches the curated evidence fingerprint. | ≥ 0.85 |
 | `faithfulness` | Does the generated answer stay grounded in retrieved contexts? Uses generated answer + retrieved contexts. | ≥ 0.8 |
 | `answer_relevancy` | Does the answer address the question? Uses question + generated answer. | ≥ 0.75 |
 
