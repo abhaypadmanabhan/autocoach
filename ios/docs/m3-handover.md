@@ -61,9 +61,17 @@ likely to break, with the reason.
   (→ check-your-inbox) · sign-in before the link → `email_not_confirmed` (→ "Not confirmed yet")
   · Resend at once → 429 `over_email_send_rate_limit` (→ "wait a minute"), after 60 s → 200 ·
   open the link → 303 · sign-in → session (→ onboarding) · same address again → no session,
-  `identities: []` (→ "Sign in instead"). Not yet tapped through in the app UI itself.
+  `identities: []` (→ "Sign in instead").
+- **Tapped through in the app UI 2026-12-03** (simulator build of this branch, XCUITest driving
+  the real screens against the live project; `mailer_autoconfirm: false` re-read first): an
+  existing address shows "That email already has an account." and **Sign in instead** opens
+  sign-in · a fresh address lands on "Confirm your email" with the address echoed and 1/3 done ·
+  **I've confirmed, continue** before the link shows "Not confirmed yet" · after the link, the
+  same button lands on onboarding ("What are you studying?"). Expect iOS's own "Use Strong
+  Password?" sheet on the password field and "Save Password?" after Create account; both are
+  the system's and close with one tap. The test harness was throwaway and is not committed.
 - [ ] ⚠ **The confirmation link lands on the Railway backend**, not the web app: `/verify`
-      redirects to `https://autocoach-production.up.railway.app/#access_token=…`, so the
+      redirects to `https://autocoach-production.up.railway.app/` (`?code=…` for the app's PKCE sign-up), so the
       project's Site URL is the API host. The account is confirmed either way, but the person
       sees a bare API page. Fix in the Supabase dashboard (Auth → URL Configuration → Site URL →
       `https://autocoach-rho.vercel.app`); not changed here.
