@@ -120,11 +120,30 @@ likely to break, with the reason.
      `com.padzy.autocoach` listed under *Client IDs*. The native flow uses
      `signInWithIdToken`, so a Services ID and generated client secret are **only** needed if a
      web OAuth flow is added later — not for the iOS app.
+   - **Checked 2026-12-01 (#86):** the Apple provider is **on** in project `mzvpuuadfyspnkospztm`
+     (`GET /auth/v1/settings` → `external.apple: true`). Still unconfirmed: that
+     `com.padzy.autocoach` is in its *Client IDs* (only visible in the dashboard) and the App ID
+     capability (Apple Developer portal). The code needs no change; only a device run proves it.
 2. **App Group / Keychain access group are declared but inert on this build.** `DEVELOPMENT_TEAM`
    is unset, so the entitlement is stripped and the container falls back to local storage. Chosen
    identifiers — `group.com.padzy.autocoach` and `$(AppIdentifierPrefix)com.padzy.autocoach` —
    need registering. Worth renaming *now* if you want different ones, before the widget and share
    extension exist.
+   - **Update 2026-12-02 (#86):** `ios/project.yml` now sets `DEVELOPMENT_TEAM: A47GG9FV27` with
+     automatic signing, so a device build asks for these entitlements (and Sign in with Apple's)
+     instead of stripping them. They still have to exist on the App ID.
+   - **Update 2026-12-02 (#86):** the *committed* `AutoCoach.xcodeproj` still had
+     `DEVELOPMENT_TEAM = ""` (#87 never regenerated it), so opening it without `xcodegen generate`
+     stripped every entitlement, Sign in with Apple included. Fixed, and
+     `backend/tests/test_ios_signing_config.py` now fails CI if the project drifts from
+     `project.yml` again. A device build now stops only at "No profiles for
+     'com.padzy.autocoach'": open the project in Xcode signed in to team A47GG9FV27 and let
+     automatic signing create the profile (it also adds Sign in with Apple to the App ID), then
+     run *Continue with Apple* on an iPhone.
+   - **Rechecked 2026-12-02 (#86):** a paired iPhone 17 Pro Max is visible to `devicectl`, but
+     `xcodebuild -allowProvisioningUpdates` for it fails with "No Accounts": Xcode on this Mac has
+     no Apple ID signed in, so automatic signing cannot run unattended. The simulator build signs
+     with `com.apple.developer.applesignin`, and `external.apple` is still `true`.
 3. ~~Is email confirmation ON in the Supabase project?~~ **Answered 2026-07-29: it is ON** (#88).
    The check-your-inbox state is reachable and must be tested. Duplicate-account detection still
    relies on Supabase returning an empty `identities` array — observed behaviour, not a documented
