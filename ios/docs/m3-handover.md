@@ -70,11 +70,23 @@ likely to break, with the reason.
   same button lands on onboarding ("What are you studying?"). Expect iOS's own "Use Strong
   Password?" sheet on the password field and "Save Password?" after Create account; both are
   the system's and close with one tap. The test harness was throwaway and is not committed.
-- [ ] ⚠ **The confirmation link lands on the Railway backend**, not the web app: `/verify`
-      redirects to `https://autocoach-production.up.railway.app/` (`?code=…` for the app's PKCE sign-up), so the
-      project's Site URL is the API host. The account is confirmed either way, but the person
-      sees a bare API page. Fix in the Supabase dashboard (Auth → URL Configuration → Site URL →
-      `https://autocoach-rho.vercel.app`); not changed here.
+- [ ] **The confirmation link lands on a web page that says it worked** (`/auth/confirmed` on
+      the web app, #88 review). The app passes it as the redirect on sign-up and on Resend
+      (`AppConfig.emailConfirmedURL`). Probed 2026-12-03: `/auth/v1/verify?redirect_to=` with the
+      Vercel URL redirects there, an unlisted host falls back to the Site URL (still the Railway
+      API, so web sign-ups without a redirect land there). The page shows "Email confirmed, go
+      back to AutoCoach", or "This link has expired" with how to get a new one, then strips the
+      one-time `?code=` from the address bar. That code is useless without the PKCE verifier
+      held on the phone, and the app never exchanges it (it signs in with the password).
+      Rendered locally in all three states (confirmed, expired, other error); not yet deployed.
+- [ ] Coming back to the app (from Mail or that page) re-checks on its own: confirmed → the
+      steps show 3/3 and it goes to onboarding; not confirmed → nothing shown. Resend's result
+      belongs to the address it was sent for, so switching address never shows an old result.
+- [ ] ⚠ **Resend is proven at the API level only** (429 then 200 after 60 s, 2026-12-01) plus
+      unit tests for each outcome. An in-app tap was tried 2026-12-03 15:01 but the project's
+      email-send limit was spent by that day's runs: sign-up returned 429 and made no account
+      (the app shows "Email rate limit exceeded."), and Resend answers 200 even for an unknown
+      address. Re-run with one fresh address in a quiet hour.
 - [ ] ⚠ **Sign in with Apple needs two console changes nobody has made** (see Blockers). Until
       then it will fail. This is config, not code.
 - [ ] Forgot password sends a real reset email
