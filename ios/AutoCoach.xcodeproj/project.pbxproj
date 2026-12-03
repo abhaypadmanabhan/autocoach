@@ -149,7 +149,7 @@
 		F4251C9CFABE24532762CACB /* ACX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACX.swift; sourceTree = "<group>"; };
 		F4C04D7751CF4CE2F9EC9275 /* AuthStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthStore.swift; sourceTree = "<group>"; };
 		FD20C58B38D1DC3927C970AC /* AutoCoach.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AutoCoach.entitlements; sourceTree = "<group>"; };
-		"TEMP_3B93D944-891B-4168-A2E1-C9B2EED426BA" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		"TEMP_F7A4BAEE-9E66-4D94-A7FA-55112B1F1554" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -356,10 +356,10 @@
 			path = Fonts;
 			sourceTree = "<group>";
 		};
-		"TEMP_7A19B056-AA1C-4E37-BB43-B047B2BEC077" /* ios */ = {
+		"TEMP_341CA4A3-FEEC-42F2-AD8A-B148A5436D83" /* ios */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_3B93D944-891B-4168-A2E1-C9B2EED426BA" /* Config.xcconfig */,
+				"TEMP_F7A4BAEE-9E66-4D94-A7FA-55112B1F1554" /* Config.xcconfig */,
 			);
 			path = ios;
 			sourceTree = "<group>";
@@ -415,11 +415,11 @@
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
 					7EB55BD240693AA0EF4F0819 = {
-						DevelopmentTeam = A47GG9FV27;
+						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 					E47810EB61C9701A038BFFCE = {
-						DevelopmentTeam = A47GG9FV27;
+						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -547,7 +547,7 @@
 /* Begin XCBuildConfiguration section */
 		4E1D2010D662D65FE717F20E /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_3B93D944-891B-4168-A2E1-C9B2EED426BA" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_F7A4BAEE-9E66-4D94-A7FA-55112B1F1554" /* Config.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = AutoCoach/AutoCoach.entitlements;
@@ -602,7 +602,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = A47GG9FV27;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -703,7 +703,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = A47GG9FV27;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -727,7 +727,7 @@
 		};
 		B7A38C4FDEAED7CF2D47B30A /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_3B93D944-891B-4168-A2E1-C9B2EED426BA" /* Config.xcconfig */;
+			baseConfigurationReference = "TEMP_F7A4BAEE-9E66-4D94-A7FA-55112B1F1554" /* Config.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = AutoCoach/AutoCoach.entitlements;

@@ -7,10 +7,11 @@ import Supabase
 ///
 /// - **confirmation pending** — the live path: the Supabase project requires
 ///   email confirmation (#88), so `signUp` returns a user and no session. The
-///   app registers no URL scheme, so the link opens the Site URL and never returns
-///   a session here. The screen therefore resolves itself: once the link is
-///   clicked, Continue signs in with the address and password frozen at
-///   submission (``PendingSignup``). It echoes the address in mono, shows the
+///   app registers no URL scheme, so the link opens a web page that confirms it
+///   worked (`AppConfig.emailConfirmedURL`) and never returns a session here.
+///   The screen therefore resolves itself: on returning to the app, and on
+///   Continue, it signs in with the address and password frozen at submission
+///   (``PendingSignup``). It echoes the address in mono, shows the
 ///   three-step handoff, offers Resend, and always leaves a way out, except
 ///   while a sign-in is in flight.
 /// - **duplicate account** — Supabase hides this behind an empty `identities`
@@ -20,37 +21,23 @@ struct SignupView: View {
     let auth: AuthStore
     var onSignIn: () -> Void = {}
 
-    private enum Phase: Equatable { case form, checkInbox }
-
-    @State private var phase: Phase = .form
-    @State private var email: String = ""
-    @State private var password: String = ""
+    @State private var flow = SignupFlow()
     @State private var emailProblem: String?
     @State private var passwordProblem: String?
-    @State private var submitting = false
-    @State private var duplicate = false
-    @State private var failure: String?
-    @State private var confirmation: SignupConfirmation?
-    @State private var resendState: ResendState = .idle
     @FocusState private var focused: Field?
+    @Environment(\.scenePhase) private var scenePhase
 
     private enum Field { case email, password }
-
-    private enum ResendState: Equatable {
-        case idle, sending, sent, throttled, failed(String)
-    }
-
-    private var isValid: Bool { AuthValidation.isValidSignup(email: email, password: password) }
 
     /// A signup or a post-confirmation sign-in is in flight. Leaving now would let
     /// a late response sign in an account the user walked away from, so every exit
     /// (system back, swipe-back, the in-screen links) is held until it returns.
-    private var isBusy: Bool { submitting || confirmation?.isChecking == true }
+    private var isBusy: Bool { !flow.canLeave }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                switch phase {
+                switch flow.phase {
                 case .form:       form
                 case .checkInbox: checkInbox
                 }
@@ -63,7 +50,16 @@ struct SignupView: View {
         .background(GroundBackground())
         // Hiding the back button also disables the swipe-back gesture.
         .navigationBarBackButtonHidden(isBusy)
-        .onAppear { if phase == .form { focused = .email } }
+        .onAppear { if flow.phase == .form { focused = .email } }
+        // Back from the email or the confirmation page: resolve without a tap.
+        .onChange(of: scenePhase) { _, newPhase in
+            guard newPhase == .active, let confirmation = flow.confirmation else { return }
+            Task {
+                await confirmation.checkOnReturn { email, password in
+                    await auth.signInAfterConfirmation(email: email, password: password)
+                }
+            }
+        }
     }
 
     // MARK: - Form
@@ -76,14 +72,14 @@ struct SignupView: View {
                 .padding(.bottom, 40)
 
             VStack(alignment: .leading, spacing: 20) {
-                ACXField(label: "Email", text: $email, placeholder: "you@example.com",
+                ACXField(label: "Email", text: $flow.email, placeholder: "you@example.com",
                          keyboardType: .emailAddress, textContentType: .emailAddress,
                          isSecure: false, problem: emailProblem)
                     .focused($focused, equals: .email)
                     .submitLabel(.next)
                     .onSubmit { focused = .password }
 
-                ACXField(label: "Password", text: $password, placeholder: "AT LEAST 8 CHARACTERS",
+                ACXField(label: "Password", text: $flow.password, placeholder: "AT LEAST 8 CHARACTERS",
                          keyboardType: .default, textContentType: .newPassword,
                          isSecure: true, revealToggle: true, problem: passwordProblem)
                     .focused($focused, equals: .password)
@@ -94,15 +90,15 @@ struct SignupView: View {
             // owns the moment a field is "finished".
             .onChange(of: focused) { previous, _ in
                 switch previous {
-                case .email:    emailProblem = AuthValidation.emailProblem(email)
-                case .password: passwordProblem = AuthValidation.passwordProblem(password)
+                case .email:    emailProblem = AuthValidation.emailProblem(flow.email)
+                case .password: passwordProblem = AuthValidation.passwordProblem(flow.password)
                 case nil:       break
                 }
             }
 
-            if duplicate { duplicateBlock.padding(.top, 24) }
+            if flow.duplicate { duplicateBlock.padding(.top, 24) }
 
-            if let failure {
+            if let failure = flow.failure {
                 Text(failure)
                     .font(ACXFont.body(15))
                     .foregroundStyle(ACXColor.error)
@@ -113,11 +109,11 @@ struct SignupView: View {
             Button {
                 Task { await submit() }
             } label: {
-                Text(submitting ? "Creating…" : "Create account")
+                Text(flow.submitting ? "Creating…" : "Create account")
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(submitting || !isValid)
-            .opacity(isValid ? 1 : 0.45)
+            .disabled(flow.submitting || !flow.isValid)
+            .opacity(flow.isValid ? 1 : 0.45)
             .padding(.top, 28)
 
             Button(action: onSignIn) {
@@ -157,7 +153,7 @@ struct SignupView: View {
                    subtitle: "We sent a confirmation link to:")
                 .padding(.bottom, 24)
 
-            Text(confirmation?.pending.email ?? "")
+            Text(flow.confirmation?.pending.email ?? "")
                 .font(ACXFont.monoBold(16))
                 .foregroundStyle(ACXColor.ink)
                 .textSelection(.enabled)
@@ -165,7 +161,7 @@ struct SignupView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(Rectangle().stroke(ACXColor.surface, lineWidth: 1))
 
-            ConfirmationSteps()
+            ConfirmationSteps(doneCount: flow.confirmation?.stepsDone ?? 1)
                 .padding(.top, 24)
 
             continueRow
@@ -182,9 +178,7 @@ struct SignupView: View {
             // sign-in is in flight (see `isBusy`).
             VStack(alignment: .leading, spacing: 8) {
                 Button("Use a different email") {
-                    phase = .form
-                    confirmation = nil
-                    resendState = .idle
+                    flow.useDifferentEmail()
                     focused = .email
                 }
                 .buttonStyle(GhostButtonStyle())
@@ -205,7 +199,7 @@ struct SignupView: View {
 
     /// The one primary action: resolves the screen once the link is clicked.
     private var continueRow: some View {
-        let state = confirmation?.state ?? .idle
+        let state = flow.confirmation?.state ?? .idle
         return VStack(alignment: .leading, spacing: 12) {
             Button {
                 Task { await continueAfterConfirming() }
@@ -233,7 +227,8 @@ struct SignupView: View {
     }
 
     private var resendRow: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let resendState = flow.confirmation?.resendState ?? .idle
+        return VStack(alignment: .leading, spacing: 12) {
             Button(resendState == .sending ? "Sending…" : "Resend confirmation") {
                 Task { await resend() }
             }
@@ -280,44 +275,21 @@ struct SignupView: View {
     // MARK: - Actions
 
     private func submit() async {
-        guard !submitting, isValid else { return }
         focused = nil
-        submitting = true
-        duplicate = false
-        failure = nil
-        // Freeze what is submitted: the fields stay editable while the request runs.
-        let pending = PendingSignup(email: AuthValidation.normalized(email), password: password)
-
-        switch await auth.signUp(email: pending.email, password: pending.password) {
-        case .signedIn:
-            // `AuthStore.state` flipped; the root router takes it from here.
-            break
-        case .confirmationRequired:
-            confirmation = SignupConfirmation(pending: pending)
-            resendState = .idle
-            phase = .checkInbox
-        case .duplicateAccount:
-            duplicate = true
-        case .failed(let message):
-            failure = message
+        await flow.submit { email, password in
+            await auth.signUp(email: email, password: password)
         }
-        submitting = false
     }
 
     private func continueAfterConfirming() async {
-        await confirmation?.continueAfterConfirming { email, password in
+        await flow.confirmation?.continueAfterConfirming { email, password in
             await auth.signInAfterConfirmation(email: email, password: password)
         }
     }
 
     private func resend() async {
-        guard resendState != .sending else { return }
-        guard let address = confirmation?.pending.email else { return }
-        resendState = .sending
-        switch await auth.resendConfirmation(email: address) {
-        case .sent:        resendState = .sent
-        case .rateLimited: resendState = .throttled
-        case .failed(let message): resendState = .failed(message)
+        await flow.confirmation?.resend { address in
+            await auth.resendConfirmation(email: address)
         }
     }
 }
@@ -326,12 +298,17 @@ struct SignupView: View {
 /// comes after. The line between the marks makes it read as one path, and the
 /// count says how far along it is.
 private struct ConfirmationSteps: View {
-    private static let steps: [(label: String, done: Bool)] = [
-        ("Account created", true),
-        ("Open the link in the email we sent", false),
-        ("Come back here and tap Continue", false),
+    /// Steps done, in order. 1 until a sign-in proves the link was opened.
+    let doneCount: Int
+
+    private static let labels = [
+        "Account created",
+        "Open the link in the email we sent",
+        "Come back here and tap Continue",
     ]
-    private static let doneCount = steps.filter(\.done).count
+    private var steps: [(label: String, done: Bool)] {
+        Self.labels.enumerated().map { ($0.element, $0.offset < doneCount) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -340,21 +317,21 @@ private struct ConfirmationSteps: View {
                     .font(ACXFont.bodyMedium(15))
                     .foregroundStyle(ACXColor.muted)
                 Spacer(minLength: 8)
-                Text("\(Self.doneCount)/\(Self.steps.count)")
+                Text("\(doneCount)/\(steps.count)")
                     .font(ACXFont.monoBold(13))
                     .monospacedDigit()
                     .foregroundStyle(ACXColor.ink)
             }
             .padding(.bottom, 12)
 
-            ForEach(Array(Self.steps.enumerated()), id: \.offset) { index, step in
-                row(step, isLast: index == Self.steps.count - 1)
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                row(step, isLast: index == steps.count - 1)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "Finish signing up, \(Self.doneCount) of \(Self.steps.count) done. "
-            + Self.steps.enumerated()
+            "Finish signing up, \(doneCount) of \(steps.count) done. "
+            + steps.enumerated()
                 .map { "Step \($0.offset + 1), \($0.element.label), \($0.element.done ? "done" : "not done yet")." }
                 .joined(separator: " "))
     }

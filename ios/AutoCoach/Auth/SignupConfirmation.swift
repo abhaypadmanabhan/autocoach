@@ -11,11 +11,67 @@ struct PendingSignup: Equatable, Sendable {
     let password: String
 }
 
-/// State of the check-your-inbox screen's Continue button.
+/// The signup screen's state: the form, the submission, and which phase shows.
 ///
-/// Owns the frozen credentials and whether a sign-in is in flight, so the view can
+/// Lives outside the view so the rules the view relies on are testable: what is
+/// submitted is frozen at the tap, and ``canLeave`` is false while any request
+/// that could sign someone in is in flight.
+@MainActor
+@Observable
+final class SignupFlow {
+    enum Phase: Equatable { case form, checkInbox }
+
+    var email = ""
+    var password = ""
+    private(set) var phase: Phase = .form
+    private(set) var submitting = false
+    private(set) var duplicate = false
+    private(set) var failure: String?
+    private(set) var confirmation: SignupConfirmation?
+
+    /// Every way off the screen (back, swipe-back, the in-screen links) reads this.
+    var canLeave: Bool { !submitting && (confirmation?.canLeave ?? true) }
+
+    var isValid: Bool { AuthValidation.isValidSignup(email: email, password: password) }
+
+    func submit(signUp: (_ email: String, _ password: String) async -> SignUpOutcome) async {
+        guard !submitting, isValid else { return }
+        submitting = true
+        duplicate = false
+        failure = nil
+        // Freeze what is submitted: the fields stay editable while the request runs.
+        let pending = PendingSignup(email: AuthValidation.normalized(email), password: password)
+
+        switch await signUp(pending.email, pending.password) {
+        case .signedIn:
+            // `AuthStore.state` flipped; the root router takes it from here.
+            break
+        case .confirmationRequired:
+            confirmation = SignupConfirmation(pending: pending)
+            phase = .checkInbox
+        case .duplicateAccount:
+            duplicate = true
+        case .failed(let message):
+            failure = message
+        }
+        submitting = false
+    }
+
+    /// Back to the form. The old ``SignupConfirmation`` is dropped whole, so a
+    /// Resend still in flight for the previous address reports into an object
+    /// nobody shows.
+    func useDifferentEmail() {
+        guard canLeave else { return }
+        confirmation = nil
+        phase = .form
+    }
+}
+
+/// State of the check-your-inbox screen for one submitted address.
+///
+/// Owns the frozen credentials, whether a sign-in is in flight (so the view can
 /// stop the user leaving mid-request: a late success would otherwise sign in the
-/// account they just walked away from.
+/// account they just walked away from) and the Resend result for this address.
 @MainActor
 @Observable
 final class SignupConfirmation {
@@ -23,8 +79,15 @@ final class SignupConfirmation {
         case idle, checking, notConfirmed, failed(String)
     }
 
+    enum ResendState: Equatable, Sendable {
+        case idle, sending, sent, throttled, failed(String)
+    }
+
     let pending: PendingSignup
     private(set) var state: State = .idle
+    private(set) var resendState: ResendState = .idle
+    /// True once a sign-in proved the link was opened. The steps list reads it.
+    private(set) var linkOpened = false
 
     init(pending: PendingSignup) {
         self.pending = pending
@@ -32,24 +95,57 @@ final class SignupConfirmation {
 
     var isChecking: Bool { state == .checking }
 
-    /// False while a sign-in is in flight. Every way off the screen reads this.
+    /// False while a sign-in is in flight.
     var canLeave: Bool { !isChecking }
 
-    /// Runs the sign-in once with the frozen credentials. A second tap while one is
-    /// in flight is dropped.
+    /// Steps done out of three: account created, link opened, back in the app.
+    var stepsDone: Int { linkOpened ? 3 : 1 }
+
+    /// Continue: runs the sign-in once with the frozen credentials. A second tap
+    /// while one is in flight is dropped.
     func continueAfterConfirming(
         signIn: (_ email: String, _ password: String) async -> ConfirmationCheck
     ) async {
+        await check(quietly: false, signIn: signIn)
+    }
+
+    /// The app came back to the foreground, most likely from the email or the
+    /// confirmation page. Tries the same sign-in so the screen resolves without a
+    /// tap, but says nothing when the link has not been opened: the person may
+    /// only have switched apps.
+    func checkOnReturn(
+        signIn: (_ email: String, _ password: String) async -> ConfirmationCheck
+    ) async {
+        await check(quietly: true, signIn: signIn)
+    }
+
+    private func check(
+        quietly: Bool,
+        signIn: (_ email: String, _ password: String) async -> ConfirmationCheck
+    ) async {
         guard !isChecking else { return }
+        let before = state
         state = .checking
         switch await signIn(pending.email, pending.password) {
         case .signedIn:
             // `AuthStore.state` flipped; the root router takes it to onboarding.
+            linkOpened = true
             state = .idle
         case .notConfirmedYet:
-            state = .notConfirmed
+            state = quietly ? before : .notConfirmed
         case .failed(let message):
-            state = .failed(message)
+            state = quietly ? before : .failed(message)
+        }
+    }
+
+    /// Re-sends the link to this address. A tap while one is sending is dropped.
+    func resend(send: (_ email: String) async -> AuthEmailOutcome) async {
+        guard resendState != .sending else { return }
+        resendState = .sending
+        switch await send(pending.email) {
+        case .sent:                resendState = .sent
+        case .rateLimited:         resendState = .throttled
+        case .failed(let message): resendState = .failed(message)
         }
     }
 }

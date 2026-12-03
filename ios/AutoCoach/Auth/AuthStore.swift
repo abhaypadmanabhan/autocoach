@@ -122,7 +122,11 @@ final class AuthStore {
     func signUp(email: String, password: String) async -> SignUpOutcome {
         let trimmedEmail = AuthValidation.normalized(email)
         do {
-            let response = try await supabase.auth.signUp(email: trimmedEmail, password: password)
+            let response = try await supabase.auth.signUp(
+                email: trimmedEmail,
+                password: password,
+                redirectTo: AppConfig.emailConfirmedURL
+            )
             switch response {
             case .session:
                 state = .signedIn
@@ -172,7 +176,8 @@ final class AuthStore {
         await sendEmail {
             try await self.supabase.auth.resend(
                 email: AuthValidation.normalized(email),
-                type: .signup
+                type: .signup,
+                emailRedirectTo: AppConfig.emailConfirmedURL
             )
         }
     }

@@ -25,6 +25,14 @@ enum AppConfig {
         return URL(string: "https://autocoach-production.up.railway.app")!
     }()
 
+    /// Where the confirmation email's link lands once Supabase has confirmed the
+    /// address: a web page that says so and sends the person back to the app.
+    /// Without it the link falls back to the project's Site URL, which is the
+    /// bare Railway API (#88). The Vercel origin is in the project's redirect
+    /// allowlist: `/auth/v1/verify?redirect_to=` with this URL redirects here,
+    /// while an unlisted host falls back to the Site URL (probed 2026-12-03).
+    static let emailConfirmedURL = URL(string: "https://autocoach-rho.vercel.app/auth/confirmed")!
+
     /// Reads an Info.plist string; rejects empty values and unresolved `$(…)`.
     private static func resolvedString(forKey key: String) -> String? {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: key) as? String else {
