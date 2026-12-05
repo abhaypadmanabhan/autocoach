@@ -29,10 +29,9 @@ The following report CSV files are currently tracked in the active repository tr
 - `backend/evals/reports/relational_grounded_observations.csv` (7.32 KB, Blob: `d8188d3192d82dcb1126b7ec3af24c16d0eafe60`)
 - `backend/evals/reports/sixrow_observations.csv` (6.84 KB, Blob: `24cc2b83373e4f33068619e6eb27e5970938ce89`)
 
-### Assessment of `backend/evals/golden/*.jsonl`
-Golden dataset files currently tracked in the tree (`backend/evals/golden/attention.jsonl`, `ddia.jsonl`, and `product_analytics.jsonl`) contain a `source_chunk_text` field carrying verbatim text snippets extracted from source books and papers.
-- **Status:** These files carry text chunks and are tracked in the active tree on both `dev` and `main`.
-- **Action:** Per scope instructions, these files are identified here but are **not modified** by this task.
+### Golden dataset follow-up
+
+At the time of this assessment, the three golden JSONL files carried excerpts at both branch tips. The [#90 decision](golden-eval-text-remediation.md) replaces those excerpts with content fingerprints in the current tree and records the evidence-matching comparison.
 
 ---
 
@@ -87,7 +86,7 @@ Repository details queried via GitHub CLI (`gh repo view --json visibility,forkC
 **Reasoning:**
 1. **`main` is clean:** The production branch `origin/main` NEVER contained the result CSV commits.
 2. **Files are deleted:** The files were deleted from the tree in commit `3379451` on July 10, 2026.
-3. **Zero public dissemination:** The repo has 0 forks and 0 open PRs.
+3. **Observed GitHub counts:** The repo showed 0 forks and 0 open PRs at the time of assessment. Copies outside those counts remain unmeasured.
 4. **Recurrence prevented:** `.gitignore` actively excludes `backend/evals/results/`.
 5. **No active agent disruption:** Over 5 active agent worktrees and Herdr orchestration runs are currently operating on branches derived from `dev`. A force-push now would break ongoing work.
 
@@ -156,12 +155,10 @@ git push origin --force --all
 
 **Human Action Required:** Please select one of the following decisions before any history rewrite action is taken:
 
-- [x] **APPROVE OPTION A (RECOMMENDED):** Leave `dev` history as-is. Accept that `main` is clean, 0 forks exist, and `.gitignore` prevents future CSV commits. No history rewrite or force-push will be executed.
+- [x] **APPROVE OPTION A (RECOMMENDED):** Leave `dev` history as-is. The CSV commits are confined to `dev` history and descendants, the assessment recorded 0 forks, and `.gitignore` excludes future result CSVs.
 - [ ] **APPROVE OPTION B:** Schedule a history rewrite using `git filter-repo` to purge the 3 CSV blobs from `dev` history **after** all active Herdr agent runs finish.
 
 **Decision — 2026-07-29, by the repository owner: Option A.** History stays as-is; no rewrite,
 no force-push. Revisit only if the repo gains forks or a legal requirement appears.
 
-**Follow-up raised by this assessment:** the `backend/evals/golden/*.jsonl` files carry verbatim
-`source_chunk_text` and are **live in the tree on both `dev` and `main`** — a current exposure,
-unlike these deleted CSVs. Out of scope here; tracked separately.
+**Current-tree decision — #90:** Ship evidence fingerprints in the golden JSONL files through the normal branch flow. The [#90 assessment](golden-eval-text-remediation.md) applies the existing history decision and documents the remaining exposure in old snapshots.

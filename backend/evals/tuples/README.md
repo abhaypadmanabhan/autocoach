@@ -5,11 +5,9 @@ golden set. The Ragas runner (`backend/evals/run_ragas.py`) does **not** read
 from here — it reads the filled data from `backend/evals/golden/`. Your job:
 fill a template, then save the filled file as `golden/<doc>.jsonl`.
 
-> **Do not fabricate ground truth.** Every `source_chunk_text` must be a
-> verbatim (or near-verbatim) excerpt from the actual PDF, and every
-> `ideal_answer` must be a correct reference answer you wrote by hand. The
-> runner rejects template placeholders, but it cannot verify factual accuracy
-> — that is a human responsibility.
+Curate an exact excerpt from the ingested document as the evidence for each
+question. Keep the excerpt locally and commit its fingerprint. Write each
+question and reference answer in your own words.
 
 ## The 3 target docs
 
@@ -30,13 +28,13 @@ One JSON object per line (JSONL). Required fields:
 | field | type | meaning |
 | --- | --- | --- |
 | `question` | string | A real question a learner would ask. |
-| `source_chunk_text` | string | ~200–500 chars of the chunk that **should** be retrieved. Used for deterministic `retrieval_hit_at_k` evidence matching after whitespace/hyphenation normalization. Use a verbatim excerpt from the PDF. (`source_chunk` is accepted as an alias.) |
+| `source_ref` | object | `length` is the positive character count after normalization. `sha256` is the 64-character lowercase hexadecimal SHA-256 digest of the normalized excerpt. Copy the full object from the command below. |
 | `ideal_answer` | string | 1–3 sentence reference answer. Used as the Ragas reference for `context_precision` and `context_recall`. |
 | `concept_label` | string (optional) | Short label for grouping in the CSV output. |
 
-Example (real, hand-written — replace with your own):
+Example using synthetic evidence `abc`.
 ```json
-{"question": "What problem does the write-ahead log solve?", "source_chunk_text": "A write-ahead log (WAL) ensures durability by writing every change to a sequential log on disk before applying it to the in-memory data structure.", "ideal_answer": "It guarantees durability: changes are persisted to disk before being applied in memory.", "concept_label": "WAL"}
+{"question": "What string does the test document define?", "source_ref": {"length": 3, "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}, "ideal_answer": "It defines the string abc.", "concept_label": "Test fixture"}
 ```
 
 ## Step-by-step: from template to first Ragas baseline
@@ -49,10 +47,14 @@ Example (real, hand-written — replace with your own):
 3. **Paste that UUID into `../golden/<doc>.config.json`** under `document_id`,
    replacing the `REPLACE_WITH_...` placeholder. You may also set `top_k`,
    `max_zero_context_rows`, and `notes`.
-4. **Fill the template**: open `tuples/<doc>.template.jsonl`, replace every
-   `<paste ...>` field with real content (verbatim source excerpt + your
-   reference answer). Add rows until you have ~30. Difficulty mix: 10 easy /
-   10 medium / 10 hard, across chapters.
+4. **Fill the template.** For each row, pick a passage of about 200–500
+   characters from one ingested chunk. Save the passage in a local UTF-8 file
+   outside the repository and generate its fingerprint from `backend/`:
+   ```bash
+   python -c 'import json, sys; from evals.evidence import make_source_ref; print(json.dumps(make_source_ref(sys.stdin.read())))' < /path/to/local/excerpt.txt
+   ```
+   Replace the template's `source_ref` object with the output. Add rows until
+   you have about 30 across chapters (10 easy, 10 medium, 10 hard).
 5. **Save the filled file as `../golden/<doc>.jsonl`** (overwrite the sample
    scaffold if present).
 6. **Install eval deps + run**:
@@ -77,12 +79,13 @@ Example (real, hand-written — replace with your own):
   upload the PDF, paste the UUID, re-run.
 - **Placeholder / empty tuple fields** → `TupleError` naming the file + line.
 - **Missing required fields** → helpful message pointing back to this README.
+- **Invalid evidence reference** → file and line, with the expected length and digest format.
 - **Bad JSON** → the offending file + line number.
 - **Zero-context live retrieval** → the run aborts when more than `max_zero_context_rows` rows return no contexts. The default is `0`; the error lists row indexes and questions.
 
 ## What the runner CANNOT check
 
-- Whether `source_chunk_text` is actually verbatim from the PDF.
+- Whether the chosen evidence is the right passage for the question.
 - Whether `ideal_answer` is factually correct.
 - Whether a question is at the right difficulty.
 
@@ -93,8 +96,8 @@ Those are curation quality — a human step.
 | metric | measures | starting bar |
 | --- | --- | --- |
 | `context_precision` | Of retrieved chunks, how many are relevant? | ≥ 0.6 |
-| `context_recall` | Whether claims in the `ideal_answer` reference are supported by retrieved contexts. It is not a direct `source_chunk_text` substring check. | ≥ 0.7 |
-| `retrieval_hit_at_k` | Whether any retrieved context contains the curated `source_chunk_text` evidence after deterministic normalization. | ≥ 0.85 |
+| `context_recall` | Whether claims in the `ideal_answer` reference are supported by retrieved contexts. | ≥ 0.7 |
+| `retrieval_hit_at_k` | Whether a normalized passage in one retrieved context matches the curated evidence fingerprint. | ≥ 0.85 |
 | `faithfulness` | Is the generated answer grounded in retrieved contexts? Uses generated answer + retrieved contexts. | ≥ 0.8 |
 | `answer_relevancy` | Does the answer address the question? Uses question + generated answer. | ≥ 0.75 |
 

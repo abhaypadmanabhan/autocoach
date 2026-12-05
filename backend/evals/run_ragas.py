@@ -30,13 +30,12 @@ import datetime as dt
 import json
 import logging
 import math
-import re
 import sys
-import unicodedata
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from evals.config import ConfigError, PlaceholderDocIdError, load_config
+from evals.evidence import normalize_evidence_text, reference_hit_at_k
 from evals.tuples_io import TupleError, load_tuples
 
 logger = logging.getLogger("evals.run_ragas")
@@ -106,21 +105,12 @@ class EvalResult(Protocol):
     def to_pandas(self) -> pd.DataFrame: ...
 
 
-def _normalize_evidence_text(text: str) -> str:
-    """Collapse PDF extraction artifacts for deterministic evidence matching."""
-    normalized = unicodedata.normalize("NFKC", text).lower()
-    normalized = normalized.replace("\u00ad", "")
-    normalized = re.sub(r"(?<=\w)-\s+(?=\w)", "", normalized)
-    normalized = re.sub(r"(?<=\w)!\s+(?=\w)", "", normalized)
-    return re.sub(r"[^a-z0-9]+", "", normalized)
-
-
 def retrieval_hit_at_k(source_chunk_text: str, contexts: list[str]) -> bool:
-    """True when the curated source excerpt appears in one retrieved context."""
-    expected = _normalize_evidence_text(source_chunk_text)
+    """Match legacy inline evidence within a single retrieved context."""
+    expected = normalize_evidence_text(source_chunk_text)
     if not expected:
         return False
-    return any(expected in _normalize_evidence_text(ctx or "") for ctx in contexts)
+    return any(expected in normalize_evidence_text(ctx or "") for ctx in contexts)
 
 
 def live_retrieve(query: str, document_id: str, top_k: int) -> list[dict[str, Any]]:
@@ -237,21 +227,23 @@ def build_dataset(
     from datasets import Dataset  # lazy: keeps `import evals.run_ragas` light
 
     questions, answers, contexts, ground_truths, concept_labels = [], [], [], [], []
-    source_chunk_texts, retrieval_hits, context_counts, row_indexes = [], [], [], []
+    retrieval_hits, context_counts, row_indexes = [], [], []
     retrieved_chunk_ids = []
     for i, row in enumerate(tuples, 1):
         q = row["question"]
         retrieved = list(retrieve(query=q, document_id=document_id, top_k=top_k) or [])
         ctxs, chunk_ids = _split_contexts_and_chunk_ids(retrieved, doc=doc, row_index=i)
         ans = answer(question=q, contexts=ctxs)
-        source_chunk_text = row["source_chunk_text"]
+        if "source_ref" in row:
+            hit = reference_hit_at_k(row["source_ref"], ctxs)
+        else:
+            hit = retrieval_hit_at_k(row["source_chunk_text"], ctxs)
         questions.append(q)
         answers.append(ans)
         contexts.append(ctxs)
         ground_truths.append(row["ideal_answer"])
         concept_labels.append(row.get("concept_label", ""))
-        source_chunk_texts.append(source_chunk_text)
-        retrieval_hits.append(retrieval_hit_at_k(source_chunk_text, ctxs))
+        retrieval_hits.append(hit)
         context_counts.append(len(ctxs))
         retrieved_chunk_ids.append(chunk_ids)
         row_indexes.append(i)
@@ -266,7 +258,6 @@ def build_dataset(
             "contexts": contexts,
             "ground_truth": ground_truths,
             "concept_label": concept_labels,
-            "source_chunk_text": source_chunk_texts,
             "retrieval_hit_at_k": retrieval_hits,
             "context_count": context_counts,
             "retrieved_chunk_ids": retrieved_chunk_ids,

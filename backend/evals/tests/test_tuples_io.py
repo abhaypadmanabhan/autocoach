@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from evals.tuples_io import TupleError, load_tuples, validate_tuple
+from evals.tuples_io import GOLDEN_DIR, TupleError, load_tuples, validate_tuple
 
 _VALID = {
     "question": "TEST FIXTURE: q?",
@@ -36,6 +36,26 @@ def test_source_chunk_alias_normalized():
     out = validate_tuple(row, doc="ddia", path=_PATH, lineno=2)
     assert "source_chunk_text" in out and "source_chunk" not in out
     assert out["source_chunk_text"] == "TEST FIXTURE: src"
+
+
+@pytest.mark.parametrize("source_ref", [
+    None,
+    {"length": 0, "sha256": "a" * 64},
+    {"length": True, "sha256": "a" * 64},
+    {"length": 12, "sha256": "not a digest"},
+    {"length": 12, "sha256": "f" * 64, "text": "unexpected plaintext"},
+])
+def test_malformed_source_reference_raises(source_ref):
+    row = dict(_VALID, source_ref=source_ref)
+    del row["source_chunk_text"]
+    with pytest.raises(TupleError, match=r"ddia\.jsonl:3: .*source_ref"):
+        validate_tuple(row, doc="ddia", path=_PATH, lineno=3)
+
+
+def test_source_reference_rejects_inline_evidence():
+    row = dict(_VALID, source_ref={"length": 12, "sha256": "f" * 64})
+    with pytest.raises(TupleError, match="use only 'source_ref'"):
+        validate_tuple(row, doc="ddia", path=_PATH, lineno=3)
 
 
 def test_missing_required_field_raises():
@@ -91,6 +111,18 @@ def test_unknown_field_warns(caplog):
 
 
 # --- load_tuples: file integration ---
+
+def test_published_tuples_store_only_evidence_references():
+    golden_files = sorted(GOLDEN_DIR.glob("*.jsonl"))
+    assert golden_files
+    for path in golden_files:
+        rows = load_tuples(path.stem)
+        assert rows, path.name
+        for index, row in enumerate(rows, 1):
+            assert set(row) == {"question", "source_ref", "ideal_answer", "concept_label"}, (
+                path.name, index, sorted(row)
+            )
+
 
 def test_load_tuples_valid_with_limit(fixtures_dir: Path):
     rows = load_tuples("ddia_valid", limit=2, golden_dir=fixtures_dir)

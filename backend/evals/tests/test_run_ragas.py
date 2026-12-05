@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from hashlib import sha256
 
 import pytest
 
@@ -76,6 +77,49 @@ def test_retrieval_hit_at_k_fails_when_expected_evidence_is_absent():
     contexts = ["TEST FIXTURE: this chunk talks only about a database index."]
 
     assert rr.retrieval_hit_at_k(expected, contexts) is False
+
+
+def test_source_reference_preserves_scores_and_csv(tmp_path, fixtures_dir):
+    pytest.importorskip("datasets")
+    from evals.evidence import make_source_ref
+
+    excerpt = "The office handles long-range signals."
+    normalized = b"theofficehandleslongrangesignals"
+    source_ref = {"length": len(normalized), "sha256": sha256(normalized).hexdigest()}
+    assert make_source_ref(excerpt) == source_ref
+
+    def retrieve(query, document_id, top_k):
+        contents = {
+            "hit": ["Irrelevant chunk.", "Prefix. The oﬃce handles long-\nrange signals."],
+            "miss": ["The office handles", "long-range signals."],
+        }[query]
+        return [{"id": i, "content": text} for i, text in enumerate(contents)]
+
+    scores = []
+    outputs = []
+    for variant, evidence in (
+        ("inline", {"source_chunk_text": excerpt}),
+        ("referenced", {"source_ref": source_ref}),
+    ):
+        golden = tmp_path / variant
+        golden.mkdir()
+        (golden / "ddia_valid.config.json").write_bytes(
+            (fixtures_dir / "ddia_valid.config.json").read_bytes()
+        )
+        (golden / "ddia_valid.jsonl").write_text("\n".join(
+            json.dumps({"question": q, "ideal_answer": "Test answer.", **evidence})
+            for q in ("hit", "miss")
+        ))
+        result_dir = golden / "results"
+        scores.append(rr.run_one(
+            "ddia_valid", limit=None, top_k=2, retrieve=retrieve, answer=_stub_answer,
+            evaluator=_stub_evaluator, golden_dir=golden, results_dir=result_dir, no_langfuse=True,
+        ))
+        outputs.append(next(result_dir.glob("*.csv")).read_bytes())
+
+    assert scores[1]["retrieval_hit_at_k"].tolist() == [True, False]
+    pd.testing.assert_frame_equal(*scores)
+    assert outputs[0] == outputs[1]
 
 
 def test_build_dataset_uses_injected_adapters():

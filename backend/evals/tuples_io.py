@@ -2,7 +2,7 @@
 
 A golden tuple is one JSON object per line in ``golden/<doc>.jsonl``::
 
-    {"question": "...", "source_chunk_text": "...",
+    {"question": "...", "source_ref": {"length": 100, "sha256": "..."},
      "ideal_answer": "...", "concept_label": "..."}
 
 This module is stdlib-only so it is importable + testable without the app,
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -24,13 +25,13 @@ EVAL_DIR = Path(__file__).resolve().parent
 GOLDEN_DIR = EVAL_DIR / "golden"
 _BACKEND_DIR = EVAL_DIR.parent
 
-# `source_chunk` (as the issue writes it) is accepted as an alias for
-# `source_chunk_text` (the on-disk field name).
+# Older local datasets and synthetic fixtures can use inline evidence.
 _REQUIRED_TUPLE_FIELDS = ("question", "ideal_answer")
 _SOURCE_FIELD = "source_chunk_text"
 _SOURCE_ALIAS = "source_chunk"
+_SOURCE_REF = "source_ref"
 _ALL_TUPLE_FIELDS = frozenset(
-    {*_REQUIRED_TUPLE_FIELDS, _SOURCE_FIELD, "concept_label"}
+    {*_REQUIRED_TUPLE_FIELDS, _SOURCE_FIELD, _SOURCE_REF, "concept_label"}
 )
 
 # Markers that indicate a tuple field still holds a template placeholder rather
@@ -71,8 +72,8 @@ def load_tuples(
     """Read + validate ``golden/<doc>.jsonl`` into a list of tuple dicts.
 
     Blank lines and lines starting with ``#`` are skipped. ``limit`` caps the
-    number of tuples returned (handy for dry runs). Each tuple is normalized so
-    the source field is always available as ``source_chunk_text``.
+    number of tuples returned (handy for dry runs). Legacy inline evidence is
+    normalized to the ``source_chunk_text`` field.
 
     Raises:
         FileNotFoundError: the jsonl file does not exist.
@@ -97,7 +98,7 @@ def load_tuples(
 
     if not rows:
         logger.warning(
-            "No tuples found in %s. Curate real (question, source_chunk, "
+            "No tuples found in %s. Curate real (question, source_ref, "
             "ideal_answer) tuples — see backend/evals/tuples/README.md.",
             _rel(path),
         )
@@ -112,16 +113,29 @@ def validate_tuple(row: Any, *, doc: str, path: Path, lineno: int) -> dict:
             f"got {type(row).__name__}."
         )
 
-    # Normalize the source field alias.
-    if _SOURCE_FIELD not in row and _SOURCE_ALIAS in row:
-        row[_SOURCE_FIELD] = row.pop(_SOURCE_ALIAS)
+    location = f"{_rel(path)}:{lineno}"
+    text_fields = _REQUIRED_TUPLE_FIELDS
+    if _SOURCE_REF in row:
+        if _SOURCE_FIELD in row or _SOURCE_ALIAS in row:
+            raise TupleError(f"{location}: use only 'source_ref' for referenced evidence.")
+        ref = row[_SOURCE_REF]
+        if not isinstance(ref, dict) or set(ref) != {"length", "sha256"}:
+            raise TupleError(f"{location}: 'source_ref' must contain 'length' and 'sha256'.")
+        if type(ref["length"]) is not int or ref["length"] < 1:
+            raise TupleError(f"{location}: 'source_ref.length' must be a positive integer.")
+        if not isinstance(ref["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", ref["sha256"]):
+            raise TupleError(f"{location}: 'source_ref.sha256' must be 64 lowercase hex digits.")
+    else:
+        text_fields += (_SOURCE_FIELD,)
+        if _SOURCE_FIELD not in row and _SOURCE_ALIAS in row:
+            row[_SOURCE_FIELD] = row.pop(_SOURCE_ALIAS)
 
-    for field in (*_REQUIRED_TUPLE_FIELDS, _SOURCE_FIELD):
+    for field in text_fields:
         if field not in row:
             raise TupleError(
-                f"{_rel(path)}:{lineno}: missing required field '{field}'. "
-                f"Required: question, source_chunk_text (or source_chunk), "
-                f"ideal_answer. See backend/evals/tuples/README.md."
+                f"{location}: missing required field '{field}'. "
+                f"Provide question, ideal_answer and source_ref "
+                f"(or legacy source_chunk_text). See backend/evals/tuples/README.md."
             )
         value = row[field]
         if not isinstance(value, str) or not value.strip():
@@ -139,7 +153,7 @@ def validate_tuple(row: Any, *, doc: str, path: Path, lineno: int) -> dict:
 
     # Reject tuples that still contain template placeholders — guards against
     # running evals on unfilled templates.
-    for field in (*_REQUIRED_TUPLE_FIELDS, _SOURCE_FIELD):
+    for field in text_fields:
         if _is_placeholder_text(row[field]):
             raise TupleError(
                 f"{_rel(path)}:{lineno}: field '{field}' still looks like a "
