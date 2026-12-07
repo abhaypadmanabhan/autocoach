@@ -78,15 +78,28 @@ likely to break, with the reason.
       back to AutoCoach", or "This link has expired" with how to get a new one, then strips the
       one-time `?code=` from the address bar. That code is useless without the PKCE verifier
       held on the phone, and the app never exchanges it (it signs in with the password).
-      Rendered locally in all three states (confirmed, expired, other error); not yet deployed.
+      It claims "Email confirmed" only when the redirect carries proof (`?code=`, or a resent
+      link's `#access_token=…&type=signup`); a direct visit or refresh shows "Finish in the
+      AutoCoach app". Error pages use fixed copy, never text from the URL, and every outcome
+      ends on "sign in with your email and password", which works even if the app was closed
+      (Continue lives only on the in-app screen). Rendered locally in all four states; not
+      yet deployed, so until the web app ships the link lands on a 404 on Vercel.
 - [ ] Coming back to the app (from Mail or that page) re-checks on its own: confirmed → the
       steps show 3/3 and it goes to onboarding; not confirmed → nothing shown. Resend's result
       belongs to the address it was sent for, so switching address never shows an old result.
-- [ ] ⚠ **Resend is proven at the API level only** (429 then 200 after 60 s, 2026-12-01) plus
-      unit tests for each outcome. An in-app tap was tried 2026-12-03 15:01 but the project's
-      email-send limit was spent by that day's runs: sign-up returned 429 and made no account
-      (the app shows "Email rate limit exceeded."), and Resend answers 200 even for an unknown
-      address. Re-run with one fresh address in a quiet hour.
+- [ ] ⚠ **Resend delivered end to end at the API level** (2026-12-07, one fresh address,
+      the app's exact calls: PKCE sign-up with the `/auth/confirmed` redirect, then
+      `resend(type: signup)` with the same redirect): Resend at 16 s → 429, at 3 min → 200 and
+      `confirmation_sent_at` moved · the resent link → 303 to
+      `/auth/confirmed#access_token=…&type=signup` (Supabase issues resent links without PKCE,
+      so no `?code=`; the page reads this as confirmed) · `email_confirmed_at` set. Not yet
+      tapped in the app UI: the Resend button only calls that same SDK method, and its four
+      outcomes are unit-tested. Resend answers 200 even for an unknown address, so check
+      `auth.users` before treating a 200 as proof.
+- [ ] Leaving the screen mid-request is held from the tap itself: Create account, Continue and
+      the return-to-app check mark the screen busy before their task starts (unit-tested with no
+      `await` in between). The login screen still starts its sign-in inside a task; same class,
+      lower risk (leaving login mid-sign-in just signs you in), not changed here.
 - [ ] ⚠ **Sign in with Apple needs two console changes nobody has made** (see Blockers). Until
       then it will fail. This is config, not code.
 - [ ] Forgot password sends a real reset email
