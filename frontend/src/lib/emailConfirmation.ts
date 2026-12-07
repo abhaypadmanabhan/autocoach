@@ -3,24 +3,27 @@
  *
  * Supabase confirms the address before it redirects here. A success carries a
  * one-time `?code=` for the PKCE flow (useless without the verifier the app
- * holds); a failure carries `error`, `error_code` and `error_description` in the
- * fragment (or, for some flows, the query). Anything else is treated as success:
- * the page is only ever reached from the email link.
+ * holds); a failure carries `error` and `error_code` in the fragment (or, for
+ * some flows, the query). Nothing else counts as proof: a direct visit, a
+ * bookmark or a refresh (the page strips the code) reads as `unknown`, and the
+ * page must not claim the address was confirmed.
+ *
+ * `error_description` is never read: anyone can put text in a URL, and the page
+ * must not show it under its own heading.
  */
 export type EmailConfirmationResult =
   | { kind: "confirmed" }
   | { kind: "expired" }
-  | { kind: "failed"; message: string };
+  | { kind: "failed" }
+  | { kind: "unknown" };
 
 export function readEmailConfirmation(search: string, hash: string): EmailConfirmationResult {
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const query = new URLSearchParams(search.replace(/^\?/, ""));
-  const code = params.get("error_code") ?? query.get("error_code");
+  const errorCode = params.get("error_code") ?? query.get("error_code");
   const error = params.get("error") ?? query.get("error");
-  if (!code && !error) return { kind: "confirmed" };
-  if (code === "otp_expired") return { kind: "expired" };
-  const description = params.get("error_description") ?? query.get("error_description");
-  const message = (description ?? "").trim() || "The link could not be checked";
-  // Supabase's descriptions carry no full stop; the page puts a sentence after it.
-  return { kind: "failed", message: /[.!?]$/.test(message) ? message : `${message}.` };
+  if (errorCode === "otp_expired") return { kind: "expired" };
+  if (errorCode || error) return { kind: "failed" };
+  if (query.get("code")) return { kind: "confirmed" };
+  return { kind: "unknown" };
 }
