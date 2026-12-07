@@ -59,7 +59,6 @@ enum AuthEmailOutcome: Equatable, Sendable {
 @Observable
 final class AuthStore {
     private(set) var state: AuthState = .loading
-    var signInErrorMessage: String?
 
     let supabase: SupabaseClient
     // `nonisolated(unsafe)`: cancelled from `deinit` (a nonisolated context).
@@ -94,31 +93,10 @@ final class AuthStore {
         }
     }
 
-    /// Email + password sign-in (web parity). Errors surface in
-    /// ``signInErrorMessage`` rather than throwing, so the LoginView can render
-    /// them inline without a do/catch ceremony at every call site.
-    func signIn(email: String, password: String) async {
-        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedEmail.isEmpty, !password.isEmpty else {
-            signInErrorMessage = "Enter your email and password."
-            return
-        }
-        signInErrorMessage = nil
-        do {
-            _ = try await supabase.auth.signIn(email: trimmedEmail, password: password)
-            // The `.signedIn` event updates `state`; set defensively too.
-            state = .signedIn
-        } catch {
-            signInErrorMessage = friendlyMessage(error)
-        }
-    }
-
     /// Email + password signup (PRD §5.2).
     ///
     /// Returns rather than throwing so `SignupView` can switch straight onto a
-    /// designed state. Errors are **not** written to ``signInErrorMessage`` here —
-    /// that property belongs to the login form and reusing it leaks a stale signup
-    /// error onto the sign-in screen.
+    /// designed state.
     func signUp(email: String, password: String) async -> SignUpOutcome {
         let trimmedEmail = AuthValidation.normalized(email)
         do {
@@ -154,11 +132,9 @@ final class AuthStore {
         }
     }
 
-    /// Signs in after the user says they opened the confirmation link.
-    ///
-    /// Kept apart from ``signIn(email:password:)`` so the check-your-inbox screen
-    /// can tell "not confirmed yet" from a real failure, and so a failure never
-    /// lands in the login form's ``signInErrorMessage``.
+    /// Email + password sign-in that tells "not confirmed yet" from a real
+    /// failure. Used by the check-your-inbox screen and by sign-in, which offers
+    /// Resend for an unconfirmed address (#88).
     func signInAfterConfirmation(email: String, password: String) async -> ConfirmationCheck {
         do {
             _ = try await supabase.auth.signIn(email: AuthValidation.normalized(email), password: password)
@@ -231,7 +207,6 @@ final class AuthStore {
     }
 
     func signOut() async {
-        signInErrorMessage = nil
         try? await supabase.auth.signOut()
         // The `.signedOut` event updates `state`; set defensively too.
         state = .signedOut

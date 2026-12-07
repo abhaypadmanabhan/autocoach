@@ -13,7 +13,7 @@ struct LoginView: View {
 
     @State private var email: String = ""
     @State private var password: String = ""
-    @State private var signingIn = false
+    @State private var flow = LoginFlow()
     /// Populated on blur only — never on keystroke. Typing a valid email one
     /// character at a time otherwise means being told it is malformed six times.
     @State private var emailProblem: String?
@@ -42,13 +42,13 @@ struct LoginView: View {
                              isSecure: true, revealToggle: true)
                         .focused($focused, equals: .password)
                         .submitLabel(.go)
-                        .onSubmit { Task { await submit() } }
+                        .onSubmit { submit() }
                 }
                 .onChange(of: focused) { previous, _ in
                     if previous == .email { emailProblem = AuthValidation.emailProblem(email) }
                 }
 
-                if let err = auth.signInErrorMessage {
+                if let err = flow.failure {
                     Text(err)
                         .font(ACXFont.body(15))
                         .foregroundStyle(ACXColor.error)
@@ -56,13 +56,18 @@ struct LoginView: View {
                         .accessibilityLabel("Error: \(err)")
                 }
 
+                if let unconfirmed = flow.unconfirmed {
+                    unconfirmedNotice(unconfirmed)
+                        .padding(.top, 16)
+                }
+
                 Button {
-                    Task { await submit() }
+                    submit()
                 } label: {
-                    Text(signingIn ? "Signing in…" : "Sign in")
+                    Text(flow.signingIn ? "Signing in…" : "Sign in")
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(signingIn || !isValid)
+                .disabled(flow.signingIn || !isValid)
                 .opacity(isValid ? 1 : 0.45)
                 .padding(.top, 28)
 
@@ -108,12 +113,35 @@ struct LoginView: View {
         .padding(.top, 24)
     }
 
-    private func submit() async {
-        guard !signingIn, isValid else { return }
+    /// The recovery route for an address that is not confirmed yet: the inbox
+    /// screen is gone after a relaunch, and an expired link's page sends people
+    /// here, so Resend has to be reachable from sign-in (#88).
+    private func unconfirmedNotice(_ confirmation: SignupConfirmation) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Your email isn't confirmed yet")
+                .font(ACXFont.bodySemibold(15))
+                .foregroundStyle(ACXColor.ink)
+            Text("Open the link we sent to \(confirmation.pending.email), then sign in again.")
+                .font(ACXFont.body(15))
+                .foregroundStyle(ACXColor.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            ResendConfirmationRow(state: confirmation.resendState) {
+                Task {
+                    await confirmation.resend { address in
+                        await auth.resendConfirmation(email: address)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func submit() {
+        guard isValid else { return }
         focused = nil
-        signingIn = true
-        await auth.signIn(email: email, password: password)
-        signingIn = false
+        flow.startSignIn(email: email, password: password) { email, password in
+            await auth.signInAfterConfirmation(email: email, password: password)
+        }
     }
 }
 

@@ -226,31 +226,8 @@ struct SignupView: View {
     }
 
     private var resendRow: some View {
-        let resendState = flow.confirmation?.resendState ?? .idle
-        return VStack(alignment: .leading, spacing: 12) {
-            Button(resendState == .sending ? "Sending…" : "Resend confirmation") {
-                Task { await resend() }
-            }
-            .buttonStyle(GhostButtonStyle())
-            .disabled(resendState == .sending)
-
-            switch resendState {
-            case .idle, .sending:
-                EmptyView()
-            case .sent:
-                Text("Sent — check your inbox and spam folder.")
-                    .font(ACXFont.body(15))
-                    .foregroundStyle(ACXColor.ink)
-            case .throttled:
-                Text("Too many requests — wait a minute, then try again.")
-                    .font(ACXFont.body(15))
-                    .foregroundStyle(ACXColor.ink)
-            case .failed(let message):
-                Text(message)
-                    .font(ACXFont.body(15))
-                    .foregroundStyle(ACXColor.error)
-                    .accessibilityLabel("Error: \(message)")
-            }
+        ResendConfirmationRow(state: flow.confirmation?.resendState ?? .idle) {
+            Task { await resend() }
         }
     }
 
@@ -372,4 +349,37 @@ private struct ConfirmationSteps: View {
             supabaseKey: "demo"
         )
     ))
+}
+
+/// Resend confirmation and what came of it. Shared by the check-your-inbox screen
+/// and sign-in's unconfirmed-address notice.
+struct ResendConfirmationRow: View {
+    let state: SignupConfirmation.ResendState
+    let action: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(state == .sending ? "Sending…" : "Resend confirmation", action: action)
+                .buttonStyle(GhostButtonStyle())
+                .disabled(state == .sending)
+
+            switch state {
+            case .idle, .sending:
+                EmptyView()
+            case .sent:
+                Text("Sent — check your inbox and spam folder.")
+                    .font(ACXFont.body(15))
+                    .foregroundStyle(ACXColor.ink)
+            case .throttled:
+                Text("Too many requests — wait a minute, then try again.")
+                    .font(ACXFont.body(15))
+                    .foregroundStyle(ACXColor.ink)
+            case .failed(let message):
+                Text(message)
+                    .font(ACXFont.body(15))
+                    .foregroundStyle(ACXColor.error)
+                    .accessibilityLabel("Error: \(message)")
+            }
+        }
+    }
 }

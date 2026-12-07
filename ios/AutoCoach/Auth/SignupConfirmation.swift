@@ -168,3 +168,48 @@ final class SignupConfirmation {
         }
     }
 }
+
+/// The sign-in screen's submission, and its recovery for an unconfirmed address.
+///
+/// Relaunching the app drops the check-your-inbox screen and its Resend. An
+/// expired or failed confirmation link sends the person to sign in, so sign-in
+/// has to tell "not confirmed yet" apart from a wrong password and offer Resend
+/// for that address there (#88 review round 4).
+@MainActor
+@Observable
+final class LoginFlow {
+    private(set) var signingIn = false
+    private(set) var failure: String?
+    /// Set when Supabase refused the sign-in because the address is not
+    /// confirmed: holds that address and its Resend state.
+    private(set) var unconfirmed: SignupConfirmation?
+
+    /// Starts a sign-in with what was typed. Busy before it returns; a tap while
+    /// one is in flight is dropped (returns nil).
+    @discardableResult
+    func startSignIn(email: String, password: String,
+                     signIn: @escaping SignupConfirmation.SignIn) -> Task<Void, Never>? {
+        guard !signingIn else { return nil }
+        signingIn = true
+        failure = nil
+        let pending = PendingSignup(email: AuthValidation.normalized(email), password: password)
+        return Task { self.finish(await signIn(pending.email, pending.password), pending) }
+    }
+
+    private func finish(_ result: ConfirmationCheck, _ pending: PendingSignup) {
+        switch result {
+        case .signedIn:
+            // `AuthStore.state` flipped; the root router takes it from here.
+            unconfirmed = nil
+        case .notConfirmedYet:
+            // Same address again keeps its Resend result on screen.
+            if unconfirmed?.pending.email != pending.email {
+                unconfirmed = SignupConfirmation(pending: pending)
+            }
+        case .failed(let message):
+            failure = message
+            unconfirmed = nil
+        }
+        signingIn = false
+    }
+}

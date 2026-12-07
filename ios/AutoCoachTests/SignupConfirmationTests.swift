@@ -308,3 +308,65 @@ private final class Gate<Result: Sendable> {
         continuation = nil
     }
 }
+
+/// Sign-in's recovery route for an address that is not confirmed yet (#88 review
+/// round 4): the inbox screen is gone after a relaunch, so Resend lives here too.
+@MainActor
+struct LoginFlowTests {
+    @Test func anUnconfirmedAddressOffersResendForThatAddress() async {
+        let flow = LoginFlow()
+        await flow.startSignIn(email: " new@example.com ", password: "pw-123456") { _, _ in
+            .notConfirmedYet
+        }?.value
+
+        #expect(flow.unconfirmed?.pending.email == "new@example.com")
+        #expect(flow.failure == nil)
+        #expect(!flow.signingIn)
+
+        var sentTo: [String] = []
+        await flow.unconfirmed?.resend { address in
+            sentTo.append(address)
+            return .sent
+        }
+        #expect(sentTo == ["new@example.com"])
+        #expect(flow.unconfirmed?.resendState == .sent)
+    }
+
+    @Test func aWrongPasswordIsAFailureNotAnUnconfirmedAddress() async {
+        let flow = LoginFlow()
+        await flow.startSignIn(email: "a@example.com", password: "pw-123456") { _, _ in
+            .notConfirmedYet
+        }?.value
+        await flow.startSignIn(email: "a@example.com", password: "wrong-pass") { _, _ in
+            .failed("Invalid login credentials.")
+        }?.value
+
+        #expect(flow.unconfirmed == nil)
+        #expect(flow.failure == "Invalid login credentials.")
+    }
+
+    @Test func retryingTheSameAddressKeepsItsResendResult() async {
+        let flow = LoginFlow()
+        await flow.startSignIn(email: "a@example.com", password: "pw-123456") { _, _ in .notConfirmedYet }?.value
+        await flow.unconfirmed?.resend { _ in .rateLimited }
+        await flow.startSignIn(email: "a@example.com", password: "pw-123456") { _, _ in .notConfirmedYet }?.value
+
+        #expect(flow.unconfirmed?.resendState == .throttled)
+    }
+
+    @Test func aSecondTapWhileSigningInIsDropped() async {
+        let flow = LoginFlow()
+        let gate = Gate<ConfirmationCheck>()
+        let first = flow.startSignIn(email: "a@example.com", password: "pw-123456") { _, _ in
+            await gate.wait()
+        }
+        #expect(flow.signingIn)
+        #expect(flow.startSignIn(email: "a@example.com", password: "pw-123456") { _, _ in .signedIn } == nil)
+
+        await gate.untilWaiting()
+        gate.open(with: .signedIn)
+        await first?.value
+        #expect(!flow.signingIn)
+        #expect(flow.unconfirmed == nil)
+    }
+}
