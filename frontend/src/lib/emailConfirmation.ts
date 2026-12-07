@@ -1,32 +1,54 @@
 /**
- * Reads where Supabase's email-confirmation redirect landed (#88).
+ * Where Supabase's email-confirmation redirect lands, and what the page may say
+ * about it (#88).
  *
- * Supabase confirms the address before it redirects here. A success carries
- * either a one-time `?code=` (the sign-up's own link, PKCE: useless without the
- * verifier the app holds) or, for a link from Resend, which Supabase issues
- * without PKCE, `#access_token=…&type=signup` (observed live 2026-12-07). A
- * failure carries `error` and `error_code` in the fragment (or, for some flows,
- * the query). Nothing else counts as proof: a direct visit, a
- * bookmark or a refresh (the page strips the code) reads as `unknown`, and the
- * page must not claim the address was confirmed.
+ * Supabase redirects to the page after it has handled the link. A success carries
+ * a one-time `?code=` (the sign-up's own link, PKCE) or, for a link from Resend,
+ * which Supabase issues without PKCE, `#access_token=…&refresh_token=…` (observed
+ * live 2026-12-07). A failure carries `error` and `error_code`.
  *
- * `error_description` is never read: anyone can put text in a URL, and the page
- * must not show it under its own heading.
+ * Two rules follow:
+ * - The tokens must be gone before any of the page's own scripts run. The root
+ *   layout's analytics provider builds a Supabase client (which reads the URL on
+ *   start) and PostHog, both before this page's component mounts. So
+ *   {@link CONFIRMATION_URL_SCRUB_SCRIPT} runs ahead of every Next.js chunk and
+ *   replaces the URL with the bare path plus, on failure, `?outcome=expired` or
+ *   `?outcome=failed`. Nothing else from the redirect survives.
+ * - Anyone can craft a URL, so the page never claims the address was confirmed.
+ *   Without an error it says to go back to the app, which only signs in once
+ *   Supabase accepts the password for a confirmed address.
  */
-export type EmailConfirmationResult =
-  | { kind: "confirmed" }
-  | { kind: "expired" }
-  | { kind: "failed" }
-  | { kind: "unknown" };
+export const EMAIL_CONFIRMED_PATH = "/auth/confirmed";
 
-export function readEmailConfirmation(search: string, hash: string): EmailConfirmationResult {
-  const params = new URLSearchParams(hash.replace(/^#/, ""));
-  const query = new URLSearchParams(search.replace(/^\?/, ""));
-  const errorCode = params.get("error_code") ?? query.get("error_code");
-  const error = params.get("error") ?? query.get("error");
-  if (errorCode === "otp_expired") return { kind: "expired" };
-  if (errorCode || error) return { kind: "failed" };
-  if (query.get("code")) return { kind: "confirmed" };
-  if (params.get("access_token") && params.get("type") === "signup") return { kind: "confirmed" };
-  return { kind: "unknown" };
+/**
+ * Inline script for the root layout (`next/script`, `beforeInteractive`). Plain
+ * ES5 so it runs as shipped; tested by executing this exact string.
+ */
+export const CONFIRMATION_URL_SCRUB_SCRIPT = `(function () {
+  var l = window.location;
+  if (l.pathname.replace(/\\/+$/, "") !== "${EMAIL_CONFIRMED_PATH}") return;
+  var outcome = "";
+  try {
+    var h = new URLSearchParams(l.hash.replace(/^#/, ""));
+    var q = new URLSearchParams(l.search.replace(/^\\?/, ""));
+    var code = h.get("error_code") || q.get("error_code");
+    var error = h.get("error") || q.get("error");
+    outcome = code === "otp_expired" ? "expired" : code || error ? "failed" : "";
+  } catch (e) {}
+  try {
+    window.history.replaceState(null, "", l.pathname + (outcome ? "?outcome=" + outcome : ""));
+  } catch (e) {}
+})();`;
+
+export type EmailConfirmationResult =
+  | { kind: "returned" }
+  | { kind: "expired" }
+  | { kind: "failed" };
+
+/** Reads the outcome the scrub script left in the query. Anything else is `returned`. */
+export function readEmailConfirmation(search: string): EmailConfirmationResult {
+  const outcome = new URLSearchParams(search.replace(/^\?/, "")).get("outcome");
+  if (outcome === "expired") return { kind: "expired" };
+  if (outcome === "failed") return { kind: "failed" };
+  return { kind: "returned" };
 }

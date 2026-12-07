@@ -4,12 +4,12 @@ import dynamic from "next/dynamic";
 
 /**
  * Where the sign-up confirmation email's link lands (#88). The iOS app passes
- * this URL as the redirect; Supabase has already confirmed the address by the
- * time the browser gets here. The page says so and sends the person back to the
- * app, which signs them in on its own when it comes to the foreground.
+ * this URL as the redirect. The page sends the person back to the app, which
+ * signs them in on its own when it comes to the foreground.
  *
- * The outcome lives in the URL fragment, which never reaches the server, so the
- * message renders in the browser only.
+ * The root layout's scrub script (`CONFIRMATION_URL_SCRUB_SCRIPT`) reduces the
+ * URL to `?outcome=` before any app script runs, so the message renders in the
+ * browser only.
  */
 const ConfirmationMessage = dynamic(() => import("./ConfirmationMessage"), {
   ssr: false,

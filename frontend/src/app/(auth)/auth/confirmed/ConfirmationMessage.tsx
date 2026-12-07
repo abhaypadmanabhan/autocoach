@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 
 import { type EmailConfirmationResult, readEmailConfirmation } from "@/lib/emailConfirmation";
@@ -8,52 +8,43 @@ import { type EmailConfirmationResult, readEmailConfirmation } from "@/lib/email
 /**
  * Fixed copy per outcome. Nothing from the URL is rendered: the outcome is only
  * a choice between these messages, so a crafted link cannot put its own words
- * under AutoCoach's heading.
+ * under AutoCoach's heading, and none of them says the address was confirmed
+ * (anyone can open this page with any URL).
  *
  * Every message ends on signing in with email and password, because that works
  * whatever the app is doing: still on Confirm your email (it also signs in on
- * its own when it comes back), closed, or reinstalled.
+ * its own when it comes back), closed, or reinstalled. Sign-in tells an
+ * unconfirmed address apart and offers Resend confirmation there.
  */
 const MESSAGES: Record<EmailConfirmationResult["kind"], { title: string; body: string }> = {
-  confirmed: {
-    title: "Email confirmed",
+  returned: {
+    title: "Go back to AutoCoach",
     body:
-      "Go back to AutoCoach. If it still shows Confirm your email, it signs you in on its own. " +
-      "If you closed the app, open it and sign in with your email and password.",
-  },
-  unknown: {
-    title: "Finish in the AutoCoach app",
-    body:
-      "Open AutoCoach and sign in with your email and password. If it says your email isn't " +
-      "confirmed yet, open the link in the email we sent you.",
+      "If the app still shows Confirm your email, it signs you in on its own once your email " +
+      "is confirmed. If you closed the app, open it and sign in with your email and password.",
   },
   expired: {
     title: "This link has expired",
     body:
-      "It was already used or is too old. If you confirmed already, sign in with your email and " +
-      "password. If not, open AutoCoach and tap Resend confirmation for a new link.",
+      "It was already used or is too old. Open AutoCoach and sign in with your email and " +
+      "password. If your email still needs confirming, tap Resend confirmation there.",
   },
   failed: {
     title: "We couldn't confirm your email",
     body:
-      "The link didn't work. Open AutoCoach and tap Resend confirmation for a new link, or sign " +
-      "in if you confirmed already.",
+      "The link didn't work. Open AutoCoach and sign in with your email and password. If your " +
+      "email still needs confirming, tap Resend confirmation there.",
   },
 };
 
-/** The outcome of the confirmation link, read from the redirect URL. */
+/** The outcome of the confirmation link, read from the URL the scrub script left. */
 export default function ConfirmationMessage() {
-  // Read once, before the effect below wipes the URL. Rendered client-only
-  // (see page.tsx), so `window` is always there.
+  // The root layout's scrub script already removed the code, tokens and error
+  // text before any app script ran; only `?outcome=` can be left. Rendered
+  // client-only (see page.tsx), so `window` is always there.
   const [result] = useState<EmailConfirmationResult>(() =>
-    readEmailConfirmation(window.location.search, window.location.hash),
+    readEmailConfirmation(window.location.search),
   );
-
-  useEffect(() => {
-    // Drop the one-time code, the tokens a resent link carries and any error
-    // details from the address bar and history.
-    window.history.replaceState(null, "", window.location.pathname);
-  }, []);
 
   const { title, body } = MESSAGES[result.kind];
   const isError = result.kind === "expired" || result.kind === "failed";

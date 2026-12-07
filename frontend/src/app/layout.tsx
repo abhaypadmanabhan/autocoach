@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import { Inter, Space_Grotesk, Space_Mono } from "next/font/google";
 import "./globals.css";
 import { AnalyticsProvider } from "@/components/providers/AnalyticsProvider";
 import { PosthogDebug } from "@/components/debug/PosthogDebug";
+import { CONFIRMATION_URL_SCRUB_SCRIPT } from "@/lib/emailConfirmation";
 
 const body = Inter({
   subsets: ["latin"],
@@ -36,6 +38,12 @@ export default function RootLayout({
 
   return (
     <html lang="en">
+      {/* Before any Next.js chunk: drops the session tokens a resent confirmation
+          link puts in /auth/confirmed's URL, ahead of the Supabase client and
+          PostHog below, which both read the URL (#88). */}
+      <Script id="auth-confirmed-scrub" strategy="beforeInteractive">
+        {CONFIRMATION_URL_SCRUB_SCRIPT}
+      </Script>
       <body className={`${body.variable} ${display.variable} ${mono.variable} font-sans antialiased`}>
         <AnalyticsProvider>
           {shouldRenderDebug && <PosthogDebug />}
