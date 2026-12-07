@@ -84,7 +84,7 @@ likely to break, with the reason.
       `#access_token=…&refresh_token=…`, a sign-up link as `?code=`. The root layout's Supabase
       client and PostHog both start before the page component, so a `beforeInteractive` script
       (`CONFIRMATION_URL_SCRUB_SCRIPT`, executed as shipped by the unit tests) rewrites the URL
-      to `/auth/confirmed` or `/auth/confirmed?outcome=expired|failed` first. Checked 2026-12-07
+      to `/auth/confirmed` or `/auth/confirmed?outcome=expired|failed` first. Checked 2026-12-06
       on a production build in headless Chromium: the scrub is the first `replaceState` on all
       three link shapes, no request carried a token or code, the old build showed "Email
       confirmed" for both success shapes.
