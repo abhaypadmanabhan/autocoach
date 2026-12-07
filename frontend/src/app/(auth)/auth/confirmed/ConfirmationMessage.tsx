@@ -50,7 +50,8 @@ export default function ConfirmationMessage() {
   );
 
   useEffect(() => {
-    // Drop the one-time code and error details from the address bar and history.
+    // Drop the one-time code, the tokens a resent link carries and any error
+    // details from the address bar and history.
     window.history.replaceState(null, "", window.location.pathname);
   }, []);
 
