@@ -53,11 +53,10 @@ struct SignupView: View {
         .onAppear { if flow.phase == .form { focused = .email } }
         // Back from the email or the confirmation page: resolve without a tap.
         .onChange(of: scenePhase) { _, newPhase in
-            guard newPhase == .active, let confirmation = flow.confirmation else { return }
-            Task {
-                await confirmation.checkOnReturn { email, password in
-                    await auth.signInAfterConfirmation(email: email, password: password)
-                }
+            // Started synchronously: the screen is busy before this handler returns.
+            guard newPhase == .active else { return }
+            flow.confirmation?.startReturnCheck { email, password in
+                await auth.signInAfterConfirmation(email: email, password: password)
             }
         }
     }
@@ -84,7 +83,7 @@ struct SignupView: View {
                          isSecure: true, revealToggle: true, problem: passwordProblem)
                     .focused($focused, equals: .password)
                     .submitLabel(.go)
-                    .onSubmit { Task { await submit() } }
+                    .onSubmit { submit() }
             }
             // Validate on blur, never on keystroke: the parent owns focus, so it
             // owns the moment a field is "finished".
@@ -107,7 +106,7 @@ struct SignupView: View {
             }
 
             Button {
-                Task { await submit() }
+                submit()
             } label: {
                 Text(flow.submitting ? "Creating…" : "Create account")
             }
@@ -202,7 +201,7 @@ struct SignupView: View {
         let state = flow.confirmation?.state ?? .idle
         return VStack(alignment: .leading, spacing: 12) {
             Button {
-                Task { await continueAfterConfirming() }
+                continueAfterConfirming()
             } label: {
                 Text(state == .checking ? "Checking…" : "I've confirmed, continue")
             }
@@ -274,15 +273,17 @@ struct SignupView: View {
 
     // MARK: - Actions
 
-    private func submit() async {
+    // The two actions that can sign someone in start synchronously, so the
+    // screen is busy (every exit held) before the tap handler returns.
+    private func submit() {
         focused = nil
-        await flow.submit { email, password in
+        flow.startSubmit { email, password in
             await auth.signUp(email: email, password: password)
         }
     }
 
-    private func continueAfterConfirming() async {
-        await flow.confirmation?.continueAfterConfirming { email, password in
+    private func continueAfterConfirming() {
+        flow.confirmation?.startContinue { email, password in
             await auth.signInAfterConfirmation(email: email, password: password)
         }
     }

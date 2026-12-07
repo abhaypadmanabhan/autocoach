@@ -34,15 +34,24 @@ final class SignupFlow {
 
     var isValid: Bool { AuthValidation.isValidSignup(email: email, password: password) }
 
-    func submit(signUp: (_ email: String, _ password: String) async -> SignUpOutcome) async {
-        guard !submitting, isValid else { return }
+    typealias SignUp = @MainActor (_ email: String, _ password: String) async -> SignUpOutcome
+
+    /// Submits the form. The screen is busy (``canLeave`` false) before this
+    /// returns, so a tap on an exit cannot land between the tap on Create account
+    /// and the request; the request itself runs on the returned task.
+    @discardableResult
+    func startSubmit(signUp: @escaping SignUp) -> Task<Void, Never>? {
+        guard !submitting, isValid else { return nil }
         submitting = true
         duplicate = false
         failure = nil
         // Freeze what is submitted: the fields stay editable while the request runs.
         let pending = PendingSignup(email: AuthValidation.normalized(email), password: password)
+        return Task { await self.finishSubmit(pending, outcome: signUp(pending.email, pending.password)) }
+    }
 
-        switch await signUp(pending.email, pending.password) {
+    private func finishSubmit(_ pending: PendingSignup, outcome: SignUpOutcome) {
+        switch outcome {
         case .signedIn:
             // `AuthStore.state` flipped; the root router takes it from here.
             break
@@ -101,32 +110,42 @@ final class SignupConfirmation {
     /// Steps done out of three: account created, link opened, back in the app.
     var stepsDone: Int { linkOpened ? 3 : 1 }
 
+    typealias SignIn = @MainActor (_ email: String, _ password: String) async -> ConfirmationCheck
+
     /// Continue: runs the sign-in once with the frozen credentials. A second tap
-    /// while one is in flight is dropped.
-    func continueAfterConfirming(
-        signIn: (_ email: String, _ password: String) async -> ConfirmationCheck
-    ) async {
-        await check(quietly: false, signIn: signIn)
+    /// while one is in flight is dropped (returns nil).
+    @discardableResult
+    func startContinue(signIn: @escaping SignIn) -> Task<Void, Never>? {
+        startCheck(quietly: false, signIn: signIn)
     }
 
     /// The app came back to the foreground, most likely from the email or the
     /// confirmation page. Tries the same sign-in so the screen resolves without a
     /// tap, but says nothing when the link has not been opened: the person may
     /// only have switched apps.
-    func checkOnReturn(
-        signIn: (_ email: String, _ password: String) async -> ConfirmationCheck
-    ) async {
-        await check(quietly: true, signIn: signIn)
+    @discardableResult
+    func startReturnCheck(signIn: @escaping SignIn) -> Task<Void, Never>? {
+        startCheck(quietly: true, signIn: signIn)
     }
 
-    private func check(
-        quietly: Bool,
-        signIn: (_ email: String, _ password: String) async -> ConfirmationCheck
-    ) async {
-        guard !isChecking else { return }
+    /// Marks the screen busy before returning, so no exit can be tapped between
+    /// the trigger (a tap, the app coming back) and the sign-in starting. Doing
+    /// this inside the task instead left that gap open: an exit taken there let
+    /// the late sign-in log in the account the user had walked away from (#88
+    /// review round 3).
+    private func startCheck(quietly: Bool, signIn: @escaping SignIn) -> Task<Void, Never>? {
+        guard !isChecking else { return nil }
         let before = state
         state = .checking
-        switch await signIn(pending.email, pending.password) {
+        let pending = pending
+        return Task {
+            let result = await signIn(pending.email, pending.password)
+            self.finishCheck(result, quietly: quietly, before: before)
+        }
+    }
+
+    private func finishCheck(_ result: ConfirmationCheck, quietly: Bool, before: State) {
+        switch result {
         case .signedIn:
             // `AuthStore.state` flipped; the root router takes it to onboarding.
             linkOpened = true

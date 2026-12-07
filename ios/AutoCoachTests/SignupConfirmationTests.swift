@@ -214,6 +214,82 @@ struct SignupConfirmationReturnTests {
     }
 }
 
+/// #88 review round 3: every trigger that can sign someone in must hold the exits
+/// before it returns. No `await` sits between each trigger and the checks below,
+/// which is exactly the window a tap on Back or Use a different email could use.
+@MainActor
+struct SignupBusyBeforeReturnTests {
+    private func checkInboxFlow() async -> SignupFlow {
+        let flow = SignupFlow()
+        flow.email = "new@example.com"
+        flow.password = "submitted-pass"
+        await flow.submit { _, _ in .confirmationRequired }
+        return flow
+    }
+
+    @Test func comingBackToTheAppHoldsTheExitsAtOnce() async {
+        let flow = await checkInboxFlow()
+        let gate = Gate<ConfirmationCheck>()
+        let run = flow.confirmation?.startReturnCheck { _, _ in await gate.wait() }
+
+        #expect(!flow.canLeave)
+        flow.useDifferentEmail()
+        #expect(flow.phase == .checkInbox)
+
+        await gate.untilWaiting()
+        gate.open(with: .notConfirmedYet)
+        await run?.value
+        #expect(flow.canLeave)
+    }
+
+    @Test func continueHoldsTheExitsAtOnce() async {
+        let flow = await checkInboxFlow()
+        let gate = Gate<ConfirmationCheck>()
+        let run = flow.confirmation?.startContinue { _, _ in await gate.wait() }
+
+        #expect(!flow.canLeave)
+        flow.useDifferentEmail()
+        #expect(flow.phase == .checkInbox)
+
+        await gate.untilWaiting()
+        gate.open(with: .signedIn)
+        await run?.value
+        #expect(flow.canLeave)
+    }
+
+    @Test func createAccountHoldsTheExitsAtOnce() async {
+        let flow = SignupFlow()
+        flow.email = "new@example.com"
+        flow.password = "submitted-pass"
+        let gate = Gate<SignUpOutcome>()
+        let run = flow.startSubmit { _, _ in await gate.wait() }
+
+        #expect(flow.submitting)
+        #expect(!flow.canLeave)
+
+        await gate.untilWaiting()
+        gate.open(with: .duplicateAccount)
+        await run?.value
+        #expect(flow.canLeave)
+        #expect(flow.duplicate)
+    }
+}
+
+/// Run-to-completion forms of the synchronous starters, for the tests above.
+extension SignupFlow {
+    func submit(signUp: @escaping SignUp) async { await startSubmit(signUp: signUp)?.value }
+}
+
+extension SignupConfirmation {
+    func continueAfterConfirming(signIn: @escaping SignIn) async {
+        await startContinue(signIn: signIn)?.value
+    }
+
+    func checkOnReturn(signIn: @escaping SignIn) async {
+        await startReturnCheck(signIn: signIn)?.value
+    }
+}
+
 /// Holds a request open until the test releases it.
 @MainActor
 private final class Gate<Result: Sendable> {
