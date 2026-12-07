@@ -70,36 +70,53 @@ likely to break, with the reason.
   same button lands on onboarding ("What are you studying?"). Expect iOS's own "Use Strong
   Password?" sheet on the password field and "Save Password?" after Create account; both are
   the system's and close with one tap. The test harness was throwaway and is not committed.
-- [ ] **The confirmation link lands on a web page that says it worked** (`/auth/confirmed` on
-      the web app, #88 review). The app passes it as the redirect on sign-up and on Resend
-      (`AppConfig.emailConfirmedURL`). Probed 2026-12-03: `/auth/v1/verify?redirect_to=` with the
-      Vercel URL redirects there, an unlisted host falls back to the Site URL (still the Railway
-      API, so web sign-ups without a redirect land there). The page shows "Email confirmed, go
-      back to AutoCoach", or "This link has expired" with how to get a new one, then strips the
-      one-time `?code=` from the address bar. That code is useless without the PKCE verifier
-      held on the phone, and the app never exchanges it (it signs in with the password).
-      It claims "Email confirmed" only when the redirect carries proof (`?code=`, or a resent
-      link's `#access_token=…&type=signup`); a direct visit or refresh shows "Finish in the
-      AutoCoach app". Error pages use fixed copy, never text from the URL, and every outcome
-      ends on "sign in with your email and password", which works even if the app was closed
-      (Continue lives only on the in-app screen). Rendered locally in all four states; not
-      yet deployed, so until the web app ships the link lands on a 404 on Vercel.
+- [ ] **The confirmation link lands on a web page that sends you back to the app**
+      (`/auth/confirmed` on the web app, #88 review). The app passes it as the redirect on
+      sign-up and on Resend (`AppConfig.emailConfirmedURL`). Probed 2026-12-03:
+      `/auth/v1/verify?redirect_to=` with the Vercel URL redirects there, an unlisted host falls
+      back to the Site URL (still the Railway API, so web sign-ups without a redirect land there).
+      The page never says "Email confirmed": anyone can craft its URL, so without an error it
+      says "Go back to AutoCoach" (the app only signs in once Supabase accepts the password for a
+      confirmed address); an `otp_expired` error shows "This link has expired", any other error
+      "We couldn't confirm your email", both pointing to sign-in and its Resend. Copy is fixed,
+      never text from the URL.
+- [ ] **The redirect's secrets are gone before any app script runs.** A resent link arrives as
+      `#access_token=…&refresh_token=…`, a sign-up link as `?code=`. The root layout's Supabase
+      client and PostHog both start before the page component, so a `beforeInteractive` script
+      (`CONFIRMATION_URL_SCRUB_SCRIPT`, executed as shipped by the unit tests) rewrites the URL
+      to `/auth/confirmed` or `/auth/confirmed?outcome=expired|failed` first. Checked 2026-12-07
+      on a production build in headless Chromium: the scrub is the first `replaceState` on all
+      three link shapes, no request carried a token or code, the old build showed "Email
+      confirmed" for both success shapes.
+- [ ] ⚠ **Release order: deploy the web app before shipping this iOS build.** Until the page is
+      on Vercel the link lands on a 404 there (the address is still confirmed; Supabase confirms
+      before redirecting, and the app still signs in on return). Check
+      `curl -sI https://autocoach-rho.vercel.app/auth/confirmed` → 200 before a TestFlight upload.
+- [ ] **Sign-in offers Resend for an unconfirmed address** (#88 review). A relaunch drops the
+      check-your-inbox screen, and the page sends expired and failed links to sign in. Sign-in
+      with a confirmed-pending address and the right password now shows "Your email isn't
+      confirmed yet", the address, and **Resend confirmation** (same row and outcomes as the
+      inbox screen); a wrong password stays a plain error. Unit-tested (`LoginFlowTests`, red
+      when `email_not_confirmed` is a plain error); not yet tapped through on a live account.
 - [ ] Coming back to the app (from Mail or that page) re-checks on its own: confirmed → the
       steps show 3/3 and it goes to onboarding; not confirmed → nothing shown. Resend's result
       belongs to the address it was sent for, so switching address never shows an old result.
+- [ ] ⚠ **Still owed: Resend tapped in the app, through the deployed page, to onboarding.** Needs
+      the web app deployed (above) and one fresh address whose inbox someone can open. Steps:
+      sign up → Resend → open the newest email's link → page says "Go back to AutoCoach" with a
+      clean URL → back in the app it lands on onboarding.
 - [ ] ⚠ **Resend delivered end to end at the API level** (2026-12-07, one fresh address,
       the app's exact calls: PKCE sign-up with the `/auth/confirmed` redirect, then
       `resend(type: signup)` with the same redirect): Resend at 16 s → 429, at 3 min → 200 and
       `confirmation_sent_at` moved · the resent link → 303 to
       `/auth/confirmed#access_token=…&type=signup` (Supabase issues resent links without PKCE,
-      so no `?code=`; the page reads this as confirmed) · `email_confirmed_at` set. Not yet
+      so no `?code=`) · `email_confirmed_at` set. Not yet
       tapped in the app UI: the Resend button only calls that same SDK method, and its four
       outcomes are unit-tested. Resend answers 200 even for an unknown address, so check
       `auth.users` before treating a 200 as proof.
 - [ ] Leaving the screen mid-request is held from the tap itself: Create account, Continue and
       the return-to-app check mark the screen busy before their task starts (unit-tested with no
-      `await` in between). The login screen still starts its sign-in inside a task; same class,
-      lower risk (leaving login mid-sign-in just signs you in), not changed here.
+      `await` in between). Sign-in now does the same (`LoginFlow.startSignIn`).
 - [ ] ⚠ **Sign in with Apple needs two console changes nobody has made** (see Blockers). Until
       then it will fail. This is config, not code.
 - [ ] Forgot password sends a real reset email
