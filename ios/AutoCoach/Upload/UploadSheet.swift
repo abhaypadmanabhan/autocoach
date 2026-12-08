@@ -88,6 +88,10 @@ struct UploadSheet: View {
 
     // MARK: - Sections
 
+    private var isTransferring: Bool {
+        controller.phase == .uploading || controller.phase == .registering
+    }
+
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             Text("Add a document")
@@ -95,15 +99,19 @@ struct UploadSheet: View {
                 .foregroundStyle(ACXColor.ink)
             Spacer(minLength: 12)
             Button {
-                dismiss()
+                if isTransferring {
+                    controller.resetToPicking()
+                } else {
+                    dismiss()
+                }
             } label: {
-                Text("Close")
+                Text(isTransferring ? "Cancel" : "Close")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(ACXColor.ink)
                     .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Close upload")
+            .accessibilityLabel(isTransferring ? "Cancel" : "Close upload")
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)
@@ -118,23 +126,17 @@ struct UploadSheet: View {
         case .uploading:
             progressBody(
                 status: StatusPill("Uploading", state: .processing),
-                caption: controller.pickedFilename ?? "Uploading…",
-                progress: controller.uploadProgress,
-                indeterminate: false
+                caption: controller.pickedFilename ?? "Uploading…"
             )
         case .registering:
             progressBody(
                 status: StatusPill("Registering", state: .processing),
-                caption: "Registering with AutoCoach…",
-                progress: nil,
-                indeterminate: true
+                caption: "Registering with AutoCoach…"
             )
         case .processing:
             progressBody(
                 status: StatusPill("Processing", state: .processing),
-                caption: "Reading your document. This takes about a minute.",
-                progress: nil,
-                indeterminate: true
+                caption: "Reading your document. This takes about a minute."
             )
         case .ready:
             readyBody
@@ -164,9 +166,7 @@ struct UploadSheet: View {
 
     private func progressBody(
         status: StatusPill,
-        caption: String,
-        progress: Double?,
-        indeterminate: Bool
+        caption: String
     ) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             status
@@ -175,16 +175,7 @@ struct UploadSheet: View {
                 .foregroundStyle(ACXColor.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if indeterminate {
-                ProgressHairline()
-            } else if let progress {
-                ProgressHairline(value: progress)
-                Text("\(Int((progress * 100).rounded()))%")
-                    .font(.callout)
-                    .foregroundStyle(ACXColor.muted)
-                    .monospacedDigit()
-                    .accessibilityLabel("Upload progress \(Int((progress * 100).rounded())) percent")
-            }
+            ProgressHairline()
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -231,7 +222,7 @@ struct UploadSheet: View {
                 quotaList
             }
 
-            Button(failure == .processingTimedOut ? "Check status" : "Try again") {
+            Button(failure == .processingTimedOut ? "Check status" : "Choose another file") {
                 controller.retry()
             }
             .buttonStyle(PrimaryButtonStyle())

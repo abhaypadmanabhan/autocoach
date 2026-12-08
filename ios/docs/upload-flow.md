@@ -25,9 +25,24 @@ real accounts, real Storage/backend requests, paid calls, publishing.
 Assumptions: processing may continue after the client times out; retries after a
 registered document must check that same document rather than upload a duplicate.
 
+## Design correction round (#102)
+
+- A failed upload offers **Choose another file**, which returns to picking. Only
+  a processing timeout offers **Check status**, which polls the registered document.
+  Proof: the processing-failure and timeout UI tests assert these actions.
+- Uploading uses the existing indeterminate bar without a percentage. The byte
+  callbacks remain available in the controller; this sheet makes no byte-progress
+  claim. Proof: the UI test reads the bar's accessibility value as `In progress`.
+- During uploading or registration the header reads **Cancel** and resets to
+  picking, cancelling the current task. Proof: the UI test taps Cancel mid-upload
+  and sees the picker; the network regression asserts no registration after reset.
+
+Out of scope for this round: the three P2 follow-ups tracked separately in #101,
+other screens, backend/frontend changes, signing, real accounts and live services.
+
 ## Simulator proof
 
-`scripts/verify ios-upload-ui` runs two XCUITests against the shipping sheet and
+`scripts/verify ios-upload-ui` runs five XCUITests against the shipping sheet and
 controller. `-uploadHarness` is DEBUG-only and bypasses normal authentication and
 configuration. Its synthetic SDK session lives only in memory; all three HTTP
 clients exclusively use a URLProtocol fixture at `https://upload-fixture.invalid`.
@@ -35,23 +50,42 @@ There is no sign-in, stored session or external request. The fixture preserves
 the real Storage POST, register POST and status GET sequence with delayed replies.
 
 The first UI test opens the real Files importer, cancels it and starts a sample
-PDF from the fixture action. It checks uploading → processing → ready. The second
-checks processing failure and the return to picking after Try again. The sample
-file is not passed through a document provider; a real provider file and a real
+PDF from the fixture action. It checks uploading → processing → ready. The others
+check processing failure and Choose another file, indeterminate progress, Cancel
+returning to picking, and a stalled status request reaching timeout and Check status.
+The sample file is not passed through a document provider; a real provider file and a real
 Supabase upload remain unverified.
 
 To keep device stills as well as the test attachments:
 
 ```sh
-IOS_UPLOAD_PROOF_DIR="$HOME/Downloads/Factory Proofs/autocoach/autocoach-64-ios-upload" \
+IOS_UPLOAD_PROOF_DIR="$HOME/Downloads/Factory Proofs/autocoach/autocoach-64-ios-upload/r2" \
   scripts/verify ios-upload-ui
 ```
 
 The runner captures each asserted state with `xcrun simctl io <device> screenshot`.
 `IOS_UPLOAD_SIMULATOR=<owned-device-udid>` selects an existing scratch device;
-the runner shuts that device down on exit. Live byte-progress accuracy is not
-established by URLProtocol replies; the fixture displays 0% until its upload
-response succeeds. The app's delegate still uses actual sent-byte callbacks.
+the runner shuts that device down on exit. Create a private device for this round
+and delete it after both verification commands with `xcrun simctl delete <udid>`.
+The timeout fixture shortens the processing deadline to ten seconds and stalls
+the status GET; all other controller timing stays at its shipping default.
+The upload bar is indeterminate in the fixture and shipping sheet alike.
+
+## Regression proof for the design correction
+
+Run before committing, while HEAD is `2f02a45`:
+
+```sh
+IOS_UPLOAD_SIMULATOR=<owned-device-udid> ~/agent-kit/bin/prove-red \
+  scripts/verify ios-upload-ui \
+  -only-testing:AutoCoachUploadUITests/UploadFlowUITests/testProcessingFailureChoosesAnotherFile \
+  -only-testing:AutoCoachUploadUITests/UploadFlowUITests/testUploadingProgressIsIndeterminate \
+  -only-testing:AutoCoachUploadUITests/UploadFlowUITests/testCancelUploadReturnsToPicker
+```
+
+These tests use the previous fixture API, so all three reach assertions on the
+old sheet. The old code lacks Choose another file and Cancel and reports
+`0 percent` instead of `In progress`.
 
 ## Regression proof on the base
 

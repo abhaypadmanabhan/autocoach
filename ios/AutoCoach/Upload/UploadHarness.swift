@@ -26,7 +26,9 @@ struct UploadHarness: View {
         let api = APIClient(supabase: supabase, baseURL: baseURL, session: session)
         _controller = State(initialValue: DocumentUploadController(
             api: api, supabase: supabase,
-            uploader: .init(baseURL: baseURL, apiKey: "fixture-publishable", configuration: configuration)
+            uploader: .init(baseURL: baseURL, apiKey: "fixture-publishable", configuration: configuration),
+            timing: .init(processingTimeout: ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "timeout"
+                          ? .seconds(10) : .seconds(120))
         ))
         sampleURL = FileManager.default.temporaryDirectory.appendingPathComponent("Study notes.pdf")
         // Only the sample action uses this file. Choose file still opens Files.
@@ -77,7 +79,7 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
         let path = request.url!.path
         if path.hasPrefix("/storage/v1/object/documents/") {
             body = Data("{}".utf8)
-            delay = 8
+            delay = ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "slow-upload" ? 30 : 8
         } else if path == "/documents/register" || request.httpMethod == "GET" {
             let isPoll = request.httpMethod == "GET"
             let count = isPoll ? Self.polls.withLock { $0 += 1; return $0 } : 0
@@ -88,7 +90,7 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
                 file_type: "pdf", file_size: 41, status: status, ai_title: nil,
                 session_id: nil, concept_count: nil, created_at: "2026-12-07T00:00:00Z"
             ))
-            delay = isPoll ? 8 : 2
+            delay = isPoll ? (ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "timeout" ? 60 : 8) : 2
         } else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return

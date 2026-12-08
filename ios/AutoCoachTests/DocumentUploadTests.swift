@@ -141,12 +141,19 @@ final class DocumentUploadTests: XCTestCase {
         }
         let controller = try makeController()
         controller.start(with: try file())
-        try await wait { controller.phase == .uploading }
+        try await wait {
+            controller.phase == .uploading && UploadURLProtocol.state.withLock { !$0.requests.isEmpty }
+        }
         controller.resetToPicking()
-        try await Task.sleep(for: .milliseconds(150))
+        // Wait past the fixture's upload reply, so a late completion would try
+        // to register if cancellation or the current-run guard regressed.
+        try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(controller.phase, .picking)
         XCTAssertNil(controller.failure)
         XCTAssertNil(controller.pickedFilename)
+        XCTAssertFalse(UploadURLProtocol.state.withLock {
+            $0.requests.contains { $0.url!.path == "/documents/register" }
+        })
     }
 
     func testPDFStoragePathAndRegisterThenReady() async throws {
