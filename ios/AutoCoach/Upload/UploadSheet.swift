@@ -105,13 +105,13 @@ struct UploadSheet: View {
                     dismiss()
                 }
             } label: {
-                Text(isUploading ? "Cancel" : "Close")
+                Text(isUploading ? "Cancel upload" : "Close")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(ACXColor.ink)
                     .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isUploading ? "Cancel" : "Close upload")
+            .accessibilityLabel(isUploading ? "Cancel upload" : "Close upload")
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)
@@ -147,9 +147,12 @@ struct UploadSheet: View {
 
     private var pickingBody: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Choose a PDF or PPTX from Files to make it quizzable.")
-                .font(.body)
-                .foregroundStyle(ACXColor.ink)
+            EmptyState(
+                kicker: "From files",
+                message: "Choose a PDF or PPTX from your device. AutoCoach will extract the concepts and make them quizzable.",
+                messageColor: ACXColor.ink,
+                showsCrosshair: true
+            )
 
             Button("Choose file") {
                 showImporter = true

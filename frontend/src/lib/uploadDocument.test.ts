@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import { StorageClient } from "@supabase/storage-js";
+import { storageFilename } from "./storageFilename.mjs";
 
 // Execute the real hook with only its service/React boundaries replaced.
 // No DOM, credentials, network, or additional test dependency is needed.
@@ -19,6 +20,7 @@ test("upload hook uses Storage-safe unique keys and registers original filenames
   let nextID = 0;
   class ApiError extends Error {}
   const dependencies: Record<string, unknown> = {
+    "@/lib/storageFilename.mjs": { storageFilename },
     react: {
       useState: (value: unknown) => [value, () => {}],
       useCallback: (callback: unknown) => callback,
@@ -72,20 +74,9 @@ test("upload hook uses Storage-safe unique keys and registers original filenames
   const { uploadDocument } = (exports.useUploadDocument as () => {
     uploadDocument: (file: File) => Promise<unknown>;
   })();
-  // Same vectors as DocumentUploadTests on iOS.
-  const cases = [
-    ["Résumé – Week 2 [final] #3.pdf", "Resume - Week 2 -final- -3.pdf"],
-    ["Re\u0301sume\u0301.pdf", "Resume.pdf"],
-    ["Coach’s notes.pdf", "Coach-s notes.pdf"],
-    ["Week 2 ?#%+ slides.PPTX", "Week 2 -+ slides.PPTX"],
-    ["query?notes.pdf", "query-notes.pdf"],
-    ["fragment#notes.pdf", "fragment-notes.pdf"],
-    ["percent%20notes.pdf", "percent-20notes.pdf"],
-    ["folder\\notes.pdf", "folder-notes.pdf"],
-    [".pdf", "document.pdf"],
-    ["....pdf", "document.pdf"],
-    ["你好.pdf", "document.pdf"],
-  ];
+  const cases: [string, string][] = JSON.parse(readFileSync(
+    new URL("../../../ios/AutoCoachTests/Fixtures/upload-filenames.json", import.meta.url), "utf8"
+  )).map(({ filename, slug }: { filename: string; slug: string }) => [filename, slug]);
   for (const [filename, slug] of [...cases, cases[0]]) {
     const file = new File(["%PDF-1.4 fixture"], filename);
     await uploadDocument(file);

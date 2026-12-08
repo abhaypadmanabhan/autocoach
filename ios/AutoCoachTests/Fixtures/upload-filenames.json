@@ -1,0 +1,54 @@
+[
+  {
+    "filename": "Résumé – Week 2 [final] #3.pdf",
+    "slug": "Resume - Week 2 -final- -3.pdf"
+  },
+  {
+    "filename": "Résumé.pdf",
+    "slug": "Resume.pdf"
+  },
+  {
+    "filename": "Coach’s notes.pdf",
+    "slug": "Coach-s notes.pdf"
+  },
+  {
+    "filename": "Week 2 ?#%+ slides.PPTX",
+    "slug": "Week 2 -+ slides.PPTX"
+  },
+  {
+    "filename": "query?notes.pdf",
+    "slug": "query-notes.pdf"
+  },
+  {
+    "filename": "fragment#notes.pdf",
+    "slug": "fragment-notes.pdf"
+  },
+  {
+    "filename": "percent%20notes.pdf",
+    "slug": "percent-20notes.pdf"
+  },
+  {
+    "filename": "folder\\notes.pdf",
+    "slug": "folder-notes.pdf"
+  },
+  {
+    "filename": "folder/notes.pdf",
+    "slug": "folder-notes.pdf"
+  },
+  {
+    "filename": "../notes.pdf",
+    "slug": "notes.pdf"
+  },
+  {
+    "filename": ".pdf",
+    "slug": "document.pdf"
+  },
+  {
+    "filename": "....pdf",
+    "slug": "document.pdf"
+  },
+  {
+    "filename": "你好.pdf",
+    "slug": "document.pdf"
+  }
+]

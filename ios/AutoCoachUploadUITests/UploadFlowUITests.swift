@@ -16,6 +16,33 @@ final class UploadFlowUITests: XCTestCase {
         app.terminate()
     }
 
+    func testReadyLibraryRowOffersQuizEntryForItsDocument() {
+        let filename = "Study notes.pdf"
+        let app = launch(library: true, filename: filename)
+        app.buttons["Upload sample PDF"].tap()
+        let row = app.buttons["library-document-22222222-2222-2222-2222-222222222222"]
+        XCTAssertTrue(row.waitForExistence(timeout: 50))
+        app.swipeUp()
+        XCTAssertTrue(row.label.contains("Pick concepts and start"), "Ready must name the document entry step")
+        capture("library-ready-next-step", app: app)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Retrieval practice"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts[filename].exists)
+        XCTAssertTrue(app.buttons["Start quiz"].exists)
+        XCTAssertTrue(app.buttons["Start quiz"].isEnabled)
+        capture("library-quiz-entry", app: app)
+        app.terminate()
+    }
+
+    func testPickerRestoresFilesFramingAndExplanation() {
+        let app = launch()
+        XCTAssertTrue(app.staticTexts["From files"].exists)
+        XCTAssertTrue(app.staticTexts["Choose a PDF or PPTX from your device. AutoCoach will extract the concepts and make them quizzable."].exists)
+        XCTAssertTrue(app.staticTexts["PDF · PPTX · max 20 MB"].exists)
+        capture("picker-framing", app: app)
+        app.terminate()
+    }
+
     func testClosingTimedOutSheetRefreshesLibrary() {
         let app = launch(result: "timeout", library: true)
         app.buttons["Upload sample PDF"].tap()
@@ -35,7 +62,7 @@ final class UploadFlowUITests: XCTestCase {
             XCTFail("The registered document must appear without a pull to refresh. \(app.debugDescription)")
             return
         }
-        let expected = "\(filename), \(status)" + (status == "ready" ? ", 0 percent mastery" : "")
+        let expected = "\(filename), \(status)" + (status == "ready" ? ", 0 percent mastery, Pick concepts and start" : "")
         let actual = row.label
         let expectedScalars = expected.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
         let actualScalars = actual.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
@@ -45,6 +72,7 @@ final class UploadFlowUITests: XCTestCase {
 
     func testImporterAndReadyFlow() {
         let app = launch()
+        capture("picker", app: app)
         app.buttons["Choose a PDF or PPTX file"].tap()
         let cancel = app.buttons["Cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 15))
@@ -94,7 +122,7 @@ final class UploadFlowUITests: XCTestCase {
         let app = launch(result: "slow-upload")
         app.buttons["Upload sample PDF"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["Uploading"].firstMatch.waitForExistence(timeout: 5))
-        let cancel = app.buttons["Cancel"]
+        let cancel = app.buttons["Cancel upload"]
         XCTAssertTrue(cancel.exists)
         capture("cancel-uploading", app: app)
         cancel.tap()
@@ -109,7 +137,7 @@ final class UploadFlowUITests: XCTestCase {
         app.buttons["Upload sample PDF"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["Registering"].firstMatch.waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Close upload"].exists)
-        XCTAssertFalse(app.buttons["Cancel"].exists)
+        XCTAssertFalse(app.buttons["Cancel upload"].exists)
         capture("registering-close", app: app)
         app.terminate()
     }
@@ -136,9 +164,32 @@ final class UploadFlowUITests: XCTestCase {
         app.terminate()
     }
 
+    func testReducedMotionBarIsMuted() throws {
+        XCTAssertTrue(UIAccessibility.isReduceMotionEnabled,
+                      "The verifier must enable Reduce Motion and reboot before running this test")
+        let app = launch(result: "slow-upload")
+        app.buttons["Upload sample PDF"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Uploading"].firstMatch.waitForExistence(timeout: 5))
+        let progress = app.descendants(matching: .any)["Progress"].firstMatch
+        XCTAssertTrue(progress.exists)
+        XCTAssertEqual(progress.value as? String, "In progress")
+        let image = try XCTUnwrap(progress.screenshot().image.cgImage)
+        XCTAssertGreaterThan(image.width, 200)
+        let colors = try stride(from: 0.05, through: 0.95, by: 0.05).map {
+            try color(in: image, at: CGFloat($0))
+        }
+        // Muted.colorset is sRGB #95928F; a uniform surface track must fail too.
+        let muted = [0x95, 0x92, 0x8F]
+        XCTAssertTrue(colors.allSatisfy { sample in
+            zip(sample, muted).allSatisfy { abs(Int($0.0) - $0.1) <= 3 }
+        }, "Every sampled pixel must be the full-width muted bar, got \(colors)")
+        capture("reduce-motion-uploading", app: app)
+        app.terminate()
+    }
+
     func testChangedFailureMessagesOfferFileSelection() {
         let cases = [
-            ("register-invalid-path", "The storage path was rejected. Choose another file."),
+            ("register-invalid-path", "Choose a file to start a new upload."),
             ("register-mismatch", "The file type did not match the extension. Choose a PDF or PPTX with the correct extension."),
             ("register-missing-file", "The file was not found in storage. Choose the file again to upload it."),
             ("register-rejected", "Registration failed. Choose a file to start a new upload."),
