@@ -88,8 +88,8 @@ struct UploadSheet: View {
 
     // MARK: - Sections
 
-    private var isTransferring: Bool {
-        controller.phase == .uploading || controller.phase == .registering
+    private var isUploading: Bool {
+        controller.phase == .uploading
     }
 
     private var header: some View {
@@ -99,19 +99,19 @@ struct UploadSheet: View {
                 .foregroundStyle(ACXColor.ink)
             Spacer(minLength: 12)
             Button {
-                if isTransferring {
+                if isUploading {
                     controller.resetToPicking()
                 } else {
                     dismiss()
                 }
             } label: {
-                Text(isTransferring ? "Cancel" : "Close")
+                Text(isUploading ? "Cancel" : "Close")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(ACXColor.ink)
                     .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isTransferring ? "Cancel" : "Close upload")
+            .accessibilityLabel(isUploading ? "Cancel" : "Close upload")
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)
@@ -226,12 +226,6 @@ struct UploadSheet: View {
                 controller.retry()
             }
             .buttonStyle(PrimaryButtonStyle())
-
-            Button("Close") {
-                dismiss()
-            }
-            .buttonStyle(GhostButtonStyle())
-            .accessibilityLabel("Close")
         }
         .padding(20)
     }

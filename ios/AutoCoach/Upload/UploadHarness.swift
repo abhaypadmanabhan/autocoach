@@ -76,28 +76,49 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let body: Data
         let delay: Double
+        var statusCode = 200
+        let result = ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"]
         let path = request.url!.path
         if path.hasPrefix("/storage/v1/object/documents/") {
             body = Data("{}".utf8)
-            delay = ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "slow-upload" ? 30 : 8
+            statusCode = result == "storage-failed" ? 500 : 200
+            delay = result == "slow-upload" ? 30 : 8
         } else if path == "/documents/register" || request.httpMethod == "GET" {
             let isPoll = request.httpMethod == "GET"
             let count = isPoll ? Self.polls.withLock { $0 += 1; return $0 } : 0
             let terminal = ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "failed" ? "failed" : "ready"
             let status = isPoll ? (count > 1 ? terminal : "processing") : "pending"
-            body = try! JSONEncoder().encode(Document(
-                id: "22222222-2222-2222-2222-222222222222", filename: "Study notes.pdf",
-                file_type: "pdf", file_size: 41, status: status, ai_title: nil,
-                session_id: nil, concept_count: nil, created_at: "2026-12-07T00:00:00Z"
-            ))
-            delay = isPoll ? (ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "timeout" ? 60 : 8) : 2
+            let rejection: String?
+            switch result {
+            case "register-invalid-path": rejection = "Invalid file path"
+            case "register-mismatch": rejection = "File type mismatch"
+            case "register-missing-file": rejection = "File not found in storage"
+            case "register-rejected": rejection = "Registration rejected"
+            default: rejection = nil
+            }
+            if !isPoll, let rejection {
+                statusCode = 400
+                body = try! JSONEncoder().encode(["detail": rejection])
+            } else {
+                body = try! JSONEncoder().encode(Document(
+                    id: "22222222-2222-2222-2222-222222222222", filename: "Study notes.pdf",
+                    file_type: "pdf", file_size: 41, status: status, ai_title: nil,
+                    session_id: nil, concept_count: nil, created_at: "2026-12-07T00:00:00Z"
+                ))
+            }
+            delay = isPoll ? (result == "timeout" ? 60 : 8) : (result == "slow-register" ? 20 : 2)
         } else {
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
+        let responseStatus = statusCode
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
             guard !stopped.withLock({ $0 }) else { return }
-            let response = HTTPURLResponse(url: request.url!, statusCode: 200,
+            if result == "interrupted", path.hasPrefix("/storage/") {
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+                return
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: responseStatus,
                                            httpVersion: nil, headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)

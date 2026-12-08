@@ -62,10 +62,10 @@ enum UploadFailure: Equatable, Sendable {
         case .registerRejected(let kind):
             switch kind {
             case .invalidType: return "That file type is not supported. Choose a PDF or PPTX."
-            case .invalidPath: return "The storage path was rejected. Try again."
-            case .mismatch: return "The file type did not match the extension. Try again."
-            case .notFoundInStorage: return "The file did not land in storage. Try uploading again."
-            case .other: return "Registration failed. Try again."
+            case .invalidPath: return "The storage path was rejected. Choose another file."
+            case .mismatch: return "The file type did not match the extension. Choose a PDF or PPTX with the correct extension."
+            case .notFoundInStorage: return "The file was not found in storage. Choose the file again to upload it."
+            case .other: return "Registration failed. Choose a file to start a new upload."
             }
         case .processingFailed:
             return "We could not read that document. Try a different file."
@@ -74,9 +74,9 @@ enum UploadFailure: Equatable, Sendable {
         case .fileUnavailable:
             return "Download the file to your device, then choose it again."
         case .interrupted:
-            return "The upload did not finish. Your document was not registered — try again."
+            return "The connection was interrupted. Choose a file to start a new upload."
         case .generic:
-            return "Something went wrong. Try again."
+            return "Something went wrong. Choose a file to start a new upload."
         }
     }
 }

@@ -33,16 +33,17 @@ registered document must check that same document rather than upload a duplicate
 - Uploading uses the existing indeterminate bar without a percentage. The byte
   callbacks remain available in the controller; this sheet makes no byte-progress
   claim. Proof: the UI test reads the bar's accessibility value as `In progress`.
-- During uploading or registration the header reads **Cancel** and resets to
-  picking, cancelling the current task. Proof: the UI test taps Cancel mid-upload
-  and sees the picker; the network regression asserts no registration after reset.
+- During uploading the header reads **Cancel** and resets to picking, cancelling
+  the current task. Registration uses **Close**, because the server may already
+  have accepted it. Proof: UI tests check both phases, and the network regression
+  asserts no registration after an upload is cancelled.
 
 Out of scope for this round: the three P2 follow-ups tracked separately in #101,
 other screens, backend/frontend changes, signing, real accounts and live services.
 
 ## Simulator proof
 
-`scripts/verify ios-upload-ui` runs five XCUITests against the shipping sheet and
+`scripts/verify ios-upload-ui` runs XCUITests against the shipping sheet and
 controller. `-uploadHarness` is DEBUG-only and bypasses normal authentication and
 configuration. Its synthetic SDK session lives only in memory; all three HTTP
 clients exclusively use a URLProtocol fixture at `https://upload-fixture.invalid`.
@@ -70,6 +71,67 @@ and delete it after both verification commands with `xcrun simctl delete <udid>`
 The timeout fixture shortens the processing deadline to ten seconds and stalls
 the status GET; all other controller timing stays at its shipping default.
 The upload bar is indeterminate in the fixture and shipping sheet alike.
+
+## Design correction round 3 (#102)
+
+Request: Lead's approved option A, in `autocoach64r3.brief.md` (2026-12-07).
+Reuse the existing header, shared progress primitive, failure enum and DEBUG fixture.
+
+Acceptance criteria and proof:
+1. **Cancel** appears only during uploading; **Close** appears during registration.
+   `testRegisteringOffersCloseInsteadOfCancel` holds the real register request and
+   checks the header. `testCancelUploadReturnsToPicker` and the existing unit
+   cancellation regression still check that cancelling an upload prevents register.
+2. Reduce Motion renders a full-width muted indeterminate bar, with accessible
+   value **In progress**. `testUploadingBarRespectsMotionSetting` compares
+   rendered pixels across the bar. Default motion retains
+   the sweeping segment and the existing accessible-value test.
+3. No failure message promises **Try again** beside **Choose another file**.
+   `testEveryFailureMessageMatchesItsRecoveryAction` covers every failure case.
+   `testChangedFailureMessagesOfferFileSelection` reaches all six changed messages
+   through intercepted Storage/register responses, checks the copy, then selects
+   another file. Interrupted upload proof backgrounds only the private Simulator app.
+4. Error/timeout uses the header's **Close** only; the processing-failure UI test
+   rejects a duplicate in-body Close.
+
+Assumptions: registration may have succeeded before a connection error; copy must
+not claim that an interrupted request proves no document was registered. File
+selection remains the existing recovery action. A timeout still checks the same
+registered document. The shared bar's determinate path remains unchanged.
+
+Out of scope: #101 follow-ups, other screens, signing/configuration, live services,
+accounts, paid calls and publishing. Reduce Motion is enabled only on the private
+Simulator; no Mac setting is changed. Write the preference, then shut down and
+boot that device before launching the UI runner:
+
+```sh
+xcrun simctl spawn <udid> defaults write com.apple.Accessibility ReduceMotionEnabled -bool YES
+xcrun simctl shutdown <udid>
+xcrun simctl boot <udid>
+```
+
+The test reads the Simulator's actual UIKit setting and asserts rendered bar pixels.
+A preference write/read without the restart did not activate the reduced-motion
+branch. New fixture outcomes are `slow-register`, `register-invalid-path`,
+`register-mismatch`, `register-missing-file`, `register-rejected`, `interrupted`,
+and `storage-failed`.
+
+Regression command before committing, with HEAD at `495213e`:
+
+```sh
+PROVE_RED_PATTERN='Tests\.swift$|(^|/)UploadHarness\.swift$' \
+IOS_UPLOAD_SIMULATOR=<owned-device-udid> ~/agent-kit/bin/prove-red \
+  scripts/verify ios-upload-ui \
+  -only-testing:AutoCoachUploadUITests/UploadFlowUITests/testRegisteringOffersCloseInsteadOfCancel \
+  -only-testing:AutoCoachUploadUITests/UploadFlowUITests/testUploadingBarRespectsMotionSetting \
+  -only-testing:AutoCoachUploadUITests/UploadFlowUITests/testChangedFailureMessagesOfferFileSelection \
+  -only-testing:AutoCoachUploadUITests/UploadFlowUITests/testProcessingFailureChoosesAnotherFile
+```
+
+The pattern overlays the new fixture as test scaffolding; the old sheet,
+controller and progress primitive remain untouched. The failure-copy unit test
+also runs red on that old controller. Full proof runs both verify targets and
+saves state stills under the proof folder's `r3/` directory.
 
 ## Regression proof for the design correction
 

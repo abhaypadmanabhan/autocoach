@@ -156,6 +156,23 @@ final class DocumentUploadTests: XCTestCase {
         })
     }
 
+    func testEveryFailureMessageMatchesItsRecoveryAction() {
+        let failures: [UploadFailure] = [
+            .oversized(bytes: 21 * 1024 * 1024), .documentQuota,
+            .registerRejected(kind: .invalidType), .registerRejected(kind: .invalidPath),
+            .registerRejected(kind: .mismatch), .registerRejected(kind: .notFoundInStorage),
+            .registerRejected(kind: .other), .processingFailed, .processingTimedOut,
+            .fileUnavailable, .interrupted, .generic
+        ]
+        for failure in failures {
+            let copy = failure.message.lowercased()
+            XCTAssertFalse(copy.contains("try again"), "\(failure): \(failure.message)")
+            XCTAssertFalse(copy.contains("try uploading again"), "\(failure): \(failure.message)")
+        }
+        XCTAssertFalse(UploadFailure.interrupted.message.contains("not registered"),
+                       "An interrupted register response cannot prove the server did not accept it")
+    }
+
     func testPDFStoragePathAndRegisterThenReady() async throws {
         UploadURLProtocol.state.withLock { state in
             state.respond = { request in
