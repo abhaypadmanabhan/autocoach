@@ -31,6 +31,17 @@ function getFileType(filename: string): "pdf" | "pptx" {
   return ext === ".pdf" ? "pdf" : "pptx";
 }
 
+// Keep this component rule aligned with iOS DocumentUploadController and the
+// shared filename vectors. Exclude slashes and URL query/fragment/escape markers.
+function storageFilename(filename: string): string {
+  const dot = filename.lastIndexOf(".");
+  const stem = filename.slice(0, dot).normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9!.*'() &$=@;:+,-]+/g, "-")
+    .replace(/^[. -]+|[. -]+$/g, "");
+  return `${stem || "document"}${filename.slice(dot)}`;
+}
+
 export function useUploadDocument() {
   const { mutate } = useSWRConfig();
   const [uploading, setUploading] = useState(false);
@@ -72,7 +83,7 @@ export function useUploadDocument() {
 
         // Generate unique file path: userId/uuid-filename
         const fileId = uuidv4();
-        const filePath = `${user.id}/${fileId}-${file.name}`;
+        const filePath = `${user.id}/${fileId}-${storageFilename(file.name)}`;
 
         // Stage 1: Upload to Supabase Storage
         setStage("uploading");

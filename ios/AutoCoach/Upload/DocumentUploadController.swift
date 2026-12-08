@@ -255,7 +255,7 @@ final class DocumentUploadController {
             let userId = try await currentUserID()
             try checkCurrentRun(runID)
             let documentFolderID = UUID().uuidString.lowercased()
-            let objectPath = "\(userId)/\(documentFolderID)/\(filename)"
+            let objectPath = "\(userId)/\(documentFolderID)/\(Self.storageFilename(filename))"
 
             phase = .uploading
             uploadProgress = 0
@@ -430,8 +430,20 @@ final class DocumentUploadController {
         let contentType: String
     }
 
+    // Keep this component rule aligned with the web hook and its test vectors.
+    // The extension is validated; exclude slashes and URL query/fragment/escape markers.
+    private static func storageFilename(_ filename: String) -> String {
+        guard let dot = filename.lastIndex(of: ".") else { return "document" }
+        let stem = String(filename[..<dot]).decomposedStringWithCanonicalMapping
+            .replacingOccurrences(of: "[\u{0300}-\u{036f}]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"[^A-Za-z0-9!.*'() &$=@;:+,-]+"#, with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". -"))
+        return "\(stem.isEmpty ? "document" : stem)\(filename[dot...])"
+    }
+
     private static func fileType(for filename: String) -> FileKind? {
-        let ext = (filename as NSString).pathExtension.lowercased()
+        guard let dot = filename.lastIndex(of: ".") else { return nil }
+        let ext = filename[filename.index(after: dot)...].lowercased()
         switch ext {
         case "pdf": return FileKind(apiValue: "pdf", contentType: "application/pdf")
         case "pptx":
