@@ -230,6 +230,9 @@ struct DashboardView: View {
 
             if isReady {
                 ProgressHairline(value: Double(mastery ?? 0) / 100)
+                Text("Start a quiz")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(ACXColor.accent)
             } else if doc.status == "failed" {
                 Text("Processing failed. Delete it and try uploading again.")
                     .font(ACXFont.body(15))
@@ -261,7 +264,10 @@ struct DashboardView: View {
     private func rowAccessibilityLabel(_ doc: Document, mastery: Int?, concepts: Int?) -> String {
         var parts = [doc.displayTitle, doc.status]
         if let concepts, concepts > 0 { parts.append("\(concepts) concepts") }
-        if doc.status == "ready" { parts.append("\(mastery ?? 0) percent mastery") }
+        if doc.status == "ready" {
+            parts.append("\(mastery ?? 0) percent mastery")
+            parts.append("Start a quiz")
+        }
         return parts.joined(separator: ", ")
     }
 }

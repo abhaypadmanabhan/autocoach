@@ -36,7 +36,7 @@ xcodebuild test -project ios/AutoCoach.xcodeproj -scheme AutoCoach \
     if [[ -n "${IOS_UPLOAD_PROOF_DIR:-}" && "$line" == *UPLOAD_PROOF:* ]]; then
       state=${line##*UPLOAD_PROOF:}
       case "$state" in
-        picker|importer|uploading|processing|ready|error|indeterminate-uploading|cancel-uploading|cancelled-picker|timeout|registering-close|reduce-motion-uploading|animated-uploading|register-invalid-path|register-mismatch|register-missing-file|register-rejected|interrupted|storage-failed|accented-uploading|accented-library|library-timeout|timeout-library)
+        library-ready-next-step|library-quiz-entry|picker|importer|uploading|processing|ready|error|indeterminate-uploading|cancel-uploading|cancelled-picker|timeout|registering-close|reduce-motion-uploading|animated-uploading|register-invalid-path|register-mismatch|register-missing-file|register-rejected|interrupted|storage-failed|accented-uploading|accented-library|library-timeout|timeout-library)
           mkdir -p "$IOS_UPLOAD_PROOF_DIR"
           xcrun simctl io "$device" screenshot "$IOS_UPLOAD_PROOF_DIR/$state.png"
           ;;

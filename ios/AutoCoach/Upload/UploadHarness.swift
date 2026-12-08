@@ -117,6 +117,23 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
         } else if path == "/documents/progress/summary" {
             body = Data(#"{"documents":[]}"#.utf8)
             delay = 0
+        } else if path == "/documents/22222222-2222-2222-2222-222222222222/concepts" {
+            body = try! JSONEncoder().encode(DocumentConceptsResponse(
+                document_id: "22222222-2222-2222-2222-222222222222",
+                concepts: [Concept(id: "33333333-3333-3333-3333-333333333333",
+                                   concept_name: "Retrieval practice", concept_description: nil,
+                                   importance_score: 0.9, is_core: true, parent_concept_id: nil,
+                                   created_at: "2026-12-07T00:00:00Z", mastery_score: 0,
+                                   times_tested: 0, times_correct: 0, last_tested_at: nil, mastered_at: nil)]
+            ))
+            delay = 0
+        } else if path == "/documents/22222222-2222-2222-2222-222222222222/progress" {
+            body = try! JSONEncoder().encode(DocumentProgress(
+                document_id: "22222222-2222-2222-2222-222222222222", document_title: nil,
+                mastery_percent: 0, concepts_total: 1, concepts_practiced: 0,
+                weak_concepts_count: 1, mastered_concepts_count: 0, milestone: "none"
+            ))
+            delay = 0
         } else if path == "/documents/register" || request.httpMethod == "GET" {
             let isPoll = request.httpMethod == "GET"
             let count = isPoll ? Self.state.withLock { $0.polls += 1; return $0.polls } : 0

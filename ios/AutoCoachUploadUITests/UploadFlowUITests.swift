@@ -16,6 +16,24 @@ final class UploadFlowUITests: XCTestCase {
         app.terminate()
     }
 
+    func testReadyLibraryRowOffersQuizEntryForItsDocument() {
+        let filename = "Study notes.pdf"
+        let app = launch(library: true, filename: filename)
+        app.buttons["Upload sample PDF"].tap()
+        let row = app.buttons["library-document-22222222-2222-2222-2222-222222222222"]
+        XCTAssertTrue(row.waitForExistence(timeout: 50))
+        app.swipeUp()
+        XCTAssertTrue(row.label.contains("Start a quiz"), "Ready must name its next step")
+        capture("library-ready-next-step", app: app)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Retrieval practice"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts[filename].exists)
+        XCTAssertTrue(app.buttons["Start quiz"].exists)
+        XCTAssertTrue(app.buttons["Start quiz"].isEnabled)
+        capture("library-quiz-entry", app: app)
+        app.terminate()
+    }
+
     func testClosingTimedOutSheetRefreshesLibrary() {
         let app = launch(result: "timeout", library: true)
         app.buttons["Upload sample PDF"].tap()
@@ -35,7 +53,7 @@ final class UploadFlowUITests: XCTestCase {
             XCTFail("The registered document must appear without a pull to refresh. \(app.debugDescription)")
             return
         }
-        let expected = "\(filename), \(status)" + (status == "ready" ? ", 0 percent mastery" : "")
+        let expected = "\(filename), \(status)" + (status == "ready" ? ", 0 percent mastery, Start a quiz" : "")
         let actual = row.label
         let expectedScalars = expected.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
         let actualScalars = actual.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
