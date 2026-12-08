@@ -236,7 +236,7 @@ final class DocumentUploadTests: XCTestCase {
         XCTAssertEqual(controller.phase, .ready)
         let requests = UploadURLProtocol.state.withLock { $0.requests }
         let storage = try XCTUnwrap(requests.first)
-        XCTAssertEqual(storage.url?.lastPathComponent, "Week 2 ?-+ slides.PPTX")
+        XCTAssertEqual(storage.url?.lastPathComponent, "Week 2 -+ slides.PPTX")
         XCTAssertNil(storage.url?.query)
         XCTAssertNil(storage.url?.fragment)
         XCTAssertEqual(storage.value(forHTTPHeaderField: "Content-Type"),
@@ -245,7 +245,7 @@ final class DocumentUploadTests: XCTestCase {
         let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: try XCTUnwrap(registration.httpBody))
         XCTAssertEqual(body.file_type, "pptx")
         XCTAssertEqual(body.filename, filename)
-        XCTAssertTrue(body.file_path.hasSuffix("/Week 2 ?-+ slides.PPTX"))
+        XCTAssertTrue(body.file_path.hasSuffix("/Week 2 -+ slides.PPTX"))
     }
 
     func testStorageSafeFilenamesKeepOriginalRegistrationNames() async throws {
@@ -254,7 +254,10 @@ final class DocumentUploadTests: XCTestCase {
             ("Résumé – Week 2 [final] #3.pdf", "Resume - Week 2 -final- -3.pdf"),
             ("Re\u{301}sume\u{301}.pdf", "Resume.pdf"),
             ("Coach’s notes.pdf", "Coach-s notes.pdf"),
-            ("Week 2 ?#%+ slides.PPTX", "Week 2 ?-+ slides.PPTX"),
+            ("Week 2 ?#%+ slides.PPTX", "Week 2 -+ slides.PPTX"),
+            ("query?notes.pdf", "query-notes.pdf"),
+            ("fragment#notes.pdf", "fragment-notes.pdf"),
+            ("percent%20notes.pdf", "percent-20notes.pdf"),
             ("folder\\notes.pdf", "folder-notes.pdf"),
             (".pdf", "document.pdf"),
             ("....pdf", "document.pdf"),
@@ -286,6 +289,7 @@ final class DocumentUploadTests: XCTestCase {
             let registration = try XCTUnwrap(requests.first { $0.url!.path == "/documents/register" }, filename)
             let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: try XCTUnwrap(registration.httpBody))
             XCTAssertEqual(body.filename, filename)
+            XCTAssertEqual(storage.url?.path, "/storage/v1/object/documents/\(body.file_path)", filename)
             XCTAssertTrue(body.file_path.hasSuffix("/\(slug)"))
             XCTAssertTrue(paths.insert(body.file_path).inserted, "Every upload must retain a unique UUID")
         }

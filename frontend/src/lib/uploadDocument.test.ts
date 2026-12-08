@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { StorageClient } from "@supabase/storage-js";
 
 // Execute the real hook with only its service/React boundaries replaced.
 // No DOM, credentials, network, or additional test dependency is needed.
@@ -32,8 +33,19 @@ test("upload hook uses Storage-safe unique keys and registers original filenames
           return { upload: async (path: string, file: File, options: { upsert: boolean }) => {
             assert.equal(options.upsert, false);
             uploads.push({ path, file });
-            return { error: /^[A-Za-z0-9_/!.*'() &$=@;:+,?-]*$/.test(path)
-              ? null : { message: "InvalidKey" } };
+            // Exercise the installed client's upload path builder; intercept only fetch.
+            const storage = new StorageClient("https://storage.autocoach.test/storage/v1", {},
+              async (input) => {
+                const url = new URL(input instanceof Request ? input.url : String(input));
+                assert.equal(url.search, "", path);
+                assert.equal(url.hash, "", path);
+                assert.equal(decodeURIComponent(url.pathname), `/storage/v1/object/${bucket}/${path}`);
+                assert.match(path, /^[A-Za-z0-9_/!.*'() &$=@;:+,?-]*$/);
+                return new Response(JSON.stringify({ Id: "fixture-id", Key: `${bucket}/${path}` }), {
+                  status: 200, headers: { "Content-Type": "application/json" },
+                });
+              });
+            return storage.from(bucket).upload(path, file, options);
           } };
         } },
       }),
@@ -65,7 +77,10 @@ test("upload hook uses Storage-safe unique keys and registers original filenames
     ["Résumé – Week 2 [final] #3.pdf", "Resume - Week 2 -final- -3.pdf"],
     ["Re\u0301sume\u0301.pdf", "Resume.pdf"],
     ["Coach’s notes.pdf", "Coach-s notes.pdf"],
-    ["Week 2 ?#%+ slides.PPTX", "Week 2 ?-+ slides.PPTX"],
+    ["Week 2 ?#%+ slides.PPTX", "Week 2 -+ slides.PPTX"],
+    ["query?notes.pdf", "query-notes.pdf"],
+    ["fragment#notes.pdf", "fragment-notes.pdf"],
+    ["percent%20notes.pdf", "percent-20notes.pdf"],
     ["folder\\notes.pdf", "folder-notes.pdf"],
     [".pdf", "document.pdf"],
     ["....pdf", "document.pdf"],
