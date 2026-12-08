@@ -105,13 +105,13 @@ struct UploadSheet: View {
                     dismiss()
                 }
             } label: {
-                Text(isUploading ? "Cancel" : "Close")
+                Text(isUploading ? "Cancel upload" : "Close")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(ACXColor.ink)
                     .frame(minWidth: 44, minHeight: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(isUploading ? "Cancel" : "Close upload")
+            .accessibilityLabel(isUploading ? "Cancel upload" : "Close upload")
         }
         .padding(.horizontal, 20)
         .padding(.top, 20)

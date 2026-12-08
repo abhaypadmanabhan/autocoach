@@ -62,7 +62,7 @@ enum UploadFailure: Equatable, Sendable {
         case .registerRejected(let kind):
             switch kind {
             case .invalidType: return "That file type is not supported. Choose a PDF or PPTX."
-            case .invalidPath: return "The storage path was rejected. Choose another file."
+            case .invalidPath: return "Choose a file to start a new upload."
             case .mismatch: return "The file type did not match the extension. Choose a PDF or PPTX with the correct extension."
             case .notFoundInStorage: return "The file was not found in storage. Choose the file again to upload it."
             case .other: return "Registration failed. Choose a file to start a new upload."

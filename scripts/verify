@@ -23,23 +23,47 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-xcodebuild test -project ios/AutoCoach.xcodeproj -scheme AutoCoach \
-  -destination "platform=iOS Simulator,id=$device" \
-  -derivedDataPath "${IOS_UPLOAD_DERIVED_DATA:-.build/ios-upload}" \
-  -parallel-testing-enabled NO \
-  -only-testing:"$target" \
-  SUPABASE_URL=https://storage.autocoach.test \
-  SUPABASE_PUBLISHABLE_KEY=fixture-publishable \
-  BACKEND_BASE_URL=https://backend.autocoach.test \
-  "${@:2}" | while IFS= read -r line; do
-    printf '%s\n' "$line"
-    if [[ -n "${IOS_UPLOAD_PROOF_DIR:-}" && "$line" == *UPLOAD_PROOF:* ]]; then
-      state=${line##*UPLOAD_PROOF:}
-      case "$state" in
-        picker-framing|library-ready-next-step|library-quiz-entry|picker|importer|uploading|processing|ready|error|indeterminate-uploading|cancel-uploading|cancelled-picker|timeout|registering-close|reduce-motion-uploading|animated-uploading|register-invalid-path|register-mismatch|register-missing-file|register-rejected|interrupted|storage-failed|accented-uploading|accented-library|library-timeout|timeout-library)
-          mkdir -p "$IOS_UPLOAD_PROOF_DIR"
-          xcrun simctl io "$device" screenshot "$IOS_UPLOAD_PROOF_DIR/$state.png"
-          ;;
-      esac
-    fi
-  done
+run_tests() {
+  local selector=$1
+  shift
+  xcodebuild test -project ios/AutoCoach.xcodeproj -scheme AutoCoach \
+    -destination "platform=iOS Simulator,id=$device" \
+    -derivedDataPath "${IOS_UPLOAD_DERIVED_DATA:-.build/ios-upload}" \
+    -parallel-testing-enabled NO \
+    -only-testing:"$selector" \
+    SUPABASE_URL=https://storage.autocoach.test \
+    SUPABASE_PUBLISHABLE_KEY=fixture-publishable \
+    BACKEND_BASE_URL=https://backend.autocoach.test \
+    "$@" | while IFS= read -r line; do
+      printf '%s\n' "$line"
+      if [[ -n "${IOS_UPLOAD_PROOF_DIR:-}" && "$line" == *UPLOAD_PROOF:* ]]; then
+        state=${line##*UPLOAD_PROOF:}
+        case "$state" in
+          picker-framing|library-ready-next-step|library-quiz-entry|picker|importer|uploading|processing|ready|error|indeterminate-uploading|cancel-uploading|cancelled-picker|timeout|registering-close|reduce-motion-uploading|animated-uploading|register-invalid-path|register-mismatch|register-missing-file|register-rejected|interrupted|storage-failed|accented-uploading|accented-library|library-timeout|timeout-library)
+            mkdir -p "$IOS_UPLOAD_PROOF_DIR"
+            xcrun simctl io "$device" screenshot "$IOS_UPLOAD_PROOF_DIR/$state.png"
+            ;;
+        esac
+      fi
+    done
+}
+if [[ "$target" == AutoCoachUploadUITests ]]; then
+  run_tests "$target" \
+    -skip-testing:AutoCoachUploadUITests/UploadFlowUITests/testReducedMotionBarIsMuted "${@:2}"
+  xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+  if [[ "$owns_device" == false ]]; then
+    # A caller's device is only shut down; preferences change on a new owned device.
+    device=$(xcrun simctl create "AutoCoach Reduce Motion tests $$" com.apple.CoreSimulator.SimDeviceType.iPhone-17e)
+    owns_device=true
+  fi
+  xcrun simctl boot "$device"
+  xcrun simctl bootstatus "$device" -b
+  xcrun simctl spawn "$device" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+  # The setting reaches the rendered UI only after shutdown and a fresh boot (L1816).
+  xcrun simctl shutdown "$device"
+  xcrun simctl boot "$device"
+  xcrun simctl bootstatus "$device" -b
+  run_tests AutoCoachUploadUITests/UploadFlowUITests/testReducedMotionBarIsMuted
+else
+  run_tests "$target" "${@:2}"
+fi
