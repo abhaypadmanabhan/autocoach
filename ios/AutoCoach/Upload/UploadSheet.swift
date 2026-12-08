@@ -147,9 +147,11 @@ struct UploadSheet: View {
 
     private var pickingBody: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Choose a PDF or PPTX from Files to make it quizzable.")
-                .font(.body)
-                .foregroundStyle(ACXColor.ink)
+            EmptyState(
+                kicker: "From files",
+                message: "Choose a PDF or PPTX from your device. AutoCoach will extract the concepts and make them quizzable.",
+                showsCrosshair: true
+            )
 
             Button("Choose file") {
                 showImporter = true

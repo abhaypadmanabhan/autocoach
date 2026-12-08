@@ -34,6 +34,15 @@ final class UploadFlowUITests: XCTestCase {
         app.terminate()
     }
 
+    func testPickerRestoresFilesFramingAndExplanation() {
+        let app = launch()
+        XCTAssertTrue(app.staticTexts["From files"].exists)
+        XCTAssertTrue(app.staticTexts["Choose a PDF or PPTX from your device. AutoCoach will extract the concepts and make them quizzable."].exists)
+        XCTAssertTrue(app.staticTexts["PDF · PPTX · max 20 MB"].exists)
+        capture("picker-framing", app: app)
+        app.terminate()
+    }
+
     func testClosingTimedOutSheetRefreshesLibrary() {
         let app = launch(result: "timeout", library: true)
         app.buttons["Upload sample PDF"].tap()
