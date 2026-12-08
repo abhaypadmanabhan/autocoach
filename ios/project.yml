@@ -16,6 +16,15 @@ packages:
   supabase-swift:
     url: https://github.com/supabase/supabase-swift.git
     from: "2.0.0"
+schemes:
+  AutoCoach:
+    build:
+      targets:
+        AutoCoach: all
+    test:
+      targets:
+        - AutoCoachTests
+        - AutoCoachUploadUITests
 targets:
   AutoCoach:
     type: application
@@ -74,4 +83,28 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CURRENT_PROJECT_VERSION: "1"
         MARKETING_VERSION: "0.2.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+  AutoCoachTests:
+    type: bundle.unit-test
+    platform: iOS
+    info:
+      path: AutoCoachTests/Info.plist
+    sources:
+      - AutoCoachTests
+    dependencies:
+      - target: AutoCoach
+    settings:
+      base:
+        SWIFT_STRICT_CONCURRENCY: complete
+  AutoCoachUploadUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - AutoCoachUploadUITests
+    info:
+      path: AutoCoachUploadUITests/Info.plist
+    dependencies:
+      - target: AutoCoach
+    settings:
+      base:
         SWIFT_STRICT_CONCURRENCY: complete

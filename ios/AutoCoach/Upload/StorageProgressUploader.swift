@@ -7,12 +7,26 @@ import Supabase
 /// StorageTransferTask lands in an unreleased major). The PRD requires a
 /// determinate `ProgressHairline` driven by actual bytes sent, so this helper
 /// posts to the Storage REST endpoint and observes `URLSessionTask` progress.
-enum StorageProgressUploader {
+struct StorageProgressUploader {
     static let maxBytes = 20 * 1024 * 1024
+
+    private let baseURL: URL?
+    private let apiKey: String?
+    private let configuration: URLSessionConfiguration
+
+    init(
+        baseURL: URL? = AppConfig.supabaseURL,
+        apiKey: String? = AppConfig.supabaseKey,
+        configuration: URLSessionConfiguration = .default
+    ) {
+        self.baseURL = baseURL
+        self.apiKey = apiKey
+        self.configuration = configuration
+    }
 
     /// Upload `data` to bucket `documents` at `objectPath`.
     /// - Parameter onProgress: 0…1 fraction on the main actor.
-    static func upload(
+    func upload(
         supabase: SupabaseClient,
         objectPath: String,
         data: Data,
@@ -20,21 +34,15 @@ enum StorageProgressUploader {
         onProgress: @MainActor @escaping (Double) -> Void
     ) async throws {
         let session = try await supabase.auth.session
-        guard let supabaseURL = AppConfig.supabaseURL,
-              let apiKey = AppConfig.supabaseKey
+        guard let baseURL,
+              let apiKey
         else {
             throw APIError.configMissing("Supabase is not configured.")
         }
 
-        let encodedPath = objectPath
-            .split(separator: "/")
-            .map {
-                $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0)
-            }
-            .joined(separator: "/")
-        guard let url = URL(string: "\(supabaseURL.absoluteString)/storage/v1/object/documents/\(encodedPath)") else {
-            throw APIError.network("Could not build Storage upload URL.")
-        }
+        // URL owns escaping, so ?, # and % in a filename remain filename bytes.
+        let url = baseURL.appendingPathComponent("storage/v1/object/documents")
+            .appendingPathComponent(objectPath)
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -46,7 +54,7 @@ enum StorageProgressUploader {
 
         let delegate = UploadProgressDelegate(onProgress: onProgress)
         let urlSession = URLSession(
-            configuration: .default,
+            configuration: configuration,
             delegate: delegate,
             delegateQueue: nil
         )

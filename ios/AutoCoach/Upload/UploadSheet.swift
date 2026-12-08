@@ -7,8 +7,6 @@ import UniformTypeIdentifiers
 /// Present as `.sheet`. Requires the authenticated ``SupabaseClient`` (same
 /// instance as ``AuthStore``) so Storage uploads share the live JWT.
 struct UploadSheet: View {
-    let api: APIClient
-    let supabase: SupabaseClient
     let onDocumentReady: (String) -> Void
 
     @State private var controller: DocumentUploadController
@@ -22,10 +20,13 @@ struct UploadSheet: View {
         supabase: SupabaseClient,
         onDocumentReady: @escaping (String) -> Void
     ) {
-        self.api = api
-        self.supabase = supabase
+        self.init(controller: DocumentUploadController(api: api, supabase: supabase),
+                  onDocumentReady: onDocumentReady)
+    }
+
+    init(controller: DocumentUploadController, onDocumentReady: @escaping (String) -> Void) {
         self.onDocumentReady = onDocumentReady
-        _controller = State(initialValue: DocumentUploadController(api: api, supabase: supabase))
+        _controller = State(initialValue: controller)
     }
 
     var body: some View {
@@ -35,15 +36,16 @@ struct UploadSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 Hairline()
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                ScrollView {
+                    content.frame(maxWidth: .infinity, alignment: .topLeading)
+                }
             }
 
             if let doc = confirmDelete {
                 ACXConfirmDialog(
                     title: "Delete document",
                     message: "Remove “\(doc.displayTitle)” so you can upload a new one? This cannot be undone.",
-                    confirmLabel: "DELETE",
+                    confirmLabel: "Delete",
                     onConfirm: {
                         let id = doc.id
                         confirmDelete = nil
@@ -62,9 +64,10 @@ struct UploadSheet: View {
             case .success(let urls):
                 guard let url = urls.first else { return }
                 controller.start(with: url)
-            case .failure:
-                // User cancelled or system rejected — stay on picking.
-                break
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError {
+                    controller.fileImportFailed()
+                }
             }
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -87,18 +90,15 @@ struct UploadSheet: View {
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 6) {
-                SectionLabel("Upload")
-                Text("Add a document")
-                    .font(ACXFont.display(26))
-                    .foregroundStyle(ACXColor.ink)
-            }
+            Text("Add a document")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(ACXColor.ink)
             Spacer(minLength: 12)
             Button {
                 dismiss()
             } label: {
                 Text("Close")
-                    .font(ACXFont.bodySemibold(15))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(ACXColor.ink)
                     .frame(minWidth: 44, minHeight: 44)
             }
@@ -145,11 +145,9 @@ struct UploadSheet: View {
 
     private var pickingBody: some View {
         VStack(alignment: .leading, spacing: 20) {
-            EmptyState(
-                kicker: "From files",
-                message: "Choose a PDF or PPTX from your device. AutoCoach will extract the concepts and make them quizzable.",
-                showsCrosshair: true
-            )
+            Text("Choose a PDF or PPTX from Files to make it quizzable.")
+                .font(.body)
+                .foregroundStyle(ACXColor.ink)
 
             Button("Choose file") {
                 showImporter = true
@@ -158,7 +156,7 @@ struct UploadSheet: View {
             .accessibilityLabel("Choose a PDF or PPTX file")
 
             Text("PDF · PPTX · max 20 MB")
-                .font(ACXFont.mono(12))
+                .font(.callout)
                 .foregroundStyle(ACXColor.muted)
         }
         .padding(20)
@@ -173,7 +171,7 @@ struct UploadSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             status
             Text(caption)
-                .font(ACXFont.body(15))
+                .font(.body)
                 .foregroundStyle(ACXColor.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -182,7 +180,7 @@ struct UploadSheet: View {
             } else if let progress {
                 ProgressHairline(value: progress)
                 Text("\(Int((progress * 100).rounded()))%")
-                    .font(ACXFont.mono(13))
+                    .font(.callout)
                     .foregroundStyle(ACXColor.muted)
                     .monospacedDigit()
                     .accessibilityLabel("Upload progress \(Int((progress * 100).rounded())) percent")
@@ -197,7 +195,7 @@ struct UploadSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             StatusPill("Ready", state: .ready)
             Text(controller.pickedFilename ?? "Document ready")
-                .font(ACXFont.body(15))
+                .font(.body)
                 .foregroundStyle(ACXColor.ink)
 
             Button("Done") {
@@ -213,16 +211,17 @@ struct UploadSheet: View {
     private var failedBody: some View {
         let failure = controller.failure ?? .generic
         VStack(alignment: .leading, spacing: 16) {
-            StatusPill("Failed", state: .failed)
-            SectionLabel(failure.title)
+            Label(failure.title, systemImage: failure == .processingTimedOut ? "clock" : "exclamationmark.triangle")
+                .font(.headline)
+                .foregroundStyle(failure == .processingTimedOut ? ACXColor.ink : ACXColor.error)
             Text(failure.message)
-                .font(ACXFont.body(15))
+                .font(.body)
                 .foregroundStyle(ACXColor.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
             if case .oversized = failure, let bytes = controller.oversizedDisplayBytes {
                 Text(Self.formatBytes(bytes))
-                    .font(ACXFont.mono(14))
+                    .font(.callout)
                     .foregroundStyle(ACXColor.ink)
                     .monospacedDigit()
                     .accessibilityLabel("File size \(Self.formatBytes(bytes))")
@@ -232,11 +231,10 @@ struct UploadSheet: View {
                 quotaList
             }
 
-            Button("Try again") {
+            Button(failure == .processingTimedOut ? "Check status" : "Try again") {
                 controller.retry()
             }
             .buttonStyle(PrimaryButtonStyle())
-            .accessibilityLabel("Try again")
 
             Button("Close") {
                 dismiss()
@@ -249,12 +247,13 @@ struct UploadSheet: View {
 
     private var quotaList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionLabel("Your documents")
+            Text("Your documents")
+                .font(.headline)
                 .padding(.bottom, 10)
             Hairline()
             if controller.existingDocuments.isEmpty {
                 Text("Loading…")
-                    .font(ACXFont.mono(12))
+                    .font(.callout)
                     .foregroundStyle(ACXColor.muted)
                     .padding(.vertical, 14)
             } else {
@@ -262,18 +261,18 @@ struct UploadSheet: View {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(doc.displayTitle)
-                                .font(ACXFont.body(15))
+                                .font(.body)
                                 .foregroundStyle(ACXColor.ink)
                                 .lineLimit(2)
                             Text(doc.file_type.uppercased())
-                                .font(ACXFont.mono(12))
+                                .font(.callout)
                                 .foregroundStyle(ACXColor.muted)
                         }
                         Spacer(minLength: 8)
-                        Button("DELETE") {
+                        Button("Delete") {
                             confirmDelete = doc
                         }
-                        .font(ACXFont.monoBold(12))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(ACXColor.error)
                         .frame(minWidth: 44, minHeight: 44)
                         .disabled(controller.isDeleting)

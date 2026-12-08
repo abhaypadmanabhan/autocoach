@@ -28,3 +28,8 @@ backend/evals/results
 # only matches real directories, not the symlinks a worktree needs.
 .venv-evals
 backend/venv
+
+# Local iOS build and test products.
+.build/
+ios/AutoCoachTests/Info.plist
+ios/AutoCoachUploadUITests/Info.plist
