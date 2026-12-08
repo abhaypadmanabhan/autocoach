@@ -14,6 +14,7 @@ struct MainTabView: View {
     let api: APIClient
 
     @State private var showUpload = false
+    @State private var libraryRevision = 0
     /// Owned here so Today's "study anyway" route can switch tabs.
     @State private var selection: Int = 0
 
@@ -27,6 +28,7 @@ struct MainTabView: View {
             Tab("Library", systemImage: "books.vertical", value: 1) {
                 NavigationStack {
                     DashboardView(auth: auth, api: api)
+                        .id(libraryRevision)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button {
@@ -44,8 +46,9 @@ struct MainTabView: View {
                     // does not need a second one threaded down from `AppRoot`.
                     UploadSheet(api: api, supabase: auth.supabase) { _ in
                         showUpload = false
-                        // The library reloads on appear, so a newly-ready document
-                        // shows up without a manual refresh.
+                        // A sheet does not remove Library from the hierarchy.
+                        // Give its model a fresh load when registration is ready.
+                        libraryRevision += 1
                     }
                 }
             }

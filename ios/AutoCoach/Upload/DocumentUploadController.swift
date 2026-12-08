@@ -27,6 +27,8 @@ enum UploadFailure: Equatable, Sendable {
     case documentQuota
     case registerRejected(kind: RegisterRejectKind)
     case processingFailed
+    case processingTimedOut
+    case fileUnavailable
     case interrupted
     case generic
 
@@ -44,6 +46,8 @@ enum UploadFailure: Equatable, Sendable {
         case .documentQuota: return "Document credits"
         case .registerRejected: return "Could not register"
         case .processingFailed: return "Processing failed"
+        case .processingTimedOut: return "Still processing"
+        case .fileUnavailable: return "Could not open file"
         case .interrupted: return "Upload interrupted"
         case .generic: return "Upload failed"
         }
@@ -58,17 +62,21 @@ enum UploadFailure: Equatable, Sendable {
         case .registerRejected(let kind):
             switch kind {
             case .invalidType: return "That file type is not supported. Choose a PDF or PPTX."
-            case .invalidPath: return "The storage path was rejected. Try again."
-            case .mismatch: return "The file type did not match the extension. Try again."
-            case .notFoundInStorage: return "The file did not land in storage. Try uploading again."
-            case .other: return "Registration failed. Try again."
+            case .invalidPath: return "The storage path was rejected. Choose another file."
+            case .mismatch: return "The file type did not match the extension. Choose a PDF or PPTX with the correct extension."
+            case .notFoundInStorage: return "The file was not found in storage. Choose the file again to upload it."
+            case .other: return "Registration failed. Choose a file to start a new upload."
             }
         case .processingFailed:
             return "We could not read that document. Try a different file."
+        case .processingTimedOut:
+            return "Your document is still in Library. Check its status again in a moment."
+        case .fileUnavailable:
+            return "Download the file to your device, then choose it again."
         case .interrupted:
-            return "The upload did not finish. Your document was not registered — try again."
+            return "The connection was interrupted. Choose a file to start a new upload."
         case .generic:
-            return "Something went wrong. Try again."
+            return "Something went wrong. Choose a file to start a new upload."
         }
     }
 }
@@ -90,9 +98,21 @@ final class DocumentUploadController {
 
     private let api: APIClient
     private let supabase: SupabaseClient
+    private let uploader: StorageProgressUploader
+    private let timing: Timing
     private var flowTask: Task<Void, Never>?
+    private var flowID = UUID()
     private var registeredDocumentID: String?
     private var wasBackgroundedDuringTransfer = false
+
+    struct Timing: Sendable {
+        var pollInterval: Duration = .seconds(2)
+        var processingTimeout: Duration = .seconds(120)
+        var retryDelay: Duration = .seconds(1)
+        var registerRetryLimit = 3
+    }
+
+    private enum PipelineError: Error { case processingTimedOut }
 
     static let allowedContentTypes: [UTType] = {
         var types: [UTType] = [.pdf]
@@ -106,12 +126,22 @@ final class DocumentUploadController {
         return types
     }()
 
-    init(api: APIClient, supabase: SupabaseClient) {
+    init(
+        api: APIClient,
+        supabase: SupabaseClient,
+        uploader: StorageProgressUploader = .init(),
+        timing: Timing = .init()
+    ) {
         self.api = api
         self.supabase = supabase
+        self.uploader = uploader
+        self.timing = timing
     }
 
     func cancelInFlight() {
+        // Invalidate before cancelling: an older task or queued progress callback
+        // cannot change the picking state or the next upload's state.
+        flowID = UUID()
         flowTask?.cancel()
         flowTask = nil
     }
@@ -146,20 +176,31 @@ final class DocumentUploadController {
     }
 
     func retry() {
+        if failure == .processingTimedOut, let documentID = registeredDocumentID {
+            cancelInFlight()
+            let id = flowID
+            failure = nil
+            phase = .processing
+            flowTask = Task { [weak self] in
+                await self?.finishProcessing(documentID: documentID, runID: id)
+            }
+        } else {
+            resetToPicking()
+        }
+    }
+
+    func fileImportFailed() {
         resetToPicking()
+        phase = .failed
+        failure = .fileUnavailable
     }
 
     /// Start the full pipeline for a security-scoped file URL from `.fileImporter`.
     func start(with url: URL) {
-        cancelInFlight()
-        failure = nil
-        readyDocumentID = nil
-        registeredDocumentID = nil
-        wasBackgroundedDuringTransfer = false
-        uploadProgress = 0
-
+        resetToPicking()
+        let id = flowID
         flowTask = Task { [weak self] in
-            await self?.run(url: url)
+            await self?.run(url: url, runID: id)
         }
     }
 
@@ -168,7 +209,7 @@ final class DocumentUploadController {
         isDeleting = true
         defer { isDeleting = false }
         do {
-            try await api.delete("documents/\(id)")
+            try await api.delete("/documents/\(id)")
             existingDocuments.removeAll { $0.id == id }
         } catch {
             // Keep quota UI up; surface a soft failure without raw detail.
@@ -178,11 +219,12 @@ final class DocumentUploadController {
 
     // MARK: - Pipeline
 
-    private func run(url: URL) async {
+    private func run(url: URL, runID: UUID) async {
         let accessed = url.startAccessingSecurityScopedResource()
         defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
         do {
+            try checkCurrentRun(runID)
             let filename = url.lastPathComponent
             pickedFilename = filename
 
@@ -211,22 +253,23 @@ final class DocumentUploadController {
             }
 
             let userId = try await currentUserID()
+            try checkCurrentRun(runID)
             let documentFolderID = UUID().uuidString.lowercased()
-            let safeName = Self.sanitizedFilename(filename)
-            let objectPath = "\(userId)/\(documentFolderID)/\(safeName)"
+            let objectPath = "\(userId)/\(documentFolderID)/\(filename)"
 
             phase = .uploading
             uploadProgress = 0
-            try await StorageProgressUploader.upload(
+            try await uploader.upload(
                 supabase: supabase,
                 objectPath: objectPath,
                 data: data,
                 contentType: fileType.contentType,
                 onProgress: { [weak self] fraction in
-                    self?.uploadProgress = fraction
+                    guard let self, self.flowID == runID, self.phase == .uploading else { return }
+                    self.uploadProgress = fraction
                 }
             )
-            try Task.checkCancellation()
+            try checkCurrentRun(runID)
 
             phase = .registering
             let registered = try await registerWithRetry(
@@ -237,42 +280,48 @@ final class DocumentUploadController {
                     file_size: data.count
                 )
             )
+            try checkCurrentRun(runID)
             registeredDocumentID = registered.id
-            try Task.checkCancellation()
-
-            phase = .processing
-            let ready = try await pollUntilTerminal(documentID: registered.id)
-            if ready.status == "failed" {
-                phase = .failed
-                failure = .processingFailed
-                return
-            }
-
-            phase = .ready
-            readyDocumentID = ready.id
-        } catch is CancellationError {
-            if wasBackgroundedDuringTransfer {
-                phase = .failed
-                failure = .interrupted
-            } else if phase != .ready {
-                phase = .failed
-                failure = .interrupted
-            }
-        } catch let err as APIError {
-            apply(apiError: err)
+            await finishProcessing(documentID: registered.id, runID: runID)
         } catch {
-            if wasBackgroundedDuringTransfer {
-                phase = .failed
-                failure = .interrupted
-            } else {
-                phase = .failed
-                failure = .generic
-            }
+            await fail(error, runID: runID)
         }
     }
 
-    private func apply(apiError: APIError) {
+    private func checkCurrentRun(_ id: UUID) throws {
+        try Task.checkCancellation()
+        guard flowID == id else { throw CancellationError() }
+    }
+
+    private func finishProcessing(documentID: String, runID: UUID) async {
+        do {
+            try checkCurrentRun(runID)
+            phase = .processing
+            let document = try await pollUntilTerminal(documentID: documentID)
+            try checkCurrentRun(runID)
+            if document.status == "failed" {
+                phase = .failed
+                failure = .processingFailed
+            } else {
+                readyDocumentID = document.id
+                phase = .ready
+            }
+        } catch {
+            await fail(error, runID: runID)
+        }
+    }
+
+    private func fail(_ error: Error, runID: UUID) async {
+        guard flowID == runID, !Task.isCancelled else { return }
         phase = .failed
+        if error is PipelineError {
+            failure = .processingTimedOut
+            return
+        }
+        guard let apiError = error as? APIError else {
+            failure = wasBackgroundedDuringTransfer ? .interrupted : .generic
+            return
+        }
         switch apiError {
         case .http(let status, let detail) where status == 413:
             let bytes = oversizedDisplayBytes ?? StorageProgressUploader.maxBytes + 1
@@ -282,9 +331,9 @@ final class DocumentUploadController {
         case .rateLimited(let detail):
             if Self.isDocumentQuota(detail) {
                 failure = .documentQuota
-                Task { await self.refreshDocumentsForQuota() }
+                await refreshDocumentsForQuota(runID: runID)
             } else {
-                // Unexpected: registerWithRetry should have swallowed limiter 429s.
+                // The bounded per-minute retries have been exhausted.
                 failure = .generic
             }
         case .http(let status, let detail) where status == 400:
@@ -299,21 +348,21 @@ final class DocumentUploadController {
     }
 
     private func registerWithRetry(_ body: RegisterDocumentRequest) async throws -> Document {
-        var backoffNs: UInt64 = 1_000_000_000
+        var backoff = timing.retryDelay
+        var retries = 0
         while true {
             try Task.checkCancellation()
             do {
                 let doc: Document = try await api.post("/documents/register", body: body)
                 return doc
             } catch let err as APIError {
-                if case .rateLimited(let detail) = err, !Self.isDocumentQuota(detail) {
+                if case .rateLimited(let detail) = err, !Self.isDocumentQuota(detail),
+                   retries < timing.registerRetryLimit {
                     // Per-minute limiter — silent backoff, no user-facing error.
-                    try await Task.sleep(nanoseconds: backoffNs)
-                    backoffNs = min(backoffNs * 2, 8_000_000_000)
+                    try await Task.sleep(for: backoff)
+                    backoff = min(backoff * 2, .seconds(8))
+                    retries += 1
                     continue
-                }
-                if case .rateLimited(let detail) = err, Self.isDocumentQuota(detail) {
-                    await refreshDocumentsForQuota()
                 }
                 throw err
             }
@@ -321,7 +370,21 @@ final class DocumentUploadController {
     }
 
     private func pollUntilTerminal(documentID: String) async throws -> Document {
-        var backoffNs: UInt64 = 1_000_000_000
+        // The timer cancels even a stalled GET; it covers transient-error retries
+        // as well as pending/processing responses.
+        try await withThrowingTaskGroup(of: Document.self) { group in
+            group.addTask { try await self.poll(documentID: documentID) }
+            group.addTask { [timing] in
+                try await Task.sleep(for: timing.processingTimeout)
+                throw PipelineError.processingTimedOut
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
+    }
+
+    private func poll(documentID: String) async throws -> Document {
+        var backoff = timing.retryDelay
         while true {
             try Task.checkCancellation()
             do {
@@ -330,17 +393,14 @@ final class DocumentUploadController {
                 case "ready", "failed":
                     return doc
                 default:
-                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                    backoff = timing.retryDelay
+                    try await Task.sleep(for: timing.pollInterval)
                 }
             } catch let err as APIError {
-                if case .rateLimited(let detail) = err, !Self.isDocumentQuota(detail) {
-                    try await Task.sleep(nanoseconds: backoffNs)
-                    backoffNs = min(backoffNs * 2, 8_000_000_000)
-                    continue
-                }
-                if case .network = err {
-                    try await Task.sleep(nanoseconds: backoffNs)
-                    backoffNs = min(backoffNs * 2, 8_000_000_000)
+                if err.isTransient {
+                    try Task.checkCancellation()
+                    try await Task.sleep(for: backoff)
+                    backoff = min(backoff * 2, .seconds(8))
                     continue
                 }
                 throw err
@@ -348,12 +408,13 @@ final class DocumentUploadController {
         }
     }
 
-    private func refreshDocumentsForQuota() async {
+    private func refreshDocumentsForQuota(runID: UUID) async {
         do {
             let list: DocumentListResponse = try await api.get("/documents/")
+            try checkCurrentRun(runID)
             existingDocuments = list.documents
         } catch {
-            existingDocuments = []
+            if flowID == runID { existingDocuments = [] }
         }
     }
 
@@ -380,14 +441,6 @@ final class DocumentUploadController {
             )
         default: return nil
         }
-    }
-
-    private static func sanitizedFilename(_ name: String) -> String {
-        // Keep basename readable; strip path separators that would break object paths.
-        name
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: "\\", with: "-")
-            .replacingOccurrences(of: "..", with: ".")
     }
 
     private static func isDocumentQuota(_ detail: String) -> Bool {
