@@ -7,6 +7,7 @@ import { createBrowserClient } from "@/lib/supabase/client";
 import { apiFetch, ApiError } from "@/lib/api";
 import { analytics } from "@/lib/analytics";
 import type { Document } from "@/lib/types";
+import { storageFilename } from "@/lib/storageFilename.mjs";
 
 interface RegisterDocumentRequest {
   filename: string;
@@ -29,17 +30,6 @@ function getFileExtension(filename: string): string {
 function getFileType(filename: string): "pdf" | "pptx" {
   const ext = getFileExtension(filename);
   return ext === ".pdf" ? "pdf" : "pptx";
-}
-
-// Keep this component rule aligned with iOS DocumentUploadController and the
-// shared filename vectors. Exclude slashes and URL query/fragment/escape markers.
-function storageFilename(filename: string): string {
-  const dot = filename.lastIndexOf(".");
-  const stem = filename.slice(0, dot).normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^A-Za-z0-9!.*'() &$=@;:+,-]+/g, "-")
-    .replace(/^[. -]+|[. -]+$/g, "");
-  return `${stem || "document"}${filename.slice(dot)}`;
 }
 
 export function useUploadDocument() {

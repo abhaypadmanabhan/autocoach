@@ -249,20 +249,15 @@ final class DocumentUploadTests: XCTestCase {
     }
 
     func testStorageSafeFilenamesKeepOriginalRegistrationNames() async throws {
-        // Same vectors as the web upload-hook test. Expected values are literals.
-        let cases = [
-            ("Résumé – Week 2 [final] #3.pdf", "Resume - Week 2 -final- -3.pdf"),
-            ("Re\u{301}sume\u{301}.pdf", "Resume.pdf"),
-            ("Coach’s notes.pdf", "Coach-s notes.pdf"),
-            ("Week 2 ?#%+ slides.PPTX", "Week 2 -+ slides.PPTX"),
-            ("query?notes.pdf", "query-notes.pdf"),
-            ("fragment#notes.pdf", "fragment-notes.pdf"),
-            ("percent%20notes.pdf", "percent-20notes.pdf"),
-            ("folder\\notes.pdf", "folder-notes.pdf"),
-            (".pdf", "document.pdf"),
-            ("....pdf", "document.pdf"),
-            ("你好.pdf", "document.pdf")
-        ]
+        struct Vector: Decodable { let filename: String; let slug: String }
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "upload-filenames", withExtension: "json"))
+        let vectors = try JSONDecoder().decode([Vector].self, from: Data(contentsOf: url))
+        for vector in vectors {
+            XCTAssertEqual(DocumentUploadController.storageFilename(vector.filename), vector.slug, vector.filename)
+        }
+        // A native URL cannot have '/' inside a filename; the pure producer check
+        // above covers those shared vectors, while real uploads cover every native name.
+        let cases = vectors.filter { !$0.filename.contains("/") }.map { ($0.filename, $0.slug) }
         var paths: Set<String> = []
         for (filename, slug) in cases + [cases[0]] {
             UploadURLProtocol.state.withLock { state in

@@ -432,7 +432,7 @@ final class DocumentUploadController {
 
     // Keep this component rule aligned with the web hook and its test vectors.
     // The extension is validated; exclude slashes and URL query/fragment/escape markers.
-    private static func storageFilename(_ filename: String) -> String {
+    static func storageFilename(_ filename: String) -> String {
         guard let dot = filename.lastIndex(of: ".") else { return "document" }
         let stem = String(filename[..<dot]).decomposedStringWithCanonicalMapping
             .replacingOccurrences(of: "[\u{0300}-\u{036f}]", with: "", options: .regularExpression)

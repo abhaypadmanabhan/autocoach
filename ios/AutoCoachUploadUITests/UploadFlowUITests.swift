@@ -45,6 +45,7 @@ final class UploadFlowUITests: XCTestCase {
 
     func testImporterAndReadyFlow() {
         let app = launch()
+        capture("picker", app: app)
         app.buttons["Choose a PDF or PPTX file"].tap()
         let cancel = app.buttons["Cancel"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 15))

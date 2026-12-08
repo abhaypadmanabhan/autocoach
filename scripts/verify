@@ -2,10 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-ios-upload}" in
-  --list) printf '%s\n' ios-upload ios-upload-ui; exit 0 ;;
+  --list) printf '%s\n' upload-storage ios-upload ios-upload-ui; exit 0 ;;
+  upload-storage) exec python3 -m unittest discover -s backend/tests -p test_storage_filename_contract.py ;;
   ios-upload) target=AutoCoachTests ;;
   ios-upload-ui) target=AutoCoachUploadUITests ;;
-  *) echo "Usage: scripts/verify [ios-upload|ios-upload-ui|--list]" >&2; exit 2 ;;
+  *) echo "Usage: scripts/verify [upload-storage|ios-upload|ios-upload-ui|--list]" >&2; exit 2 ;;
 esac
 test -e ios/Config.xcconfig || touch ios/Config.xcconfig
 xcodegen generate --spec ios/project.yml --only-plists
@@ -24,7 +25,7 @@ cleanup() {
 trap cleanup EXIT
 xcodebuild test -project ios/AutoCoach.xcodeproj -scheme AutoCoach \
   -destination "platform=iOS Simulator,id=$device" \
-  -derivedDataPath .build/ios-upload \
+  -derivedDataPath "${IOS_UPLOAD_DERIVED_DATA:-.build/ios-upload}" \
   -parallel-testing-enabled NO \
   -only-testing:"$target" \
   SUPABASE_URL=https://storage.autocoach.test \
@@ -35,7 +36,7 @@ xcodebuild test -project ios/AutoCoach.xcodeproj -scheme AutoCoach \
     if [[ -n "${IOS_UPLOAD_PROOF_DIR:-}" && "$line" == *UPLOAD_PROOF:* ]]; then
       state=${line##*UPLOAD_PROOF:}
       case "$state" in
-        importer|uploading|processing|ready|error|indeterminate-uploading|cancel-uploading|cancelled-picker|timeout|registering-close|reduce-motion-uploading|animated-uploading|register-invalid-path|register-mismatch|register-missing-file|register-rejected|interrupted|storage-failed|accented-uploading|accented-library|library-timeout|timeout-library)
+        picker|importer|uploading|processing|ready|error|indeterminate-uploading|cancel-uploading|cancelled-picker|timeout|registering-close|reduce-motion-uploading|animated-uploading|register-invalid-path|register-mismatch|register-missing-file|register-rejected|interrupted|storage-failed|accented-uploading|accented-library|library-timeout|timeout-library)
           mkdir -p "$IOS_UPLOAD_PROOF_DIR"
           xcrun simctl io "$device" screenshot "$IOS_UPLOAD_PROOF_DIR/$state.png"
           ;;
