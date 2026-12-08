@@ -230,9 +230,9 @@ struct DashboardView: View {
 
             if isReady {
                 ProgressHairline(value: Double(mastery ?? 0) / 100)
-                Text("Start a quiz")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(ACXColor.accent)
+                Text("Pick concepts and start")
+                    .font(ACXFont.bodySemibold(17))
+                    .foregroundStyle(ACXColor.accentText)
             } else if doc.status == "failed" {
                 Text("Processing failed. Delete it and try uploading again.")
                     .font(ACXFont.body(15))
@@ -266,7 +266,7 @@ struct DashboardView: View {
         if let concepts, concepts > 0 { parts.append("\(concepts) concepts") }
         if doc.status == "ready" {
             parts.append("\(mastery ?? 0) percent mastery")
-            parts.append("Start a quiz")
+            parts.append("Pick concepts and start")
         }
         return parts.joined(separator: ", ")
     }

@@ -150,6 +150,7 @@ struct UploadSheet: View {
             EmptyState(
                 kicker: "From files",
                 message: "Choose a PDF or PPTX from your device. AutoCoach will extract the concepts and make them quizzable.",
+                messageColor: ACXColor.ink,
                 showsCrosshair: true
             )
 

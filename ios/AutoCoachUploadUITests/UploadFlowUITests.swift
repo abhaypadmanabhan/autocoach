@@ -23,7 +23,7 @@ final class UploadFlowUITests: XCTestCase {
         let row = app.buttons["library-document-22222222-2222-2222-2222-222222222222"]
         XCTAssertTrue(row.waitForExistence(timeout: 50))
         app.swipeUp()
-        XCTAssertTrue(row.label.contains("Start a quiz"), "Ready must name its next step")
+        XCTAssertTrue(row.label.contains("Pick concepts and start"), "Ready must name the document entry step")
         capture("library-ready-next-step", app: app)
         row.tap()
         XCTAssertTrue(app.staticTexts["Retrieval practice"].waitForExistence(timeout: 15))
@@ -62,7 +62,7 @@ final class UploadFlowUITests: XCTestCase {
             XCTFail("The registered document must appear without a pull to refresh. \(app.debugDescription)")
             return
         }
-        let expected = "\(filename), \(status)" + (status == "ready" ? ", 0 percent mastery, Start a quiz" : "")
+        let expected = "\(filename), \(status)" + (status == "ready" ? ", 0 percent mastery, Pick concepts and start" : "")
         let actual = row.label
         let expectedScalars = expected.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
         let actualScalars = actual.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
