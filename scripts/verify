@@ -9,8 +9,19 @@ case "${1:-ios-upload}" in
 esac
 test -e ios/Config.xcconfig || touch ios/Config.xcconfig
 xcodegen generate --spec ios/project.yml --only-plists
-device=${IOS_UPLOAD_SIMULATOR:-$(xcrun simctl create "AutoCoach upload tests $$" com.apple.CoreSimulator.SimDeviceType.iPhone-17e)}
-trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
+device=${IOS_UPLOAD_SIMULATOR:-}
+owns_device=false
+if [[ -z "$device" ]]; then
+  device=$(xcrun simctl create "AutoCoach upload tests $$" com.apple.CoreSimulator.SimDeviceType.iPhone-17e)
+  owns_device=true
+fi
+cleanup() {
+  xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+  if [[ "$owns_device" == true ]]; then
+    xcrun simctl delete "$device"
+  fi
+}
+trap cleanup EXIT
 xcodebuild test -project ios/AutoCoach.xcodeproj -scheme AutoCoach \
   -destination "platform=iOS Simulator,id=$device" \
   -derivedDataPath .build/ios-upload \
@@ -24,7 +35,7 @@ xcodebuild test -project ios/AutoCoach.xcodeproj -scheme AutoCoach \
     if [[ -n "${IOS_UPLOAD_PROOF_DIR:-}" && "$line" == *UPLOAD_PROOF:* ]]; then
       state=${line##*UPLOAD_PROOF:}
       case "$state" in
-        importer|uploading|processing|ready|error|indeterminate-uploading|cancel-uploading|cancelled-picker|timeout|registering-close|reduce-motion-uploading|animated-uploading|register-invalid-path|register-mismatch|register-missing-file|register-rejected|interrupted|storage-failed)
+        importer|uploading|processing|ready|error|indeterminate-uploading|cancel-uploading|cancelled-picker|timeout|registering-close|reduce-motion-uploading|animated-uploading|register-invalid-path|register-mismatch|register-missing-file|register-rejected|interrupted|storage-failed|accented-uploading|accented-library|library-timeout|timeout-library)
           mkdir -p "$IOS_UPLOAD_PROOF_DIR"
           xcrun simctl io "$device" screenshot "$IOS_UPLOAD_PROOF_DIR/$state.png"
           ;;

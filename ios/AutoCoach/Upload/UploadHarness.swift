@@ -8,9 +8,15 @@ import SwiftUI
 /// There is no stored login, and every session uses this protocol exclusively.
 struct UploadHarness: View {
     @State private var controller: DocumentUploadController
+    private let auth: AuthStore
+    private let api: APIClient
     private let sampleURL: URL
+    private let sheetOnly: Bool
+    private let onDocumentReady: (String) -> Void
 
-    init() {
+    init(sheetOnly: Bool = false, onDocumentReady: @escaping (String) -> Void = { _ in }) {
+        self.sheetOnly = sheetOnly
+        self.onDocumentReady = onDocumentReady
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [UploadFixtureProtocol.self]
         let baseURL = URL(string: "https://upload-fixture.invalid")!
@@ -24,19 +30,31 @@ struct UploadHarness: View {
             )
         )
         let api = APIClient(supabase: supabase, baseURL: baseURL, session: session)
+        self.api = api
+        auth = AuthStore(supabase: supabase)
         _controller = State(initialValue: DocumentUploadController(
             api: api, supabase: supabase,
             uploader: .init(baseURL: baseURL, apiKey: "fixture-publishable", configuration: configuration),
             timing: .init(processingTimeout: ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "timeout"
                           ? .seconds(10) : .seconds(120))
         ))
-        sampleURL = FileManager.default.temporaryDirectory.appendingPathComponent("Study notes.pdf")
+        sampleURL = FileManager.default.temporaryDirectory.appendingPathComponent(
+            ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_FILENAME"] ?? "Study notes.pdf"
+        )
         // Only the sample action uses this file. Choose file still opens Files.
         try? Data("%PDF-1.4\nAutoCoach upload fixture\n%%EOF".utf8).write(to: sampleURL)
     }
 
     var body: some View {
-        UploadSheet(controller: controller, onDocumentReady: { _ in })
+        if !sheetOnly, ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_LIBRARY"] == "1" {
+            MainTabView(auth: auth, api: api)
+        } else {
+            sheet
+        }
+    }
+
+    private var sheet: some View {
+        UploadSheet(controller: controller, onDocumentReady: onDocumentReady)
             .safeAreaInset(edge: .bottom) {
                 if controller.phase == .picking {
                     Button("Upload sample PDF") { controller.start(with: sampleURL) }
@@ -68,7 +86,11 @@ private struct UploadFixtureSession: AuthLocalStorage {
 // URLProtocol inherits unchecked sendability; mutable cross-thread state is locked.
 private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
     private let stopped = OSAllocatedUnfairLock(initialState: false)
-    private static let polls = OSAllocatedUnfairLock(initialState: 0)
+    private struct State {
+        var polls = 0
+        var registered: RegisterDocumentRequest?
+    }
+    private static let state = OSAllocatedUnfairLock(initialState: State())
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -81,11 +103,23 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
         let path = request.url!.path
         if path.hasPrefix("/storage/v1/object/documents/") {
             body = Data("{}".utf8)
-            statusCode = result == "storage-failed" ? 500 : 200
+            let validKey = request.url!.lastPathComponent.range(
+                of: #"^[A-Za-z0-9!.*'() &$=@;:+,?-]+$"#, options: .regularExpression
+            ) != nil
+            statusCode = !validKey ? 400 : (result == "storage-failed" ? 500 : 200)
             delay = result == "slow-upload" ? 30 : 8
+        } else if path == "/documents" {
+            let registered = Self.state.withLock { $0.registered }
+            body = try! JSONEncoder().encode(DocumentListResponse(documents: registered.map {
+                [Self.document($0, status: result == "timeout" ? "processing" : "ready")]
+            } ?? []))
+            delay = 0
+        } else if path == "/documents/progress/summary" {
+            body = Data(#"{"documents":[]}"#.utf8)
+            delay = 0
         } else if path == "/documents/register" || request.httpMethod == "GET" {
             let isPoll = request.httpMethod == "GET"
-            let count = isPoll ? Self.polls.withLock { $0 += 1; return $0 } : 0
+            let count = isPoll ? Self.state.withLock { $0.polls += 1; return $0.polls } : 0
             let terminal = ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "failed" ? "failed" : "ready"
             let status = isPoll ? (count > 1 ? terminal : "processing") : "pending"
             let rejection: String?
@@ -100,11 +134,15 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
                 statusCode = 400
                 body = try! JSONEncoder().encode(["detail": rejection])
             } else {
-                body = try! JSONEncoder().encode(Document(
-                    id: "22222222-2222-2222-2222-222222222222", filename: "Study notes.pdf",
-                    file_type: "pdf", file_size: 41, status: status, ai_title: nil,
-                    session_id: nil, concept_count: nil, created_at: "2026-12-07T00:00:00Z"
-                ))
+                if !isPoll, let data = requestBody(),
+                   let registration = try? JSONDecoder().decode(RegisterDocumentRequest.self, from: data) {
+                    Self.state.withLock { $0.registered = registration }
+                }
+                guard let registration = Self.state.withLock({ $0.registered }) else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                    return
+                }
+                body = try! JSONEncoder().encode(Self.document(registration, status: status))
             }
             delay = isPoll ? (result == "timeout" ? 60 : 8) : (result == "slow-register" ? 20 : 2)
         } else {
@@ -127,5 +165,27 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() { stopped.withLock { $0 = true } }
+
+    private static func document(_ registration: RegisterDocumentRequest, status: String) -> Document {
+        Document(id: "22222222-2222-2222-2222-222222222222", filename: registration.filename,
+                 file_type: registration.file_type, file_size: registration.file_size,
+                 status: status, ai_title: nil, session_id: nil, concept_count: nil,
+                 created_at: "2026-12-07T00:00:00Z")
+    }
+
+    private func requestBody() -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var body = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            body.append(buffer, count: count)
+        }
+        return body
+    }
 }
 #endif

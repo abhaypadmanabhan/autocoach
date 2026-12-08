@@ -41,15 +41,19 @@ struct MainTabView: View {
                             }
                         }
                 }
-                .sheet(isPresented: $showUpload) {
-                    // `AuthStore` already owns the configured client, so the sheet
-                    // does not need a second one threaded down from `AppRoot`.
-                    UploadSheet(api: api, supabase: auth.supabase) { _ in
-                        showUpload = false
-                        // A sheet does not remove Library from the hierarchy.
-                        // Give its model a fresh load when registration is ready.
-                        libraryRevision += 1
+                .sheet(isPresented: $showUpload, onDismiss: {
+                    // Registration may have succeeded before a timeout or Close.
+                    libraryRevision += 1
+                }) {
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-uploadHarness") {
+                        UploadHarness(sheetOnly: true) { _ in uploadReady() }
+                    } else {
+                        uploadSheet
                     }
+                    #else
+                    uploadSheet
+                    #endif
                 }
             }
             Tab("Profile", systemImage: "person.crop.circle", value: 2) {
@@ -61,6 +65,16 @@ struct MainTabView: View {
         .tint(ACXColor.accent)
         .toolbarBackground(ACXColor.ground, for: .tabBar)
         .toolbarBackgroundVisibility(.visible, for: .tabBar)
+    }
+
+    private var uploadSheet: some View {
+        // `AuthStore` already owns the configured client, so the sheet
+        // does not need a second one threaded down from `AppRoot`.
+        UploadSheet(api: api, supabase: auth.supabase) { _ in uploadReady() }
+    }
+
+    private func uploadReady() {
+        showUpload = false
     }
 }
 

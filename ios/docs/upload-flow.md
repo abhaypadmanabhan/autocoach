@@ -1,12 +1,40 @@
 # Files upload (#64)
 
+## Storage keys and Library refresh (#101)
+
+Reuse the existing upload pipeline and Library revision. Keep the original
+filename for registration and display; only the Storage object component changes.
+
+Acceptance and checks:
+1. iOS and web decompose accents, remove combining accents, replace runs outside
+   the ASCII Storage component allowlist with `-`, trim edge dots/spaces/hyphens,
+   and use `document` for an empty stem. Preserve the extension and each upload's
+   UUID. Both request-level tests use the same filename/slug pairs, including
+   accents, smart apostrophes, en dashes, reserved punctuation and empty stems.
+   Check: `scripts/verify ios-upload` and the frontend upload-hook unit tests.
+2. Closing the sheet refreshes Library even before ready. UI tests use the
+   shipping tab shell and local fixture: one uploads the accented filename into
+   Library; another closes a second file after a processing timeout and checks
+   its original name in Library.
+   Each row has a stable document identifier. Tests wait for that row and compare
+   its complete label after canonical Unicode composition; an absent Close button
+   is not a ready signal because uploading uses Cancel.
+3. The verify runner deletes only devices it creates, including on failure.
+   Check: lifecycle tests, two UI runs with unchanged device inventories, and a
+   supplied owned Simulator that remains present after verification.
+
+Out of scope: shared services, accounts, signing/configuration, publishing and
+other app screens. The DEBUG fixture intercepts every request and never uses a
+stored login. Assumption: a timed-out registered document may still process.
+
 The existing `UploadSheet` and `DocumentUploadController` already implement Files →
 Storage → register → poll. Keep that structure, the shared `APIClient`, Supabase's
 live session and AutoCoach's cream/emerald design tokens.
 
 Acceptance and proof:
-- PDF and PPTX upload bytes to `documents/{user_id}/{uuid}/{filename}` and register
-  that exact object path. URLProtocol tests inspect the requests and MIME types.
+- PDF and PPTX upload bytes to `documents/{user_id}/{uuid}/{safe-filename}` and
+  register that exact object path with the original filename. URLProtocol tests
+  inspect the requests and MIME types.
 - Ready and failed processing responses terminate polling. A two-minute processing
   deadline ends the spinner with a message that the document remains in Library.
 - Unsupported types and files over 20 MB never reach the network; server errors
@@ -17,9 +45,10 @@ Acceptance and proof:
   controller and sheet through uploading, processing, ready and error with fixtures.
 
 Verify with `scripts/verify ios-upload`; it owns a temporary Simulator and shuts
-it down. The feature map is `docs/FEATURES.md`.
+it down and deletes it on exit. A supplied `IOS_UPLOAD_SIMULATOR` is shut down
+but never deleted. The feature map is `docs/FEATURES.md`.
 
-Out of scope: camera scanning, backend/frontend changes, signing configuration,
+Out of scope: camera scanning, backend changes, signing configuration,
 real accounts, real Storage/backend requests, paid calls, publishing.
 
 Assumptions: processing may continue after the client times out; retries after a

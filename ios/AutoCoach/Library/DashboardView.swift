@@ -176,6 +176,7 @@ struct DashboardView: View {
             NavigationLink(value: DocumentRoute(documentID: doc.id, fallbackTitle: doc.displayTitle)) {
                 documentRow(doc)
             }
+            .accessibilityIdentifier("library-document-\(doc.id)")
             .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 14, trailing: 12))
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(ACXColor.surface)

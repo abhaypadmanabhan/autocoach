@@ -3,6 +3,46 @@ import UIKit
 
 @MainActor
 final class UploadFlowUITests: XCTestCase {
+    func testAccentedUploadAppearsInLibraryWithOriginalName() {
+        let filename = "Résumé – Week 2 [final] #3.pdf"
+        let app = launch(library: true, filename: filename)
+        app.buttons["Upload sample PDF"].tap()
+        XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 5))
+        capture("accented-uploading", app: app)
+        assertLibraryRow(filename, status: "ready", app: app, timeout: 50)
+        XCTAssertFalse(app.buttons["Close upload"].exists)
+        app.swipeUp()
+        capture("accented-library", app: app)
+        app.terminate()
+    }
+
+    func testClosingTimedOutSheetRefreshesLibrary() {
+        let app = launch(result: "timeout", library: true)
+        app.buttons["Upload sample PDF"].tap()
+        XCTAssertTrue(app.staticTexts["Still processing"].waitForExistence(timeout: 40))
+        capture("library-timeout", app: app)
+        app.buttons["Close upload"].tap()
+        XCTAssertTrue(app.buttons["Add a document"].waitForExistence(timeout: 5))
+        app.swipeUp()
+        assertLibraryRow("Study notes.pdf", status: "processing", app: app)
+        capture("timeout-library", app: app)
+        app.terminate()
+    }
+
+    private func assertLibraryRow(_ filename: String, status: String, app: XCUIApplication, timeout: TimeInterval = 10) {
+        let row = app.buttons["library-document-22222222-2222-2222-2222-222222222222"]
+        guard row.waitForExistence(timeout: timeout) else {
+            XCTFail("The registered document must appear without a pull to refresh. \(app.debugDescription)")
+            return
+        }
+        let expected = "\(filename), \(status)" + (status == "ready" ? ", 0 percent mastery" : "")
+        let actual = row.label
+        let expectedScalars = expected.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+        let actualScalars = actual.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " ")
+        FileHandle.standardOutput.write(Data("UPLOAD_EXPECTED_LABEL:\(expected)\nUPLOAD_EXPECTED_SCALARS:\(expectedScalars)\nUPLOAD_ACTUAL_LABEL:\(actual)\nUPLOAD_ACTUAL_SCALARS:\(actualScalars)\n".utf8))
+        XCTAssertEqual(actual.precomposedStringWithCanonicalMapping, expected.precomposedStringWithCanonicalMapping)
+    }
+
     func testImporterAndReadyFlow() {
         let app = launch()
         app.buttons["Choose a PDF or PPTX file"].tap()
@@ -137,12 +177,21 @@ final class UploadFlowUITests: XCTestCase {
         app.terminate()
     }
 
-    private func launch(result: String = "ready") -> XCUIApplication {
+    private func launch(result: String = "ready", library: Bool = false, filename: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-uploadHarness"]
         app.launchEnvironment["UPLOAD_FIXTURE_RESULT"] = result
+        if library { app.launchEnvironment["UPLOAD_FIXTURE_LIBRARY"] = "1" }
+        if let filename { app.launchEnvironment["UPLOAD_FIXTURE_FILENAME"] = filename }
         app.launch()
+        if library {
+            app.tabBars.buttons["Library"].tap()
+            // The activation checklist can push the empty-state row offscreen.
+            app.swipeUp()
+            XCTAssertTrue(app.staticTexts["No documents yet"].waitForExistence(timeout: 10), app.debugDescription)
+            app.buttons["Add a document"].tap()
+        }
         XCTAssertTrue(app.buttons["Choose a PDF or PPTX file"].waitForExistence(timeout: 10))
         return app
     }

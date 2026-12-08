@@ -236,7 +236,7 @@ final class DocumentUploadTests: XCTestCase {
         XCTAssertEqual(controller.phase, .ready)
         let requests = UploadURLProtocol.state.withLock { $0.requests }
         let storage = try XCTUnwrap(requests.first)
-        XCTAssertEqual(storage.url?.lastPathComponent, filename)
+        XCTAssertEqual(storage.url?.lastPathComponent, "Week 2 ?-+ slides.PPTX")
         XCTAssertNil(storage.url?.query)
         XCTAssertNil(storage.url?.fragment)
         XCTAssertEqual(storage.value(forHTTPHeaderField: "Content-Type"),
@@ -245,7 +245,50 @@ final class DocumentUploadTests: XCTestCase {
         let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: try XCTUnwrap(registration.httpBody))
         XCTAssertEqual(body.file_type, "pptx")
         XCTAssertEqual(body.filename, filename)
-        XCTAssertTrue(body.file_path.hasSuffix("/\(filename)"))
+        XCTAssertTrue(body.file_path.hasSuffix("/Week 2 ?-+ slides.PPTX"))
+    }
+
+    func testStorageSafeFilenamesKeepOriginalRegistrationNames() async throws {
+        // Same vectors as the web upload-hook test. Expected values are literals.
+        let cases = [
+            ("Résumé – Week 2 [final] #3.pdf", "Resume - Week 2 -final- -3.pdf"),
+            ("Re\u{301}sume\u{301}.pdf", "Resume.pdf"),
+            ("Coach’s notes.pdf", "Coach-s notes.pdf"),
+            ("Week 2 ?#%+ slides.PPTX", "Week 2 ?-+ slides.PPTX"),
+            ("folder\\notes.pdf", "folder-notes.pdf"),
+            (".pdf", "document.pdf"),
+            ("....pdf", "document.pdf"),
+            ("你好.pdf", "document.pdf")
+        ]
+        var paths: Set<String> = []
+        for (filename, slug) in cases + [cases[0]] {
+            UploadURLProtocol.state.withLock { state in
+                state.requests = []
+                state.respond = { request in
+                    if request.url!.path.hasPrefix("/storage/") {
+                        let valid = request.url!.lastPathComponent.range(
+                            of: #"^[A-Za-z0-9!.*'() &$=@;:+,?-]+$"#, options: .regularExpression
+                        ) != nil
+                        return .init(status: valid ? 200 : 400)
+                    }
+                    return .init(body: Self.document(status: "ready", filename: filename))
+                }
+            }
+            let controller = try makeController()
+            controller.start(with: try file(filename))
+            try await wait { controller.phase == .ready || controller.phase == .failed }
+            XCTAssertEqual(controller.phase, .ready, filename)
+            let requests = UploadURLProtocol.state.withLock { $0.requests }
+            let storage = try XCTUnwrap(requests.first { $0.url!.path.hasPrefix("/storage/") }, filename)
+            XCTAssertEqual(storage.url?.lastPathComponent, slug, filename)
+            XCTAssertNil(storage.url?.query)
+            XCTAssertNil(storage.url?.fragment)
+            let registration = try XCTUnwrap(requests.first { $0.url!.path == "/documents/register" }, filename)
+            let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: try XCTUnwrap(registration.httpBody))
+            XCTAssertEqual(body.filename, filename)
+            XCTAssertTrue(body.file_path.hasSuffix("/\(slug)"))
+            XCTAssertTrue(paths.insert(body.file_path).inserted, "Every upload must retain a unique UUID")
+        }
     }
 
     func testUnsupportedTypeNeverUploadsAndExplainsAllowedTypes() async throws {
