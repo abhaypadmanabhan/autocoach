@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Three-tab shell. Each tab owns its **own** `NavigationStack` so a push in one
+/// Four-tab shell. Each tab owns its **own** `NavigationStack` so a push in one
 /// tab never pops when the user switches away.
 ///
 /// The tab bar is flat `Ground` via `.toolbarBackground` — no material, no blur.
@@ -23,6 +23,13 @@ struct MainTabView: View {
             Tab("Today", systemImage: "house", value: 0) {
                 NavigationStack {
                     TodayView(auth: auth, api: api) { selection = 1 }
+                }
+            }
+            // Tag 3 rather than renumbering: Library stays 1, which Today's
+            // "study anyway" route and this tab's empty state both select.
+            Tab("Review", systemImage: "arrow.triangle.2.circlepath", value: 3) {
+                NavigationStack {
+                    ReviewView(api: api) { selection = 1 }
                 }
             }
             Tab("Library", systemImage: "books.vertical", value: 1) {
