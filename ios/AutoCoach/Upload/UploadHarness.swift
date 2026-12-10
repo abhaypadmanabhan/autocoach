@@ -89,6 +89,8 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
     private struct State {
         var polls = 0
         var registered: RegisterDocumentRequest?
+        var reviewFetches = 0
+        var reviewStarted = false
     }
     private static let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -135,18 +137,34 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
             ))
             delay = 0
         } else if path == "/review/today" {
-            // REVIEW_FIXTURE=empty gives the nothing-due state.
-            let concepts = ProcessInfo.processInfo.environment["REVIEW_FIXTURE"] == "empty" ? [] : [
-                ("Consistent hashing", 12), ("Write-ahead logging", 34), ("Vector clocks", 0),
-                ("Quorum reads", 58), ("Leader election", 71),
-            ].enumerated().map { index, concept in
+            // The queue changes like the server's, so every reload is visible:
+            // before a review each fetch has one concept fewer than the last
+            // (the strongest mastered elsewhere; Today fetches too, so tests
+            // read the current count rather than assume it), and once a review
+            // session starts only the one it did not cover remains. The answer
+            // is fixed when the request arrives, so a slow one carries stale data.
+            // REVIEW_FIXTURE=empty: nothing due. REVIEW_FIXTURE=race: fetches
+            // before the review answer after 6 s, behind the post-review reload.
+            let fixture = ProcessInfo.processInfo.environment["REVIEW_FIXTURE"]
+            let (fetch, started) = Self.state.withLock { state in
+                state.reviewFetches += 1
+                return (state.reviewFetches, state.reviewStarted)
+            }
+            let pool: [(String, Int)] = [
+                ("Vector clocks", 0), ("Consistent hashing", 12), ("Write-ahead logging", 34),
+                ("Gossip protocols", 41), ("Merkle trees", 47), ("Quorum reads", 58),
+                ("Leader election", 71), ("Two-phase commit", 74),
+            ]
+            let queue = started ? [("Quorum reads", 58)] : Array(pool.prefix(max(pool.count - (fetch - 1), 3)))
+            let concepts = (fixture == "empty" ? [] : queue).enumerated().map { index, concept in
                 DueConcept(id: "c\(index)", name: concept.0, document_id: "22222222-2222-2222-2222-222222222222",
                            mastery_score: Double(concept.1) / 100, mastery_percent: concept.1)
             }
             body = try! JSONEncoder().encode(ReviewTodayResponse(
                 count: concepts.count, due_concepts: concepts, rules: [:]))
-            delay = 0.6
+            delay = fixture == "race" && !started ? 6 : 0.6
         } else if path == "/quiz/sessions", request.httpMethod == "POST" {
+            Self.state.withLock { $0.reviewStarted = true }
             let question = Question(question_id: "q1", question_number: 1, total_questions: 5,
                                     question_type: "text_tf",
                                     question_text: "Consistent hashing remaps only a fraction of keys when a node joins.",

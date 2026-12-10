@@ -68,6 +68,11 @@ private struct ReviewContent: View {
         }
         .scrollContentBackground(.hidden)
         .background(GroundBackground())
+        // The one action is pinned last on screen and always in reach; the
+        // queue scrolls above it, weakest first.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.phase == .ready, !model.concepts.isEmpty { startBar }
+        }
         .toolbar(.hidden, for: .navigationBar)
         .refreshable { await model.load() }
         .acxToast($model.toast)
@@ -100,22 +105,26 @@ private struct ReviewContent: View {
                 Spacer(minLength: 12)
                 // A visible refresh control alongside pull-to-refresh, so the
                 // reload is reachable without a drag gesture (VoiceOver, Switch
-                // Control).
-                Button {
-                    Task { await model.load() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(ACXColor.ink)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(model.phase == .loading)
-                .accessibilityLabel("Refresh")
+                // Control). Only over a loaded queue: the error and offline
+                // panels carry their own Retry, and one action gets one control.
+                if model.phase == .ready { refreshButton }
             }
             Hairline()
         }
+    }
+
+    private var refreshButton: some View {
+        Button {
+            Task { await model.load() }
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(ACXColor.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Refresh")
     }
 
     private var subtitle: String? {
@@ -131,34 +140,40 @@ private struct ReviewContent: View {
                 kicker: "Nothing due",
                 message: "You're ahead. Concepts come back here as they start to fade. Study a document now to add to the queue.",
                 actionLabel: "Open library",
-                action: onOpenLibrary,
-                showsCrosshair: true
+                action: onOpenLibrary
             )
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    Task { await model.startReview() }
-                } label: {
-                    Text(model.isStarting ? "Starting…" : "Start review")
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.isStarting)
-                // The hard shadow renders 4pt beyond the button.
-                .padding(.trailing, 4)
-                .padding(.bottom, 4)
-
-                Text("Review sessions don’t use credits")
-                    .font(ACXFont.body(15))
-                    .foregroundStyle(ACXColor.muted)
-            }
-
             DueConceptList(concepts: model.concepts)
         }
+    }
+
+    private var startBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                Task { await model.startReview() }
+            } label: {
+                Text(model.isStarting ? "Starting…" : "Start review")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(model.isStarting)
+            // The hard shadow renders 4pt beyond the button.
+            .padding(.trailing, 4)
+            .padding(.bottom, 4)
+
+            Text("Review sessions don’t use credits")
+                .font(ACXFont.body(15))
+                .foregroundStyle(ACXColor.muted)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
+        .padding(.bottom, 12)
+        .background(GroundBackground())
+        .overlay(alignment: .top) { Hairline() }
     }
 }
 
 /// The due queue, lowest mastery first. Rows are information, not buttons: the
-/// one action on this screen is the review above.
+/// one action on this screen is the pinned Start review.
 struct DueConceptList: View {
     let concepts: [DueConcept]
 
