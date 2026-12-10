@@ -134,6 +134,28 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
                 weak_concepts_count: 1, mastered_concepts_count: 0, milestone: "none"
             ))
             delay = 0
+        } else if path == "/review/today" {
+            // REVIEW_FIXTURE=empty gives the nothing-due state.
+            let concepts = ProcessInfo.processInfo.environment["REVIEW_FIXTURE"] == "empty" ? [] : [
+                ("Consistent hashing", 12), ("Write-ahead logging", 34), ("Vector clocks", 0),
+                ("Quorum reads", 58), ("Leader election", 71),
+            ].enumerated().map { index, concept in
+                DueConcept(id: "c\(index)", name: concept.0, document_id: "22222222-2222-2222-2222-222222222222",
+                           mastery_score: Double(concept.1) / 100, mastery_percent: concept.1)
+            }
+            body = try! JSONEncoder().encode(ReviewTodayResponse(
+                count: concepts.count, due_concepts: concepts, rules: [:]))
+            delay = 0.6
+        } else if path == "/quiz/sessions", request.httpMethod == "POST" {
+            let question = Question(question_id: "q1", question_number: 1, total_questions: 5,
+                                    question_type: "text_tf",
+                                    question_text: "Consistent hashing remaps only a fraction of keys when a node joins.",
+                                    options: nil, difficulty: "medium")
+            body = try! JSONEncoder().encode(SessionCreateResponse(
+                session_id: "44444444-4444-4444-4444-444444444444",
+                document_id: "22222222-2222-2222-2222-222222222222",
+                difficulty: "medium", total_questions: 5, first_question: question))
+            delay = 1
         } else if path == "/documents/register" || request.httpMethod == "GET" {
             let isPoll = request.httpMethod == "GET"
             let count = isPoll ? Self.state.withLock { $0.polls += 1; return $0.polls } : 0

@@ -21,6 +21,7 @@
 		2BB9A0527DFEC51DBAD7F939 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 62E16E7EAA4DD09D2681E029 /* Assets.xcassets */; };
 		2EBA1537E7174F3FCA3C0CF5 /* QuizEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFBD299DDB80AF6C8412F64F /* QuizEngine.swift */; };
 		2F7A64635A75334D0A106256 /* SpaceGrotesk-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = AFCB7817635927AC40C9F688 /* SpaceGrotesk-Variable.ttf */; };
+		2F7B0830D4499185E424E299 /* ReviewTabUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACB7FE167D4FDEE03A371C7 /* ReviewTabUITests.swift */; };
 		32A3A2D064FDD8652BA80551 /* ReviewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C4A56E6FA34474BABE9DC43 /* ReviewModelTests.swift */; };
 		337A9A601435375D89B52033 /* QuizSessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3B25C4177B2E31336755F7C /* QuizSessionView.swift */; };
 		3D73B3841A2BDA6110C0D713 /* Inter-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D28FB7823409F953E92F98B4 /* Inter-Variable.ttf */; };
@@ -170,6 +171,7 @@
 		F2EF62063A417D58B4862185 /* ACXControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACXControls.swift; sourceTree = "<group>"; };
 		F4251C9CFABE24532762CACB /* ACX.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACX.swift; sourceTree = "<group>"; };
 		F4C04D7751CF4CE2F9EC9275 /* AuthStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthStore.swift; sourceTree = "<group>"; };
+		FACB7FE167D4FDEE03A371C7 /* ReviewTabUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewTabUITests.swift; sourceTree = "<group>"; };
 		FD20C58B38D1DC3927C970AC /* AutoCoach.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AutoCoach.entitlements; sourceTree = "<group>"; };
 		"TEMP_ACCE441D-6361-4575-8891-4456C2D58B7C" /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -245,6 +247,7 @@
 			isa = PBXGroup;
 			children = (
 				4B9FE0CFF50617E3C61AFC44 /* Info.plist */,
+				FACB7FE167D4FDEE03A371C7 /* ReviewTabUITests.swift */,
 				56E2EBCA852CB8D0D6AC65BE /* UploadFlowUITests.swift */,
 			);
 			path = AutoCoachUploadUITests;
@@ -630,6 +633,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2F7B0830D4499185E424E299 /* ReviewTabUITests.swift in Sources */,
 				643A75764E3400D879849170 /* UploadFlowUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
