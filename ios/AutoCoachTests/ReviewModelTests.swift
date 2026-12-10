@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Supabase
 import XCTest
 @testable import AutoCoach
@@ -124,6 +125,62 @@ final class ReviewModelTests: XCTestCase {
         guard case .failed = model.phase else {
             return XCTFail("expected .failed, got \(model.phase)")
         }
+    }
+
+    /// Waits until the fixture has seen `count` queue requests, so a test can
+    /// order overlapping loads on the wire.
+    private func waitForQueueRequests(_ count: Int) async throws {
+        for _ in 0..<200 where requests(path: "/review/today").count < count {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(requests(path: "/review/today").count, count)
+    }
+
+    /// The first queue request answers slowly with the queue as it was before a
+    /// review; every later request answers at once with the drained queue.
+    private func respondStaleFirstThenFresh(staleStatus: Int = 200) {
+        // `respond` runs inside the fixture's lock, so it keeps its own count.
+        let seen = OSAllocatedUnfairLock(initialState: 0)
+        UploadURLProtocol.state.withLock {
+            $0.respond = { request in
+                guard request.url?.path == "/review/today" else { return .init(status: 500) }
+                if seen.withLock({ $0 += 1; return $0 }) == 1 {
+                    return staleStatus == 200
+                        ? .init(body: Self.dueBody([("Raft", 10), ("Paxos", 60), ("Gossip", 35)]), delay: 0.8)
+                        : .init(status: staleStatus, body: Data(#"{"detail":"boom"}"#.utf8), delay: 0.8)
+                }
+                return .init(body: Self.dueBody([("Paxos", 60)]))
+            }
+        }
+    }
+
+    func testAnOlderLoadLandingLastCannotOverwriteANewerQueue() async throws {
+        respondStaleFirstThenFresh()
+        let model = try makeModel()
+
+        let stale = Task { await model.load() }
+        try await waitForQueueRequests(1)
+        await model.load()
+        XCTAssertEqual(model.concepts.map(\.name), ["Paxos"])
+
+        await stale.value
+
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertEqual(model.concepts.map(\.name), ["Paxos"], "the stale response put finished concepts back")
+        XCTAssertEqual(model.dueCount, 1)
+    }
+
+    func testAnOlderFailureLandingLastCannotReplaceANewerQueue() async throws {
+        respondStaleFirstThenFresh(staleStatus: 500)
+        let model = try makeModel()
+
+        let stale = Task { await model.load() }
+        try await waitForQueueRequests(1)
+        await model.load()
+        await stale.value
+
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertEqual(model.dueCount, 1)
     }
 
     // MARK: - Start review

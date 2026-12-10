@@ -35,6 +35,12 @@ final class ReviewModel {
     private(set) var presentedEngine: QuizEngine?
     var showQuiz = false
 
+    /// Bumped by every ``load()``. Refreshes overlap (pull, the Refresh button,
+    /// foregrounding, the post-quiz reload), and an older request can land after
+    /// a newer one; only the latest load may write state, so a queue fetched
+    /// before a review can never put finished concepts back on screen.
+    private var loadGeneration = 0
+
     let api: APIClient
     private let isOnline: @MainActor () -> Bool
 
@@ -58,6 +64,8 @@ final class ReviewModel {
     // MARK: - Load
 
     func load() async {
+        loadGeneration += 1
+        let generation = loadGeneration
         // Keep the current list on screen during a refresh; only a cold load
         // (or a retry from an error) shows the loading state.
         if phase != .ready { phase = .loading }
@@ -67,20 +75,29 @@ final class ReviewModel {
             return
         }
 
+        let result: Result<ReviewTodayResponse, Error>
         do {
-            let response: ReviewTodayResponse = try await api.get(
+            result = .success(try await api.get(
                 "/review/today",
                 query: [URLQueryItem(name: "limit", value: String(Self.fetchLimit))]
-            )
+            ))
+        } catch {
+            result = .failure(error)
+        }
+        // A newer load started while this one was in flight: its answer wins.
+        guard generation == loadGeneration else { return }
+
+        switch result {
+        case .success(let response):
             concepts = response.due_concepts.sorted { $0.mastery_percent < $1.mastery_percent }
             phase = .ready
-        } catch let error as APIError {
+        case .failure(let error as APIError):
             if case .network = error {
                 phase = .offline
             } else {
                 phase = .failed(error.errorDescription ?? "Couldn't load your review queue.")
             }
-        } catch {
+        case .failure(let error):
             phase = .failed(error.localizedDescription)
         }
     }
