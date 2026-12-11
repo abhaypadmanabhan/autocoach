@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { Camera, Loader2, Trash2 } from "lucide-react";
@@ -29,6 +29,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
+const noopSubscribe = () => () => {};
+
 export default function SettingsPage() {
   const router = useRouter();
   const { showToast } = useToast();
@@ -38,7 +40,9 @@ export default function SettingsPage() {
   const [loadingUser, setLoadingUser] = useState(true);
   const [sendingReset, setSendingReset] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [analyticsEnabled, setAnalyticsEnabled] = useState(() => !analytics.hasOptedOut());
+  const optedOut = useSyncExternalStore(noopSubscribe, analytics.hasOptedOut, () => false);
+  const [analyticsOverride, setAnalyticsOverride] = useState<boolean | null>(null);
+  const analyticsEnabled = analyticsOverride ?? !optedOut;
 
   const { avatarUrl, uploading, uploadAvatar, deleteAvatar } = useAvatar(
     user?.id ?? null,
@@ -98,7 +102,7 @@ export default function SettingsPage() {
     } else {
       analytics.optOut();
     }
-    setAnalyticsEnabled(enabled);
+    setAnalyticsOverride(enabled);
   };
 
   const onSignOut = async () => {
