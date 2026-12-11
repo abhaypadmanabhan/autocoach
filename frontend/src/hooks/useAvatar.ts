@@ -17,10 +17,9 @@ export function useAvatar(userId: string | null) {
     []
   );
 
-  const fetchAvatarUrl = useCallback(async () => {
+  const fetchAvatarUrl = useCallback(async (): Promise<string | null> => {
     if (!userId) {
-      setAvatarUrl(null);
-      return;
+      return null;
     }
 
     const path = getAvatarPath(userId);
@@ -32,8 +31,7 @@ export function useAvatar(userId: string | null) {
       .list(userId);
 
     if (headError || !data?.publicUrl) {
-      setAvatarUrl(null);
-      return;
+      return null;
     }
 
     // Check if there's actually an avatar file
@@ -44,14 +42,22 @@ export function useAvatar(userId: string | null) {
     const hasAvatar = files?.some((f) => f.name === "avatar.png");
     if (hasAvatar) {
       // Cache bust with timestamp
-      setAvatarUrl(`${data.publicUrl}?t=${Date.now()}`);
+      return `${data.publicUrl}?t=${Date.now()}`;
     } else {
-      setAvatarUrl(null);
+      return null;
     }
   }, [userId, supabase.storage, getAvatarPath]);
 
   useEffect(() => {
-    fetchAvatarUrl();
+    let cancelled = false;
+    fetchAvatarUrl().then((url) => {
+      if (!cancelled) setAvatarUrl(url);
+    });
+    return () => { cancelled = true; };
+  }, [fetchAvatarUrl]);
+
+  const refreshAvatar = useCallback(async () => {
+    setAvatarUrl(await fetchAvatarUrl());
   }, [fetchAvatarUrl]);
 
   const uploadAvatar = useCallback(
@@ -142,6 +148,6 @@ export function useAvatar(userId: string | null) {
     error,
     uploadAvatar,
     deleteAvatar,
-    refreshAvatar: fetchAvatarUrl,
+    refreshAvatar,
   };
 }

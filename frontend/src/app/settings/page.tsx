@@ -38,7 +38,7 @@ export default function SettingsPage() {
   const [loadingUser, setLoadingUser] = useState(true);
   const [sendingReset, setSendingReset] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [analyticsEnabled, setAnalyticsEnabled] = useState(true);
+  const [analyticsEnabled, setAnalyticsEnabled] = useState(() => !analytics.hasOptedOut());
 
   const { avatarUrl, uploading, uploadAvatar, deleteAvatar } = useAvatar(
     user?.id ?? null,
@@ -50,10 +50,6 @@ export default function SettingsPage() {
       setUser(user);
       setLoadingUser(false);
     });
-  }, []);
-
-  useEffect(() => {
-    setAnalyticsEnabled(!analytics.hasOptedOut());
   }, []);
 
   const initials = (user?.email ?? "??").slice(0, 2).toUpperCase();
