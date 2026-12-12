@@ -76,7 +76,6 @@ function DashboardContent() {
         <Section className="mt-2 my-4 sm:my-5 lg:my-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <p className="kicker mb-1.5">01 / DASHBOARD</p>
               <LivePill>Welcome back</LivePill>
               <h1 className="mt-2 font-display uppercase text-[28px] sm:text-[34px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
                 Ready to learn?

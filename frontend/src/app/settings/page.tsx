@@ -126,13 +126,12 @@ export default function SettingsPage() {
         ) : (
           <div className="space-y-10 mt-2">
             <header className="pb-2">
-              <p className="kicker">04 / SETTINGS</p>
-              <h1 className="mt-2 font-display uppercase tracking-[-0.02em] text-[24px] text-[var(--ink)]">
+              <h1 className="font-display uppercase tracking-[-0.02em] text-[24px] text-[var(--ink)]">
                 Settings
               </h1>
             </header>
 
-            <SettingsRow label="01 / Profile">
+            <SettingsRow label="Profile">
               <div className="flex items-start gap-5">
                 <div className="relative">
                   <button
@@ -194,7 +193,7 @@ export default function SettingsPage() {
               </div>
             </SettingsRow>
 
-            <SettingsRow label="02 / Security">
+            <SettingsRow label="Security">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-[14px] font-medium text-[var(--fg-primary)]">
@@ -221,7 +220,7 @@ export default function SettingsPage() {
               </div>
             </SettingsRow>
 
-            <SettingsRow label="03 / Subscription">
+            <SettingsRow label="Subscription">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
@@ -242,7 +241,7 @@ export default function SettingsPage() {
               </div>
             </SettingsRow>
 
-            <SettingsRow label="04 / Privacy">
+            <SettingsRow label="Privacy">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <Label variant="mono">Analytics</Label>
