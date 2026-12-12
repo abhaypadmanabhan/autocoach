@@ -3,11 +3,10 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from storage3 import SyncStorageClient
-from storage3._sync.file_api import relative_path_to_parts
 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "ios/AutoCoachTests/Fixtures/upload-filenames.json"
@@ -39,7 +38,6 @@ class StorageFilenameContractTests(unittest.TestCase):
             for vector, slug in zip(vectors, slugs, strict=True):
                 with self.subTest(filename=vector["filename"]):
                     key = f"{USER}/{UPLOAD}-{slug}"
-                    self.assertEqual(relative_path_to_parts(key), (USER, f"{UPLOAD}-{slug}"))
                     self.assertEqual(slug, vector["slug"])
                     self.assertTrue(key.startswith(f"{USER}/"))
                     self.assertNotIn("\\", key)
@@ -51,6 +49,13 @@ class StorageFilenameContractTests(unittest.TestCase):
                     self.assertIn(Path(slug).suffix.lower(), {".pdf", ".pptx"})
                     self.assertEqual(storage.from_("documents").download(key), b"fixture document")
                     self.assertEqual(requests[-1].url.path, f"/storage/v1/object/documents/{key}")
+                    raw = requests[-1].url.raw_path
+                    prefix = b"/storage/v1/object/documents/"
+                    self.assertTrue(raw.startswith(prefix), raw)
+                    self.assertEqual(
+                        [unquote(part) for part in raw[len(prefix):].decode("ascii").split("/")],
+                        [USER, f"{UPLOAD}-{slug}"],
+                    )
                     self.assertEqual(requests[-1].url.query, b"")
                     self.assertEqual(requests[-1].url.fragment, "")
 
