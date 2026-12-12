@@ -116,23 +116,16 @@ function Reveal({
 
 function SectionShell({
   id,
-  kicker,
   children,
   className,
 }: {
   id?: string;
-  kicker?: string;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <section id={id} className={cn("relative border-t border-[var(--line-subtle)]", className)}>
       <div className="mx-auto max-w-[1120px] px-4 sm:px-6 lg:px-8 py-16 sm:py-20 lg:py-24">
-        {kicker && (
-          <Reveal>
-            <p className="kicker mb-8">{kicker}</p>
-          </Reveal>
-        )}
         {children}
       </div>
     </section>
@@ -486,7 +479,6 @@ function HowItWorks() {
 
 const FEATURES = [
   {
-    n: "01",
     title: "Concept extraction, not flashcard busywork",
     body: "You never write a card. AutoCoach reads your document and identifies the concepts that actually carry the material, ranks them by importance, and tags the core ones. Every quiz question traces back to a concept, and every concept traces back to the passage it came from.",
     vignette: (
@@ -514,7 +506,6 @@ const FEATURES = [
     ),
   },
   {
-    n: "02",
     title: "An engine that adapts every single question",
     body: "The selector watches your mastery per concept and aims each new question at the gap — weighted toward what you miss, with a recency window so sessions never loop the same idea twice in a row. Free-text answers are graded by an LLM that explains exactly what was missing from your answer.",
     vignette: (
@@ -526,7 +517,6 @@ const FEATURES = [
     ),
   },
   {
-    n: "03",
     title: "A review queue that knows when you'll forget",
     body: "Every concept you've touched gets a review date based on how well you know it. Open AutoCoach and the day's due reviews are waiting — five minutes of targeted recall instead of an hour of re-reading. Miss one and it comes back sooner; nail it and the interval stretches.",
     vignette: (
@@ -547,7 +537,6 @@ const FEATURES = [
     ),
   },
   {
-    n: "04",
     title: "Keyboard-first sessions, progress you can see",
     body: "Answer with 1–4, submit with Enter, next question with Space — sessions move at the speed you think. XP, streaks, and per-concept mastery bars make the invisible work of remembering visible, and the dashboard shows exactly which chapters are solid and which are theater.",
     vignette: (
@@ -576,7 +565,7 @@ function Features() {
       </Reveal>
       <div className="mt-12 divide-y divide-[var(--line-subtle)] border-t border-b border-[var(--line-subtle)]">
         {FEATURES.map((f, i) => (
-          <Reveal key={f.n}>
+          <Reveal key={f.title}>
             <div
               className={cn(
                 "grid gap-6 py-10 md:grid-cols-[1fr_300px] md:gap-12 items-start",
