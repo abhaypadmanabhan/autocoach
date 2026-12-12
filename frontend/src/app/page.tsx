@@ -102,6 +102,7 @@ function Reveal({
 }) {
   return (
     <motion.div
+      data-reveal=""
       className={className}
       initial={{ opacity: 0, y: 16 }}
       whileInView={{ opacity: 1, y: 0 }}
@@ -225,10 +226,10 @@ function Hero() {
       <div className="mx-auto max-w-[1120px] px-4 sm:px-6 lg:px-8 pt-16 sm:pt-24 lg:pt-28 pb-16 sm:pb-24">
         <div className="grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:gap-16 items-center">
           <div>
-            <Reveal>
+            <div>
               <p className="kicker mb-6">01 / AutoCoach</p>
-            </Reveal>
-            <Reveal delay={0.05}>
+            </div>
+            <div>
               <h1 className="font-display font-bold uppercase tracking-[-0.02em] leading-[0.98] text-[clamp(40px,7vw,84px)]">
                 Read it once.
                 <br />
@@ -236,16 +237,16 @@ function Hero() {
                 <br />
                 for good.
               </h1>
-            </Reveal>
-            <Reveal delay={0.1}>
+            </div>
+            <div>
               <p className="mt-6 max-w-[52ch] text-[16px] leading-[1.6] text-[var(--fg-secondary)]">
                 AutoCoach turns any PDF or slide deck into an adaptive quiz engine. It
                 extracts the concepts that matter, drills you where you&apos;re weak, and
                 schedules reviews before you forget — so studying compounds instead of
                 evaporating.
               </p>
-            </Reveal>
-            <Reveal delay={0.15}>
+            </div>
+            <div>
               <div className="mt-8 flex flex-wrap items-center gap-4">
                 <Button size="xl" asChild>
                   <Link href="/signup">
@@ -257,8 +258,8 @@ function Hero() {
                   <a href="#how">See how it works</a>
                 </Button>
               </div>
-            </Reveal>
-            <Reveal delay={0.2}>
+            </div>
+            <div>
               <p className="mt-8 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-tertiary)]">
                 <span className="text-[var(--accent-text)]">●</span> PDF + PPTX
                 <span className="mx-2 text-[var(--fg-disabled)]">·</span>
@@ -268,11 +269,11 @@ function Hero() {
                 <span className="mx-2 text-[var(--fg-disabled)]">·</span>
                 No card decks to build
               </p>
-            </Reveal>
+            </div>
           </div>
 
           {/* Active quiz card vignette — the one hard-shadowed artifact */}
-          <Reveal delay={0.15}>
+          <div>
             <div className="border-2 border-[var(--ink)] bg-[var(--bg-base)] shadow-hard p-5 sm:p-6 max-w-[440px] lg:ml-auto">
               <p className="kicker">Q.04/10 — B-Trees</p>
               <p className="mt-3 text-[16px] font-medium leading-snug">
@@ -318,7 +319,7 @@ function Hero() {
                 </span>
               </div>
             </div>
-          </Reveal>
+          </div>
         </div>
       </div>
     </section>
