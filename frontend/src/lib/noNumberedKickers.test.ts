@@ -15,8 +15,8 @@ test("screens and components do not contain numbered kickers", () => {
         scan(path);
       } else if (entry.name.endsWith(".tsx")) {
         readFileSync(path, "utf8").split("\n").forEach((line, index) => {
-          // Also catch feature labels assembled as an expression followed by a slash.
-          if (/\b\d{2} \/ /.test(line) || /\}\s\/\s*</.test(line)) {
+          // Also catch a number expression followed by a slash and a tag or label expression.
+          if (/\b\d{2} \/ /.test(line) || /\}\s*\/\s*[<{]/.test(line)) {
             violations.push(`${relative(sourceRoot, path)}:${index + 1}`);
           }
         });
