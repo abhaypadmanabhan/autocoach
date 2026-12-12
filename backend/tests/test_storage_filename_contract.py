@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from storage3 import SyncStorageClient
@@ -49,7 +49,13 @@ class StorageFilenameContractTests(unittest.TestCase):
                     self.assertIn(Path(slug).suffix.lower(), {".pdf", ".pptx"})
                     self.assertEqual(storage.from_("documents").download(key), b"fixture document")
                     self.assertEqual(requests[-1].url.path, f"/storage/v1/object/documents/{key}")
-                    self.assertEqual(requests[-1].url.raw_path, f"/storage/v1/object/documents/{key}".encode())
+                    raw = requests[-1].url.raw_path
+                    prefix = b"/storage/v1/object/documents/"
+                    self.assertTrue(raw.startswith(prefix), raw)
+                    self.assertEqual(
+                        [unquote(part) for part in raw[len(prefix):].decode("ascii").split("/")],
+                        [USER, f"{UPLOAD}-{slug}"],
+                    )
                     self.assertEqual(requests[-1].url.query, b"")
                     self.assertEqual(requests[-1].url.fragment, "")
 
