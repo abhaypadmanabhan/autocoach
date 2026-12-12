@@ -327,7 +327,7 @@ function SessionContent() {
           )}
         >
           {sessionLoading || questionLoading ? (
-            <QuizLoadingTips kicker={isReview ? "01 / SMART REVIEW" : undefined} />
+            <QuizLoadingTips kicker={isReview ? "Smart review" : undefined} />
           ) : sessionError || questionError ? (
             <ErrorState
               message={sessionError ?? questionError ?? "Failed to load session"}
@@ -716,7 +716,7 @@ function questionTypeLabel(t: QuestionType) {
   }
 }
 
-function QuizLoadingTips({ kicker = "01 / QUIZ LAUNCH" }: { kicker?: string }) {
+function QuizLoadingTips({ kicker = "Quiz launch" }: { kicker?: string }) {
   const [tipIndex, setTipIndex] = useState(0);
   const tip = getRotatingTip(LEARNING_TIPS, tipIndex) ?? LEARNING_TIPS[0];
 

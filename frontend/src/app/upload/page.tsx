@@ -111,7 +111,6 @@ export default function UploadPage() {
     <AppShell title="Upload" eyebrow="Workspace" showBack backHref="/dashboard">
       <PageContainer size="md">
         <Section className="mt-2">
-          <p className="kicker mb-2">03 / UPLOAD</p>
           <h1 className="font-display uppercase text-[36px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
             What do you want to study?
           </h1>

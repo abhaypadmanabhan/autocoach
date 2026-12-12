@@ -110,7 +110,7 @@ function ResultsContent() {
 
   if (loading) {
     return (
-      <AppShell title="Results" eyebrow="03 / RESULTS" showBack backHref="/dashboard">
+      <AppShell title="Results" showBack backHref="/dashboard">
         <PageContainer size="lg">
           <Section className="mt-2">
             <div className="flex flex-col items-center gap-4 py-8">
@@ -125,7 +125,7 @@ function ResultsContent() {
 
   if (!session) {
     return (
-      <AppShell title="Results" eyebrow="03 / RESULTS" showBack backHref="/dashboard">
+      <AppShell title="Results" showBack backHref="/dashboard">
         <PageContainer size="lg">
           <Section className="mt-2">
             <div className="border-2 border-[var(--danger)] bg-[var(--bg-base)] p-6 text-center">
@@ -148,7 +148,6 @@ function ResultsContent() {
   return (
     <AppShell
       title={document?.ai_title ?? document?.filename ?? "Session"}
-      eyebrow="03 / RESULTS"
       showBack
       backHref="/dashboard"
     >
