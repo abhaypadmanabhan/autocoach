@@ -142,7 +142,6 @@ export default function DocumentDetailPage({
             </div>
           ) : document ? (
             <div className="space-y-3">
-              <p className="kicker">02 / DOCUMENT</p>
               <div className="flex items-center gap-3 text-[12px] font-mono uppercase tracking-[0.08em] text-[var(--fg-tertiary)]">
                 <span>{document.file_type?.replace(/^application\//, "").toUpperCase() || "DOC"}</span>
                 <span className="text-[var(--fg-disabled)]">·</span>

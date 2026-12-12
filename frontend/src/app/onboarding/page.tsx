@@ -94,13 +94,13 @@ export default function OnboardingPage() {
           </div>
           <div className="ml-auto flex items-center gap-4">
             <span className={cn("kicker", step === 1 ? "text-[var(--ink)]" : "text-[var(--fg-tertiary)]")}>
-              01 / GOAL
+              Goal
             </span>
             <span className={cn("kicker", step === 2 ? "text-[var(--ink)]" : "text-[var(--fg-tertiary)]")}>
-              02 / LEVEL
+              Level
             </span>
             <span className={cn("kicker", step === 3 ? "text-[var(--ink)]" : "text-[var(--fg-tertiary)]")}>
-              03 / CADENCE
+              Cadence
             </span>
           </div>
         </header>
@@ -122,10 +122,7 @@ export default function OnboardingPage() {
               {step === 1 && (
                 <section className="space-y-6">
                   <header>
-                    <span className="kicker">
-                      01 / GOAL
-                    </span>
-                    <h1 className="mt-2 font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
+                    <h1 className="font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
                       What do you want to learn?
                     </h1>
                     <p className="mt-2 text-[15px] text-[var(--fg-secondary)]">
@@ -162,10 +159,7 @@ export default function OnboardingPage() {
               {step === 2 && (
                 <section className="space-y-6">
                   <header>
-                    <span className="kicker">
-                      02 / LEVEL
-                    </span>
-                    <h1 className="mt-2 font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
+                    <h1 className="font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
                       What&apos;s your current level?
                     </h1>
                     <p className="mt-2 text-[15px] text-[var(--fg-secondary)]">
@@ -207,10 +201,7 @@ export default function OnboardingPage() {
               {step === 3 && (
                 <section className="space-y-6">
                   <header>
-                    <span className="kicker">
-                      03 / CADENCE
-                    </span>
-                    <h1 className="mt-2 font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
+                    <h1 className="font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
                       How much time per day?
                     </h1>
                     <p className="mt-2 text-[15px] text-[var(--fg-secondary)]">

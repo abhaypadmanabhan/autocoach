@@ -121,16 +121,18 @@ function SectionShell({
   className,
 }: {
   id?: string;
-  kicker: string;
+  kicker?: string;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <section id={id} className={cn("relative border-t border-[var(--line-subtle)]", className)}>
       <div className="mx-auto max-w-[1120px] px-4 sm:px-6 lg:px-8 py-16 sm:py-20 lg:py-24">
-        <Reveal>
-          <p className="kicker mb-8">{kicker}</p>
-        </Reveal>
+        {kicker && (
+          <Reveal>
+            <p className="kicker mb-8">{kicker}</p>
+          </Reveal>
+        )}
         {children}
       </div>
     </section>
@@ -226,9 +228,6 @@ function Hero() {
       <div className="mx-auto max-w-[1120px] px-4 sm:px-6 lg:px-8 pt-16 sm:pt-24 lg:pt-28 pb-16 sm:pb-24">
         <div className="grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:gap-16 items-center">
           <div>
-            <div>
-              <p className="kicker mb-6">01 / AutoCoach</p>
-            </div>
             <div>
               <h1 className="font-display font-bold uppercase tracking-[-0.02em] leading-[0.98] text-[clamp(40px,7vw,84px)]">
                 Read it once.
@@ -332,7 +331,7 @@ function Hero() {
 
 function Problem() {
   return (
-    <SectionShell id="problem" kicker="02 / The problem">
+    <SectionShell id="problem">
       <div className="grid gap-10 lg:grid-cols-2 lg:gap-16 items-center">
         <div>
           <Reveal>
@@ -451,7 +450,7 @@ const STEPS = [
 
 function HowItWorks() {
   return (
-    <SectionShell id="how" kicker="03 / How it works">
+    <SectionShell id="how">
       <Reveal>
         <DisplayHeading className="max-w-[24ch]">
           From document to drill in three steps.
@@ -569,7 +568,7 @@ const FEATURES = [
 
 function Features() {
   return (
-    <SectionShell id="features" kicker="04 / Features">
+    <SectionShell id="features">
       <Reveal>
         <DisplayHeading className="max-w-[22ch]">
           Built for remembering, not for collecting documents.
@@ -585,7 +584,6 @@ function Features() {
               )}
             >
               <div className={cn(i % 2 === 1 && "md:order-2")}>
-                <p className="kicker mb-3">{f.n} /</p>
                 <h3 className="font-display font-semibold uppercase tracking-[-0.01em] text-[20px] leading-tight max-w-[28ch]">
                   {f.title}
                 </h3>
@@ -622,7 +620,7 @@ const MASTERY_ROWS = [
 
 function Engine() {
   return (
-    <SectionShell id="engine" kicker="05 / The engine">
+    <SectionShell id="engine">
       <div className="grid gap-10 lg:grid-cols-2 lg:gap-16 items-center">
         <div>
           <Reveal>
@@ -705,7 +703,7 @@ function Pricing() {
   const isInView = useInView(priceRef, { once: true, margin: "-60px" });
 
   return (
-    <SectionShell id="pricing" kicker="06 / Pricing">
+    <SectionShell id="pricing">
       <Reveal>
         <DisplayHeading>Free to start. $8 when it sticks.</DisplayHeading>
       </Reveal>
@@ -818,7 +816,7 @@ const FAQS = [
 
 function Faq() {
   return (
-    <SectionShell id="faq" kicker="07 / FAQ">
+    <SectionShell id="faq">
       <div className="grid gap-10 lg:grid-cols-[1fr_1.4fr] lg:gap-16">
         <Reveal>
           <DisplayHeading>Questions, answered.</DisplayHeading>
@@ -857,7 +855,7 @@ function Faq() {
 
 function FinalCta() {
   return (
-    <SectionShell kicker="08 / Start">
+    <SectionShell>
       <div aria-hidden className="pointer-events-none absolute right-[4%] top-1/2 hidden -translate-y-1/2 opacity-[0.08] lg:block">
         <LogoGlyph size={320} />
       </div>
