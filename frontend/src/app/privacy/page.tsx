@@ -9,11 +9,11 @@ export const metadata: Metadata = {
 const LAST_UPDATED = "June 11, 2026";
 const CONTACT_EMAIL = "abhaypadmanabhan98@gmail.com";
 
-function Section({ n, title, children }: { n: string; title: string; children: React.ReactNode }) {
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="border-t border-[var(--line-default)] pt-8 pb-10">
       <p className="kicker mb-2">
-        {n} / {title.toUpperCase()}
+        {title.toUpperCase()}
       </p>
       <div className="space-y-4 text-[14px] leading-relaxed text-[var(--fg-secondary)] [&_strong]:text-[var(--fg-primary)] [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5">
         {children}
@@ -40,7 +40,7 @@ export default function PrivacyPolicyPage() {
           how we use it, and the choices you have. By using AutoCoach you agree to this policy.
         </p>
 
-        <Section n="01" title="Data we collect">
+        <Section title="Data we collect">
           <ul>
             <li>
               <strong>Account data.</strong> Your email address, name, and password (stored as a
@@ -63,7 +63,7 @@ export default function PrivacyPolicyPage() {
           </ul>
         </Section>
 
-        <Section n="02" title="How we use your data">
+        <Section title="How we use your data">
           <ul>
             <li>To generate quizzes, evaluate answers, and adapt question difficulty to you.</li>
             <li>To enforce fair-use limits (daily quotas, file size limits).</li>
@@ -72,7 +72,7 @@ export default function PrivacyPolicyPage() {
           </ul>
         </Section>
 
-        <Section n="03" title="AI processing & subprocessors">
+        <Section title="AI processing & subprocessors">
           <p>
             To provide the service, your data is processed by the following third parties acting on
             our behalf:
@@ -100,7 +100,7 @@ export default function PrivacyPolicyPage() {
           </ul>
         </Section>
 
-        <Section n="04" title="Retention & deletion">
+        <Section title="Retention & deletion">
           <ul>
             <li>
               Deleting a document in the app removes the file, its extracted text chunks, and its
@@ -117,7 +117,7 @@ export default function PrivacyPolicyPage() {
           </ul>
         </Section>
 
-        <Section n="05" title="Your rights">
+        <Section title="Your rights">
           <p>
             Depending on where you live (e.g. GDPR in the EU/UK, CCPA in California), you may have
             the right to access, correct, export, or delete your personal data, and to object to or
@@ -129,7 +129,7 @@ export default function PrivacyPolicyPage() {
           </p>
         </Section>
 
-        <Section n="06" title="Security">
+        <Section title="Security">
           <p>
             Data is encrypted in transit (TLS) and at rest by our infrastructure providers. Access
             to your documents and study data is scoped to your account. No method of storage is
@@ -137,14 +137,14 @@ export default function PrivacyPolicyPage() {
           </p>
         </Section>
 
-        <Section n="07" title="Children">
+        <Section title="Children">
           <p>
             AutoCoach is not directed at children under 13 (or the minimum age in your
             jurisdiction). Do not use the service if you are under that age.
           </p>
         </Section>
 
-        <Section n="08" title="Changes & contact">
+        <Section title="Changes & contact">
           <p>
             We may update this policy and will revise the date above when we do. Material changes
             will be announced in the app. Questions:{" "}
