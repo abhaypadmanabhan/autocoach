@@ -19,7 +19,13 @@ def test_backend_sets_up_pinned_node_before_pytest():
     )
     assert any(
         step.get("uses", "").startswith("actions/setup-node@")
-        and re.fullmatch(r"[0-9]+", str(step.get("with", {}).get("node-version", "")))
+        and (
+            re.fullmatch(r"[0-9]+", str(step.get("with", {}).get("node-version", "")))
+            or (
+                step.get("with", {}).get("node-version-file") == "frontend/.nvmrc"
+                and re.fullmatch(r"[0-9]+", (ROOT / "frontend/.nvmrc").read_text().strip())
+            )
+        )
         for step in steps[:first_pytest]
     ), "Backend CI must set up a pinned Node major before running pytest"
 
