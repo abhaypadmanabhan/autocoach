@@ -173,12 +173,12 @@ export function AppSidebar({ className, onNavigate }: AppSidebarProps) {
           <div className="space-y-5 pt-1">
             {groupOrder
               .filter((group) => grouped[group]?.length)
-              .map((group, groupIdx) => {
+              .map((group) => {
               const docs = grouped[group];
               return (
                 <div key={group} className="space-y-0.5">
                   <h3 className="px-3 mb-1.5 kicker">
-                    {String(groupIdx + 1).padStart(2, "0")} / {group}
+                    {group}
                   </h3>
                   {docs.map((doc) => {
                     const isActive = activeDocId === doc.id;
