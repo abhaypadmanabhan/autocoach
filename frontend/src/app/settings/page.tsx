@@ -176,7 +176,7 @@ export default function SettingsPage() {
                 </div>
                 <div className="flex-1 space-y-3">
                   <div className="space-y-1.5">
-                    <Label variant="mono">Email</Label>
+                    <Label>Email</Label>
                     <Input value={user?.email ?? ""} disabled readOnly />
                   </div>
                   {avatarUrl && (
@@ -244,7 +244,7 @@ export default function SettingsPage() {
             <SettingsRow label="Privacy">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <Label variant="mono">Analytics</Label>
+                  <Label>Analytics</Label>
                   <p className="text-[13px] text-[var(--fg-secondary)] mt-0.5">
                     Share anonymous usage events to help improve AutoCoach. No
                     document content or personal data is included.

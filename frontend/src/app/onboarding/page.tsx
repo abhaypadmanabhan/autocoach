@@ -131,7 +131,7 @@ export default function OnboardingPage() {
                     </p>
                   </header>
                   <div className="space-y-2">
-                    <Label htmlFor="goal" variant="mono">
+                    <Label htmlFor="goal">
                       Goal
                     </Label>
                     <Textarea

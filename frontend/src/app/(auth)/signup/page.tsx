@@ -37,10 +37,10 @@ function getPasswordStrength(password: string): {
   if (/[0-9]/.test(password)) score++;
   if (/[^A-Za-z0-9]/.test(password)) score++;
 
-  if (score <= 1) return { score, label: "Weak", classes: "bg-[var(--danger)] text-[var(--danger)]" };
-  if (score <= 2) return { score, label: "Fair", classes: "bg-[var(--warning)] text-[var(--warning)]" };
-  if (score <= 3) return { score, label: "Good", classes: "bg-[var(--accent)] text-[var(--accent)]" };
-  return { score, label: "Strong", classes: "bg-[var(--success)] text-[var(--success)]" };
+  if (score <= 1) return { score, label: "Weak", classes: "bg-[var(--danger)]" };
+  if (score <= 2) return { score, label: "Fair", classes: "bg-[var(--warning)]" };
+  if (score <= 3) return { score, label: "Good", classes: "bg-[var(--accent)]" };
+  return { score, label: "Strong", classes: "bg-[var(--success)]" };
 }
 
 export default function SignupPage() {
@@ -140,7 +140,7 @@ export default function SignupPage() {
 
       <div className="relative my-6">
         <Separator />
-        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-3 bg-[var(--bg-base)] font-mono text-[10.5px] uppercase tracking-[0.12em] text-[var(--fg-tertiary)]">
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-3 bg-[var(--bg-base)] text-[14px] text-[var(--fg-secondary)]">
           or with email
         </span>
       </div>
@@ -157,7 +157,7 @@ export default function SignupPage() {
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
         <div className="space-y-1.5">
-          <Label htmlFor="name" variant="mono">
+          <Label htmlFor="name">
             Full name
           </Label>
           <Input id="name" autoFocus autoComplete="name" {...register("name")} />
@@ -167,7 +167,7 @@ export default function SignupPage() {
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="email" variant="mono">
+          <Label htmlFor="email">
             Email
           </Label>
           <Input
@@ -183,7 +183,7 @@ export default function SignupPage() {
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="password" variant="mono">
+          <Label htmlFor="password">
             Password
           </Label>
           <div className="relative">
@@ -217,7 +217,7 @@ export default function SignupPage() {
                         className="flex-1 h-[3px] bg-[var(--bg-elev)] overflow-hidden"
                       >
                         <div
-                          className={`h-full transition-all duration-300 ${filled ? strength.classes.split(" ")[0] : ""}`}
+                          className={`h-full transition-all duration-300 ${filled ? strength.classes : ""}`}
                           style={{ width: filled ? "100%" : "0%" }}
                         />
                       </div>
@@ -225,7 +225,7 @@ export default function SignupPage() {
                   })}
                 </div>
                 <span
-                  className={`font-mono text-[10.5px] uppercase tracking-[0.08em] ${strength.classes.split(" ")[1]}`}
+                  className="text-[14px] text-[var(--fg-secondary)]"
                 >
                   {strength.label}
                 </span>
