@@ -84,7 +84,7 @@ export default function LoginPage() {
 
       <div className="relative my-6">
         <Separator />
-        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-3 bg-[var(--bg-base)] font-mono text-[10.5px] uppercase tracking-[0.12em] text-[var(--fg-tertiary)]">
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-3 bg-[var(--bg-base)] text-[14px] text-[var(--fg-secondary)]">
           or with email
         </span>
       </div>
@@ -101,7 +101,7 @@ export default function LoginPage() {
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
         <div className="space-y-1.5">
-          <Label htmlFor="email" variant="mono">
+          <Label htmlFor="email">
             Email
           </Label>
           <Input
@@ -124,7 +124,7 @@ export default function LoginPage() {
 
         <div className="space-y-1.5">
           <div className="flex items-baseline justify-between">
-            <Label htmlFor="password" variant="mono">
+            <Label htmlFor="password">
               Password
             </Label>
             <Link
