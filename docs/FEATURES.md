@@ -8,3 +8,8 @@
 | Upload verification Simulator lifecycle | Run either iOS upload verify target. | Created devices are shut down and deleted on exit; supplied devices are only shut down, and a separate owned device handles the required Reduce Motion run. | `scripts/verify`, `scripts/tests/test_verify_simulator.py` | `python3 -m unittest discover -s scripts/tests -p test_verify_simulator.py`; run `scripts/verify ios-upload-ui` twice and compare `xcrun simctl list devices` before/after. |
 | Storage filename parser contract | Run `scripts/verify upload-storage`. | Real web-generated keys from shared iOS/web vectors retain the user prefix and one ASCII filename through storage3 parsing and local download; only PDF/PPTX extensions are accepted. No network. | `frontend/src/lib/storageFilename.mjs`, `backend/tests/test_storage_filename_contract.py`, `ios/AutoCoachTests/Fixtures/upload-filenames.json` | `scripts/verify upload-storage`; `cd frontend && node --experimental-strip-types --test src/lib/uploadDocument.test.ts`; `scripts/verify ios-upload`. Requires Node and backend Python dependencies. |
 | Library ready next step | Library → a Ready document → Pick concepts and start. | The row names its next step in Inter and readable emerald text, and opens that document’s existing concepts and quiz entry; pending/failed rows keep their state text. | `ios/AutoCoach/Library/DashboardView.swift` | `scripts/verify ios-upload-ui` (`testReadyLibraryRowOffersQuizEntryForItsDocument`; intercepted HTTP only). |
+
+## Debug app identity
+
+Build the app in Debug to use a separate `.dev` bundle identifier. Release keeps its installed identifier.
+Check the app targets in `ios/project.yml` with `python3 scripts/test_debug_identity.py`.
