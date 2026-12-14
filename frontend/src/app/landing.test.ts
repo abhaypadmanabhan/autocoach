@@ -8,6 +8,29 @@ import LandingPage from "./page";
 
 const hiddenStyle = /style="[^"]*\bopacity:\s*0\s*(?:;|")/;
 
+test("landing navigation and sign-in links use readable body typography", () => {
+  const source = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
+
+  for (const [name, expectedLinks] of [["Nav", 3], ["Footer", 1]] as const) {
+    const body = source.match(new RegExp(`^function ${name}\\(\\) \\{([\\s\\S]*?)^\\}`, "m"))?.[1];
+    assert.ok(body, `${name} must be present`);
+    const links = [
+      ...body.matchAll(/NAV_LINKS\.map\([\s\S]*?<a\b[\s\S]*?className="([^"]*)"/g),
+      ...body.matchAll(/<Link\s+href="\/login"\s+className="([^"]*)"/g),
+    ];
+    assert.equal(links.length, expectedLinks, `${name} must cover each NAV_LINKS mapping and sign-in link`);
+
+    for (const [, className] of links) {
+      for (const forbidden of ["font-mono", "uppercase", "tracking-[", "text-[11px]", "text-[10.5px]"]) {
+        assert.ok(!className.includes(forbidden), `${name} link must not use ${forbidden}`);
+      }
+      assert.ok(className.includes("text-[15px]"), `${name} link must use 15px text`);
+      assert.ok(className.includes("text-[var(--fg-secondary)]"), `${name} link must use secondary ink`);
+      assert.ok(className.includes("hover:text-[var(--fg-primary)]"), `${name} link must retain primary hover ink`);
+    }
+  }
+});
+
 test("the landing hero and both calls to action are visible before JavaScript", () => {
   const html = renderToStaticMarkup(createElement(LandingPage));
   const hero = html.match(/<section\b[^>]*>[\s\S]*?<\/section>/)?.[0];

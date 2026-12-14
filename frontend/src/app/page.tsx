@@ -166,7 +166,7 @@ function Nav() {
             <a
               key={l.href}
               href={l.href}
-              className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-tertiary)] hover:text-[var(--fg-primary)] transition-colors"
+              className="text-[15px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
             >
               {l.label}
             </a>
@@ -175,7 +175,7 @@ function Nav() {
         <div className="flex items-center gap-3">
           <Link
             href="/login"
-            className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
+            className="text-[15px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
           >
             Sign in
           </Link>
@@ -200,7 +200,7 @@ function Nav() {
               key={l.href}
               href={l.href}
               onClick={() => setOpen(false)}
-              className="block border-b border-[var(--line-subtle)] px-4 py-3 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+              className="block border-b border-[var(--line-subtle)] px-4 py-3 text-[15px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
             >
               {l.label}
             </a>
@@ -896,7 +896,7 @@ function Footer() {
               <a
                 key={l.href}
                 href={l.href}
-                className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[var(--fg-tertiary)] hover:text-[var(--fg-primary)] transition-colors"
+                className="text-[15px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
               >
                 {l.label}
               </a>
