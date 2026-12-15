@@ -23,6 +23,7 @@ import { getErrorMessage } from "@/lib/api";
 import { analytics } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 import { resolveCorrectOptionIndex } from "@/lib/correctOption";
+import { shouldRedirectCompletedSession } from "@/lib/sessionRedirect";
 import {
   LEARNING_TIP_ROTATION_MS,
   LEARNING_TIPS,
@@ -84,6 +85,7 @@ function SessionContent() {
   );
   const [nextError, setNextError] = useState<string | null>(null);
   const startedTrackedRef = useRef(false);
+  const answeredThisVisitRef = useRef(false);
 
   // Timer — init from sessionStorage to handle page refresh mid-session
   const [remaining, setRemaining] = useState<number | null>(() => {
@@ -154,9 +156,12 @@ function SessionContent() {
     }
   }, [timeUp, sessionId, router]);
 
-  // Already complete → redirect
+  // Redirect completed visits, but let an answer submitted here keep its feedback.
   useEffect(() => {
-    if (session?.status === "completed" && sessionId) {
+    if (
+      shouldRedirectCompletedSession(session?.status, answeredThisVisitRef.current) &&
+      sessionId
+    ) {
       router.replace(`/results?session_id=${sessionId}`);
     }
   }, [session?.status, sessionId, router]);
@@ -177,11 +182,14 @@ function SessionContent() {
     if (!question || !answer.trim() || timeUp || submitting) return;
     try {
       const trimmed = answer.trim();
+      // Session revalidation can mark it completed before submitAnswer returns.
+      answeredThisVisitRef.current = true;
       const result = await submitAnswer(question.question_id, trimmed, inputMethod);
       setLastResult(result.result);
       setIsComplete(result.session_complete);
       setShowFeedback(true);
     } catch {
+      answeredThisVisitRef.current = false;
       // surfaced via submitError
     }
   }, [answer, inputMethod, question, submitAnswer, submitting, timeUp]);
