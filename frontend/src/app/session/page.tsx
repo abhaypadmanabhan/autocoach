@@ -245,7 +245,7 @@ function SessionContent() {
     } finally {
       setLoadingNext(false);
     }
-  }, [isComplete, loadingNext, pollUntilReady, refetchQuestion, refetchSession, router, sessionId, question?.question_id]);
+  }, [isComplete, loadingNext, pollUntilReady, refetchQuestion, refetchSession, router, sessionId, question]);
 
   // Keyboard shortcuts
   useEffect(() => {
