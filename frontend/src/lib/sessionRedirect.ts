@@ -2,7 +2,8 @@ import type { QuizSessionStatus } from "./types";
 
 export function shouldRedirectCompletedSession(
   status: QuizSessionStatus | undefined,
-  answeredThisVisit: boolean,
+  answeredSessionId: string | null,
+  sessionId: string | null,
 ): boolean {
-  return status === "completed" && !answeredThisVisit;
+  return status === "completed" && (!answeredSessionId || answeredSessionId !== sessionId);
 }

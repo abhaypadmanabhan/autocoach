@@ -84,8 +84,9 @@ function SessionContent() {
     "typed",
   );
   const [nextError, setNextError] = useState<string | null>(null);
+  const [loadingNext, setLoadingNext] = useState(false);
   const startedTrackedRef = useRef(false);
-  const answeredThisVisitRef = useRef(false);
+  const answeredThisVisitRef = useRef<string | null>(null);
 
   // Timer — init from sessionStorage to handle page refresh mid-session
   const [remaining, setRemaining] = useState<number | null>(() => {
@@ -159,7 +160,7 @@ function SessionContent() {
   // Redirect completed visits, but let an answer submitted here keep its feedback.
   useEffect(() => {
     if (
-      shouldRedirectCompletedSession(session?.status, answeredThisVisitRef.current) &&
+      shouldRedirectCompletedSession(session?.status, answeredThisVisitRef.current, sessionId) &&
       sessionId
     ) {
       router.replace(`/results?session_id=${sessionId}`);
@@ -183,30 +184,26 @@ function SessionContent() {
     try {
       const trimmed = answer.trim();
       // Session revalidation can mark it completed before submitAnswer returns.
-      answeredThisVisitRef.current = true;
+      answeredThisVisitRef.current = sessionId;
       const result = await submitAnswer(question.question_id, trimmed, inputMethod);
       setLastResult(result.result);
       setIsComplete(result.session_complete);
       setShowFeedback(true);
     } catch {
-      answeredThisVisitRef.current = false;
+      answeredThisVisitRef.current = null;
       // surfaced via submitError
     }
-  }, [answer, inputMethod, question, submitAnswer, submitting, timeUp]);
+  }, [answer, inputMethod, question, sessionId, submitAnswer, submitting, timeUp]);
 
   const handleNext = useCallback(async () => {
-    setShowFeedback(false);
-    setAnswer("");
-    setLastResult(null);
-    setInputMethod("typed");
+    if (!sessionId || loadingNext) return;
     setNextError(null);
-
-    if (!sessionId) return;
     if (isComplete) {
       router.push(`/results?session_id=${sessionId}`);
       return;
     }
 
+    setLoadingNext(true);
     try {
       const result = await pollUntilReady({ waitMs: 5000, maxAttempts: 4 });
       if (result.status === "ended") {
@@ -215,15 +212,31 @@ function SessionContent() {
         return;
       }
       if (result.status === "failed") {
-        setNextError(result.message ?? "Couldn't load next question.");
-        return;
+        throw new Error(result.message ?? "Couldn't load next question.");
       }
-      await refetchQuestion();
+      const nextQuestion = await refetchQuestion();
+      if (!nextQuestion) throw new Error("Couldn't load next question.");
       await refetchSession();
+      setShowFeedback(false);
+      setAnswer("");
+      setLastResult(null);
+      setInputMethod("typed");
     } catch (err) {
+      // Grading may have completed the session while /next was failing.
+      try {
+        const s = await refetchSession();
+        if (s?.status === "completed") {
+          router.push(`/results?session_id=${sessionId}`);
+          return;
+        }
+      } catch {
+        // Keep the original error visible even if session refresh also fails.
+      }
       setNextError(err instanceof Error ? err.message : "Failed to fetch next question");
+    } finally {
+      setLoadingNext(false);
     }
-  }, [isComplete, pollUntilReady, refetchQuestion, refetchSession, router, sessionId]);
+  }, [isComplete, loadingNext, pollUntilReady, refetchQuestion, refetchSession, router, sessionId]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -236,7 +249,7 @@ function SessionContent() {
       if (e.key === "Enter" && !e.shiftKey) {
         if (showFeedback) {
           e.preventDefault();
-          handleNext();
+          if (!loadingNext && !e.repeat) handleNext();
           return;
         }
         if (!isTextarea && answer.trim()) {
@@ -276,7 +289,7 @@ function SessionContent() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [answer, handleNext, handleSubmit, question, showFeedback]);
+  }, [answer, handleNext, handleSubmit, loadingNext, question, showFeedback]);
 
   const progress = session
     ? (session.answered_questions / session.total_questions) * 100
@@ -336,7 +349,7 @@ function SessionContent() {
         >
           {sessionLoading || questionLoading ? (
             <QuizLoadingTips kicker={isReview ? "Smart review" : undefined} />
-          ) : sessionError || questionError ? (
+          ) : !showFeedback && (sessionError || questionError) ? (
             <ErrorState
               message={sessionError ?? questionError ?? "Failed to load session"}
               onRetry={() => {
@@ -515,8 +528,8 @@ function SessionContent() {
                     <p className="text-[12px] text-[var(--danger)]">{nextError}</p>
                   )}
 
-                  <Button onClick={handleNext} block size="lg">
-                    {isComplete ? "View results" : "Next question"}
+                  <Button onClick={handleNext} disabled={loadingNext} block size="lg">
+                    {loadingNext ? "Loading" : isComplete ? "View results" : "Next question"}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Button>
                 </aside>
