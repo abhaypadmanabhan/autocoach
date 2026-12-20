@@ -24,6 +24,7 @@ import { analytics } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 import { resolveCorrectOptionIndex } from "@/lib/correctOption";
 import { shouldRedirectCompletedSession } from "@/lib/sessionRedirect";
+import { shouldShowSessionLoadError } from "@/lib/sessionLoadError";
 import {
   LEARNING_TIP_ROTATION_MS,
   LEARNING_TIPS,
@@ -358,7 +359,7 @@ function SessionContent() {
         >
           {sessionLoading || questionLoading ? (
             <QuizLoadingTips kicker={isReview ? "Smart review" : undefined} />
-          ) : !showFeedback && (sessionError || questionError) ? (
+          ) : shouldShowSessionLoadError({ showFeedback, session, sessionError, question, questionError }) ? (
             <ErrorState
               message={sessionError ?? questionError ?? "Failed to load session"}
               onRetry={() => {
