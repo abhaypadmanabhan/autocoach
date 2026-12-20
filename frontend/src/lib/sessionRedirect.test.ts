@@ -66,7 +66,7 @@ test("next keeps feedback until a question loads and checks completion on failur
   assert.match(failure, /status === "completed"/);
   assert.match(failure, /router\.push\(`\/results\?session_id=/);
   assert.match(failure, /setNextError\(/);
-  assert.match(page, /!showFeedback && \(sessionError \|\| questionError\)/);
+  assert.match(page, /shouldShowSessionLoadError\(\{ showFeedback, session, sessionError, question, questionError \}\)/);
 });
 
 test("next disables its button and ignores Enter repeats while loading", () => {
