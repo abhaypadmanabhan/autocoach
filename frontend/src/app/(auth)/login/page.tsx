@@ -112,7 +112,7 @@ export default function LoginPage() {
             placeholder="you@example.com"
             {...register("email")}
             aria-invalid={!!errors.email}
-            className="h-8 text-[12px] font-mono"
+            className="text-[12px] font-mono"
           />
           {errors.email && (
             <p className="text-[12px] text-[var(--danger)] flex items-center gap-1.5">
@@ -142,7 +142,7 @@ export default function LoginPage() {
               placeholder="••••••••"
               {...register("password")}
               aria-invalid={!!errors.password}
-              className="h-8 text-[12px] font-mono pr-8"
+              className="text-[12px] font-mono pr-8"
             />
             <button
               type="button"
