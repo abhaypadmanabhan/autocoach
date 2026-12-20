@@ -64,7 +64,7 @@ function SessionContent() {
     refetch: refetchSession,
   } = useSession(sessionId);
   const {
-    question,
+    question: currentQuestion,
     loading: questionLoading,
     error: questionError,
     refetch: refetchQuestion,
@@ -76,6 +76,10 @@ function SessionContent() {
 
   const [answer, setAnswer] = useState("");
   const [showFeedback, setShowFeedback] = useState(false);
+  const [feedbackQuestion, setFeedbackQuestion] = useState<CurrentQuestion | null>(null);
+  // SWR may publish a new question before refetch resolves. Keep the answered
+  // question paired with its feedback until the transition is committed.
+  const question = showFeedback ? feedbackQuestion : currentQuestion;
   const [lastResult, setLastResult] = useState<AnswerResult | null>(null);
   // Free-text partial credit: graded "not correct" but some points landed.
   const partlyRight = lastResult?.is_correct === false && lastResult.score === 1;
@@ -186,6 +190,7 @@ function SessionContent() {
       // Session revalidation can mark it completed before submitAnswer returns.
       answeredThisVisitRef.current = sessionId;
       const result = await submitAnswer(question.question_id, trimmed, inputMethod);
+      setFeedbackQuestion(question);
       setLastResult(result.result);
       setIsComplete(result.session_complete);
       setShowFeedback(true);
@@ -215,13 +220,17 @@ function SessionContent() {
         throw new Error(result.message ?? "Couldn't load next question.");
       }
       const nextQuestion = await refetchQuestion();
-      if (!nextQuestion) throw new Error("Couldn't load next question.");
-      await refetchSession();
+      // A failed SWR revalidation can resolve with the cached question.
+      if (!nextQuestion || nextQuestion.question_id === question?.question_id) {
+        throw new Error("Couldn't load the next question. Try again.");
+      }
       setShowFeedback(false);
       setAnswer("");
       setLastResult(null);
       setInputMethod("typed");
-    } catch (err) {
+      setFeedbackQuestion(null);
+      await refetchSession();
+    } catch {
       // Grading may have completed the session while /next was failing.
       try {
         const s = await refetchSession();
@@ -232,11 +241,11 @@ function SessionContent() {
       } catch {
         // Keep the original error visible even if session refresh also fails.
       }
-      setNextError(err instanceof Error ? err.message : "Failed to fetch next question");
+      setNextError("Couldn't load the next question. Try again.");
     } finally {
       setLoadingNext(false);
     }
-  }, [isComplete, loadingNext, pollUntilReady, refetchQuestion, refetchSession, router, sessionId]);
+  }, [isComplete, loadingNext, pollUntilReady, refetchQuestion, refetchSession, router, sessionId, question?.question_id]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -525,7 +534,7 @@ function SessionContent() {
                   )}
 
                   {nextError && (
-                    <p className="text-[12px] text-[var(--danger)]">{nextError}</p>
+                    <p role="alert" className="text-[12px] text-[var(--danger)]">{nextError}</p>
                   )}
 
                   <Button onClick={handleNext} disabled={loadingNext} block size="lg">

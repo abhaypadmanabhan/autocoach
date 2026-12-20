@@ -61,7 +61,7 @@ test("next keeps feedback until a question loads and checks completion on failur
   const fetch = next.indexOf("await refetchQuestion()");
   const reset = next.indexOf("setShowFeedback(false)");
   assert.ok(poll >= 0 && fetch > poll && reset > fetch, "feedback must survive polling and question-fetch failures");
-  const failure = next.slice(next.indexOf("catch (err)"));
+  const failure = next.slice(next.indexOf("} catch"));
   assert.match(failure, /await refetchSession\(\)/);
   assert.match(failure, /status === "completed"/);
   assert.match(failure, /router\.push\(`\/results\?session_id=/);
@@ -74,4 +74,71 @@ test("next disables its button and ignores Enter repeats while loading", () => {
   assert.match(page, /disabled=\{loadingNext\}/);
   assert.match(page, /loadingNext \? "Loading"/);
   assert.match(page, /if \(!loadingNext && !e\.repeat\) handleNext\(\)/);
+});
+
+// Execute the actual handler with controlled SWR responses. No React or network
+// dependency: these checks exercise awaits and state changes, not source order.
+function nextHarness(cached = false) {
+  const start = page.indexOf('const handleNext = useCallback(async () => {');
+  const end = page.indexOf('\n  }, [', start);
+  assert.ok(start >= 0 && end > start);
+  const body = page.slice(start + 'const handleNext = useCallback(async () => {'.length, end);
+  const state = { feedback: true, answer: 'A', result: { is_correct: true } as object | null, error: null as string | null, loading: false };
+  let release!: () => void;
+  let entered!: () => void;
+  const refreshing = new Promise<void>((resolve) => { entered = resolve; });
+  const refresh = new Promise<void>((resolve) => { release = resolve; });
+  const question = { question_id: 'q1' };
+  let currentQuestion = question;
+  let feedbackQuestion: typeof question | null = question;
+  let duringFetch = question;
+  // Evaluate the page's display selection when SWR publishes its cache update,
+  // before the handler's await resumes (a separate React render is possible).
+  const displayExpression = page.match(/const question = ([^;]+);/)?.[1] ?? 'currentQuestion';
+  const display = new Function('showFeedback', 'feedbackQuestion', 'currentQuestion', `return ${displayExpression};`);
+  const bindings = {
+    sessionId: 's1', loadingNext: false, isComplete: false, question,
+    pollUntilReady: async () => ({ status: 'ready' }),
+    refetchQuestion: async () => {
+      currentQuestion = cached ? question : { question_id: 'q2' };
+      duringFetch = display(state.feedback, feedbackQuestion, currentQuestion);
+      return currentQuestion;
+    },
+    refetchSession: async () => { entered(); await refresh; return { status: 'active' }; },
+    router: { push: () => assert.fail('active quiz must not redirect') },
+    setNextError: (v: string | null) => { state.error = v; },
+    setLoadingNext: (v: boolean) => { state.loading = v; },
+    setShowFeedback: (v: boolean) => { state.feedback = v; },
+    setAnswer: (v: string) => { state.answer = v; },
+    setLastResult: (v: object | null) => { state.result = v; },
+    setFeedbackQuestion: (v: typeof question | null) => { feedbackQuestion = v; },
+    setInputMethod: () => {}, setIsComplete: () => {},
+  };
+  const run = new Function(...Object.keys(bindings), `return (async () => {${body}})();`);
+  return { state, duringFetch: () => duringFetch, refreshing, release: () => release(), run: () => run(...Object.values(bindings)) as Promise<void> };
+}
+
+test('a fresh question clears feedback and answer before a slow session refresh finishes', async () => {
+  const h = nextHarness();
+  const pending = h.run();
+  await h.refreshing;
+  try {
+    assert.equal(h.duringFetch().question_id, 'q1', 'SWR publishing q2 must keep q1 beside its feedback until the handler commits');
+    assert.equal(h.state.feedback, false);
+    assert.equal(h.state.answer, '');
+    assert.equal(h.state.result, null);
+  } finally { h.release(); await pending; }
+});
+
+test('SWR returning the cached question after /current fails keeps feedback and reports an inline error', async () => {
+  const h = nextHarness(true);
+  const pending = h.run();
+  await h.refreshing;
+  h.release();
+  await pending;
+  assert.equal(h.state.feedback, true);
+  assert.equal(h.state.answer, 'A');
+  assert.deepEqual(h.state.result, { is_correct: true });
+  assert.ok(h.state.error, 'cached question must be treated as a failed transition');
+  assert.equal(h.state.loading, false);
 });
