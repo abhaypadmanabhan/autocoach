@@ -40,6 +40,13 @@ test("a failed first question load still shows the full-page error", async () =>
   assert.equal(shouldShowSessionLoadError({ ...loaded, question: null, questionError: "Failed to fetch" }), true);
 });
 
+test("a failed session refresh shows the error when the question is missing without an error", async () => {
+  const { shouldShowSessionLoadError } = await loadPolicy();
+  assert.equal(shouldShowSessionLoadError({
+    ...loaded, sessionError: "Failed to fetch", question: null, questionError: null,
+  }), true);
+});
+
 test("feedback stays visible for either or both load errors", async () => {
   const { shouldShowSessionLoadError } = await loadPolicy();
   for (const sessionError of [null, "Session failed"]) {

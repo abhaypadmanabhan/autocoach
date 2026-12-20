@@ -10,6 +10,6 @@ export function shouldShowSessionLoadError({
   questionError: string | null;
 }): boolean {
   return !showFeedback && Boolean(
-    (sessionError && !session) || (questionError && !question),
+    (sessionError || questionError) && (!session || !question),
   );
 }
