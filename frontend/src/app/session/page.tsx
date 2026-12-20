@@ -64,7 +64,7 @@ function SessionContent() {
     refetch: refetchSession,
   } = useSession(sessionId);
   const {
-    question,
+    question: currentQuestion,
     loading: questionLoading,
     error: questionError,
     refetch: refetchQuestion,
@@ -76,6 +76,10 @@ function SessionContent() {
 
   const [answer, setAnswer] = useState("");
   const [showFeedback, setShowFeedback] = useState(false);
+  const [feedbackQuestion, setFeedbackQuestion] = useState<CurrentQuestion | null>(null);
+  // SWR may publish a new question before refetch resolves. Keep the answered
+  // question paired with its feedback until the transition is committed.
+  const question = showFeedback ? feedbackQuestion : currentQuestion;
   const [lastResult, setLastResult] = useState<AnswerResult | null>(null);
   // Free-text partial credit: graded "not correct" but some points landed.
   const partlyRight = lastResult?.is_correct === false && lastResult.score === 1;
@@ -84,8 +88,9 @@ function SessionContent() {
     "typed",
   );
   const [nextError, setNextError] = useState<string | null>(null);
+  const [loadingNext, setLoadingNext] = useState(false);
   const startedTrackedRef = useRef(false);
-  const answeredThisVisitRef = useRef(false);
+  const answeredThisVisitRef = useRef<string | null>(null);
 
   // Timer — init from sessionStorage to handle page refresh mid-session
   const [remaining, setRemaining] = useState<number | null>(() => {
@@ -159,7 +164,7 @@ function SessionContent() {
   // Redirect completed visits, but let an answer submitted here keep its feedback.
   useEffect(() => {
     if (
-      shouldRedirectCompletedSession(session?.status, answeredThisVisitRef.current) &&
+      shouldRedirectCompletedSession(session?.status, answeredThisVisitRef.current, sessionId) &&
       sessionId
     ) {
       router.replace(`/results?session_id=${sessionId}`);
@@ -183,30 +188,27 @@ function SessionContent() {
     try {
       const trimmed = answer.trim();
       // Session revalidation can mark it completed before submitAnswer returns.
-      answeredThisVisitRef.current = true;
+      answeredThisVisitRef.current = sessionId;
       const result = await submitAnswer(question.question_id, trimmed, inputMethod);
+      setFeedbackQuestion(question);
       setLastResult(result.result);
       setIsComplete(result.session_complete);
       setShowFeedback(true);
     } catch {
-      answeredThisVisitRef.current = false;
+      answeredThisVisitRef.current = null;
       // surfaced via submitError
     }
-  }, [answer, inputMethod, question, submitAnswer, submitting, timeUp]);
+  }, [answer, inputMethod, question, sessionId, submitAnswer, submitting, timeUp]);
 
   const handleNext = useCallback(async () => {
-    setShowFeedback(false);
-    setAnswer("");
-    setLastResult(null);
-    setInputMethod("typed");
+    if (!sessionId || loadingNext) return;
     setNextError(null);
-
-    if (!sessionId) return;
     if (isComplete) {
       router.push(`/results?session_id=${sessionId}`);
       return;
     }
 
+    setLoadingNext(true);
     try {
       const result = await pollUntilReady({ waitMs: 5000, maxAttempts: 4 });
       if (result.status === "ended") {
@@ -215,15 +217,35 @@ function SessionContent() {
         return;
       }
       if (result.status === "failed") {
-        setNextError(result.message ?? "Couldn't load next question.");
-        return;
+        throw new Error(result.message ?? "Couldn't load next question.");
       }
-      await refetchQuestion();
+      const nextQuestion = await refetchQuestion();
+      // A failed SWR revalidation can resolve with the cached question.
+      if (!nextQuestion || nextQuestion.question_id === question?.question_id) {
+        throw new Error("Couldn't load the next question. Try again.");
+      }
+      setShowFeedback(false);
+      setAnswer("");
+      setLastResult(null);
+      setInputMethod("typed");
+      setFeedbackQuestion(null);
       await refetchSession();
-    } catch (err) {
-      setNextError(err instanceof Error ? err.message : "Failed to fetch next question");
+    } catch {
+      // Grading may have completed the session while /next was failing.
+      try {
+        const s = await refetchSession();
+        if (s?.status === "completed") {
+          router.push(`/results?session_id=${sessionId}`);
+          return;
+        }
+      } catch {
+        // Keep the original error visible even if session refresh also fails.
+      }
+      setNextError("Couldn't load the next question. Try again.");
+    } finally {
+      setLoadingNext(false);
     }
-  }, [isComplete, pollUntilReady, refetchQuestion, refetchSession, router, sessionId]);
+  }, [isComplete, loadingNext, pollUntilReady, refetchQuestion, refetchSession, router, sessionId, question]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -236,7 +258,7 @@ function SessionContent() {
       if (e.key === "Enter" && !e.shiftKey) {
         if (showFeedback) {
           e.preventDefault();
-          handleNext();
+          if (!loadingNext && !e.repeat) handleNext();
           return;
         }
         if (!isTextarea && answer.trim()) {
@@ -276,7 +298,7 @@ function SessionContent() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [answer, handleNext, handleSubmit, question, showFeedback]);
+  }, [answer, handleNext, handleSubmit, loadingNext, question, showFeedback]);
 
   const progress = session
     ? (session.answered_questions / session.total_questions) * 100
@@ -336,7 +358,7 @@ function SessionContent() {
         >
           {sessionLoading || questionLoading ? (
             <QuizLoadingTips kicker={isReview ? "Smart review" : undefined} />
-          ) : sessionError || questionError ? (
+          ) : !showFeedback && (sessionError || questionError) ? (
             <ErrorState
               message={sessionError ?? questionError ?? "Failed to load session"}
               onRetry={() => {
@@ -512,11 +534,11 @@ function SessionContent() {
                   )}
 
                   {nextError && (
-                    <p className="text-[12px] text-[var(--danger)]">{nextError}</p>
+                    <p role="alert" className="text-[12px] text-[var(--danger)]">{nextError}</p>
                   )}
 
-                  <Button onClick={handleNext} block size="lg">
-                    {isComplete ? "View results" : "Next question"}
+                  <Button onClick={handleNext} disabled={loadingNext} block size="lg">
+                    {loadingNext ? "Loading" : isComplete ? "View results" : "Next question"}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Button>
                 </aside>
