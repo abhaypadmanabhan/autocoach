@@ -35,7 +35,7 @@ test("save passes only the new password", async () => {
 });
 for (const [error, invalidLink] of [
   [{ code: "weak_password" }, false], [{ code: "same_password" }, false],
-  [{ status: 401 }, true], [{ code: "session_not_found" }, true],
+  [{ name: "AuthSessionMissingError", status: 400 }, true], [{ status: 401 }, true], [{ code: "session_not_found" }, true],
 ] as const) {
   test(`save handles ${JSON.stringify(error)}`, async () => {
     const result = await saveNewPassword({ auth: { updateUser: async () => ({ error }) } }, "new-password");
@@ -43,3 +43,9 @@ for (const [error, invalidLink] of [
     if (!result.ok) { assert.equal(result.invalidLink, invalidLink); assert.ok(result.message); }
   });
 }
+
+test("save network failure stays retryable", async () => {
+  const result = await saveNewPassword({ auth: { updateUser: async () => { throw Error("offline"); } } }, "new-password");
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.invalidLink, false);
+});

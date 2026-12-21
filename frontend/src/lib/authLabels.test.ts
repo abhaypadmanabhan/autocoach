@@ -12,6 +12,8 @@ test("form labels and auth helper labels avoid uppercase mono typography", () =>
     "components/ui/label.tsx",
     "app/(auth)/login/page.tsx",
     "app/(auth)/signup/page.tsx",
+    "app/(auth)/forgot-password/page.tsx",
+    "app/(auth)/reset-password/page.tsx",
   ]) {
     const source = readFileSync(join(sourceRoot, file), "utf8");
     const lines = new Set<number>();

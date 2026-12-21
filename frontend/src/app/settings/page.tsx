@@ -7,6 +7,7 @@ import { Camera, Loader2, Trash2 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 
 import { createBrowserClient } from "@/lib/supabase/client";
+import { recoveryRedirectUrl } from "@/lib/passwordRecovery";
 import { analytics } from "@/lib/analytics";
 import { useAvatar } from "@/hooks/useAvatar";
 import { useToast } from "@/hooks/useToast";
@@ -85,7 +86,7 @@ export default function SettingsPage() {
     try {
       const supabase = createBrowserClient();
       const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
-        redirectTo: `${window.location.origin}/settings`,
+        redirectTo: recoveryRedirectUrl(window.location.origin),
       });
       if (error) throw error;
       showToast("Reset email sent", "success");
