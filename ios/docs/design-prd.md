@@ -112,7 +112,7 @@ layout — two defects shipped in Phase 1/2 that had passed their lane's own acc
 any screen can be captured without credentials or token spend:
 
 ```bash
-SIMCTL_CHILD_HARNESS_SCREEN=1 xcrun simctl launch <device> com.padzy.autocoach -designHarness
+SIMCTL_CHILD_HARNESS_SCREEN=1 xcrun simctl launch <device> com.padzy.autocoach.dev -designHarness
 xcrun simctl io <device> screenshot out.png
 ```
 
