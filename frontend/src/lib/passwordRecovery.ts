@@ -6,11 +6,11 @@ type AuthError = { status?: number; code?: string; message?: string; name?: stri
 type ResetClient = { auth: { resetPasswordForEmail: (email: string, options: { redirectTo: string }) => Promise<{ error: AuthError | null }> } };
 type SaveClient = { auth: { updateUser: (input: { password: string }) => Promise<{ error: AuthError | null }> } };
 
-export async function requestPasswordReset(client: ResetClient, email: string, origin: string): Promise<"sent" | "rate_limited" | "failed"> {
+export async function requestPasswordReset(client: ResetClient, email: string, origin: string): Promise<"sent" | "failed"> {
   try {
     const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: recoveryRedirectUrl(origin) });
     if (!error) return "sent";
-    if (error.status === 429 || error.code === "over_email_send_rate_limit") return "rate_limited";
+    if (error.status === 429 || error.code === "over_email_send_rate_limit") return "sent";
     // Never reveal whether an account exists, including provider 4xx messages.
     if (error.status && error.status >= 400 && error.status < 500) return "sent";
     return "failed";
@@ -19,7 +19,7 @@ export async function requestPasswordReset(client: ResetClient, email: string, o
   }
 }
 
-export function readRecoveryLink(url: string): { kind: "invalid" } | { kind: "token_hash"; tokenHash: string } | { kind: "session" } {
+export function readRecoveryLink(url: string): { kind: "invalid" } | { kind: "token_hash"; tokenHash: string } | { kind: "code"; code: string } {
   const link = new URL(url);
   const hash = new URLSearchParams(link.hash.slice(1));
   for (const params of [link.searchParams, hash]) {
@@ -29,7 +29,27 @@ export function readRecoveryLink(url: string): { kind: "invalid" } | { kind: "to
     const tokenHash = params.get("token_hash");
     if (tokenHash && params.get("type") === "recovery") return { kind: "token_hash", tokenHash };
   }
-  return { kind: "session" };
+  const code = link.searchParams.get("code");
+  return code ? { kind: "code", code } : { kind: "invalid" };
+}
+
+// Accept only the session returned by verification in this page load. Stored
+// sessions and SIGNED_IN/PASSWORD_RECOVERY events cannot prove link validity.
+type VerificationResult = { data: { session: unknown | null }; error: AuthError | null };
+type RecoveryClient = { auth: {
+  exchangeCodeForSession: (code: string) => Promise<VerificationResult>;
+  verifyOtp: (input: { type: "recovery"; token_hash: string }) => Promise<VerificationResult>;
+} };
+export async function verifyRecoveryLink(client: RecoveryClient, link: ReturnType<typeof readRecoveryLink>): Promise<boolean> {
+  if (link.kind === "invalid") return false;
+  try {
+    const { data, error } = link.kind === "code"
+      ? await client.auth.exchangeCodeForSession(link.code)
+      : await client.auth.verifyOtp({ type: "recovery", token_hash: link.tokenHash });
+    return !error && !!data.session;
+  } catch {
+    return false;
+  }
 }
 
 type SaveResult = { ok: true } | { ok: false; invalidLink: boolean; message: string };

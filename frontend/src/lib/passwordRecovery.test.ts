@@ -5,7 +5,7 @@ const { requestPasswordReset, readRecoveryLink, saveNewPassword, recoveryRedirec
 
 for (const [error, expected] of [
   [null, "sent"], [{ status: 400 }, "sent"], [{ status: 404 }, "sent"],
-  [{ status: 429 }, "rate_limited"], [{ code: "over_email_send_rate_limit" }, "rate_limited"],
+  [{ status: 429 }, "sent"], [{ code: "over_email_send_rate_limit" }, "sent"],
   [{ status: 503 }, "failed"], [{ message: "network" }, "failed"],
 ] as const) {
   test(`reset request maps ${JSON.stringify(error)} to ${expected}`, async () => {
@@ -26,7 +26,7 @@ test("redirect and query/hash link formats", () => {
     assert.deepEqual(readRecoveryLink("https://example.com/reset-password" + suffix), { kind: "invalid" });
   }
   assert.deepEqual(readRecoveryLink("https://example.com/reset-password?token_hash=abc&type=recovery"), { kind: "token_hash", tokenHash: "abc" });
-  assert.deepEqual(readRecoveryLink("https://example.com/reset-password?code=abc"), { kind: "session" });
+  assert.deepEqual(readRecoveryLink("https://example.com/reset-password?code=abc"), { kind: "code", code: "abc" });
 });
 test("save passes only the new password", async () => {
   assert.deepEqual(await saveNewPassword({ auth: { updateUser: async (input: { password: string }) => {

@@ -23,7 +23,6 @@ export default function ForgotPasswordPage() {
     setState("sending");
     const result = await requestPasswordReset(createBrowserClient(), parsed.data, window.location.origin);
     setState(result === "sent" ? "sent" : "idle");
-    if (result === "rate_limited") setError("Too many requests. Please wait a few minutes and try again.");
     if (result === "failed") setError("Could not send the link. Check your connection and try again.");
   }
 
