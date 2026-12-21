@@ -19,33 +19,26 @@ export async function requestPasswordReset(client: ResetClient, email: string, o
   }
 }
 
-export function readRecoveryLink(url: string): { kind: "invalid" } | { kind: "token_hash"; tokenHash: string } | { kind: "code"; code: string } {
+export function readRecoveryLink(url: string): { kind: "invalid" } | { kind: "code"; code: string } {
   const link = new URL(url);
   const hash = new URLSearchParams(link.hash.slice(1));
   for (const params of [link.searchParams, hash]) {
-    if (params.has("error") || params.has("error_code")) return { kind: "invalid" };
-  }
-  for (const params of [link.searchParams, hash]) {
-    const tokenHash = params.get("token_hash");
-    if (tokenHash && params.get("type") === "recovery") return { kind: "token_hash", tokenHash };
+    if (params.has("error") || params.has("error_code") || params.has("token_hash")) return { kind: "invalid" };
   }
   const code = link.searchParams.get("code");
   return code ? { kind: "code", code } : { kind: "invalid" };
 }
 
-// Accept only the session returned by verification in this page load. Stored
+// Accept only the session returned by code exchange in this page load. Stored
 // sessions and SIGNED_IN/PASSWORD_RECOVERY events cannot prove link validity.
 type VerificationResult = { data: { session: unknown | null }; error: AuthError | null };
 type RecoveryClient = { auth: {
   exchangeCodeForSession: (code: string) => Promise<VerificationResult>;
-  verifyOtp: (input: { type: "recovery"; token_hash: string }) => Promise<VerificationResult>;
 } };
 export async function verifyRecoveryLink(client: RecoveryClient, link: ReturnType<typeof readRecoveryLink>): Promise<boolean> {
   if (link.kind === "invalid") return false;
   try {
-    const { data, error } = link.kind === "code"
-      ? await client.auth.exchangeCodeForSession(link.code)
-      : await client.auth.verifyOtp({ type: "recovery", token_hash: link.tokenHash });
+    const { data, error } = await client.auth.exchangeCodeForSession(link.code);
     return !error && !!data.session;
   } catch {
     return false;

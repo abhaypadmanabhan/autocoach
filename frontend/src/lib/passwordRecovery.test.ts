@@ -25,7 +25,6 @@ test("redirect and query/hash link formats", () => {
   for (const suffix of ["?error_code=otp_expired", "#error=access_denied", "?code=x#error_code=otp_expired"]) {
     assert.deepEqual(readRecoveryLink("https://example.com/reset-password" + suffix), { kind: "invalid" });
   }
-  assert.deepEqual(readRecoveryLink("https://example.com/reset-password?token_hash=abc&type=recovery"), { kind: "token_hash", tokenHash: "abc" });
   assert.deepEqual(readRecoveryLink("https://example.com/reset-password?code=abc"), { kind: "code", code: "abc" });
 });
 test("save passes only the new password", async () => {

@@ -63,6 +63,7 @@ export default function ResetPasswordPage() {
   if (state === "invalid") return (
     <div>
       <h1 ref={heading} tabIndex={-1} className="font-display text-[28px] font-medium text-[var(--fg-primary)] mb-7">This reset link has expired or was already used</h1>
+      <p className="text-[16px] text-[var(--fg-secondary)] mb-7">Open the link in the same browser where you asked for it, or send a new one.</p>
       <Link href={FORGOT_PASSWORD_PATH} className="text-[16px] text-[var(--accent-text)] underline">Send a new link</Link>
     </div>
   );
