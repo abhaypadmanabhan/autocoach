@@ -78,6 +78,9 @@ targets:
         SUPABASE_PUBLISHABLE_KEY: "$(SUPABASE_PUBLISHABLE_KEY)"
         BACKEND_BASE_URL: "$(BACKEND_BASE_URL)"
     settings:
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.padzy.autocoach.dev
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.padzy.autocoach
         TARGETED_DEVICE_FAMILY: "1"
