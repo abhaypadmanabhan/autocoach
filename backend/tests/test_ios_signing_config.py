@@ -56,3 +56,41 @@ def test_sign_in_with_apple_entitlement_is_wired():
     pbx = PBXPROJ.read_text()
     wired = re.findall(r"CODE_SIGN_ENTITLEMENTS = ([^;]+);", pbx)
     assert wired and set(wired) == {target["entitlements"]["path"]}
+
+
+def test_debug_builds_use_dev_bundle_id():
+    spec = yaml.safe_load(SPEC.read_text())
+    settings = spec["targets"]["AutoCoach"]["settings"]
+    assert settings["base"]["PRODUCT_BUNDLE_IDENTIFIER"] == "com.padzy.autocoach"
+    assert settings["configs"]["Debug"]["PRODUCT_BUNDLE_IDENTIFIER"] == "com.padzy.autocoach.dev"
+
+    # Follow the app target's references: test and project configs do not count.
+    objects = dict(re.findall(
+        r"^\t\t([A-F0-9]{24}) /\* [^\n]*? \*/ = \{\n(.*?)^\t\t\};",
+        PBXPROJ.read_text(), re.MULTILINE | re.DOTALL,
+    ))
+    targets = [body for body in objects.values()
+               if "isa = PBXNativeTarget;" in body
+               and re.search(r"^\s*name = AutoCoach;$", body, re.MULTILINE)]
+    assert len(targets) == 1, "expected exactly one AutoCoach app target"
+    assert 'productType = "com.apple.product-type.application";' in targets[0]
+    config_list_id = re.search(r"buildConfigurationList = ([A-F0-9]{24})", targets[0])
+    assert config_list_id, "app target has no buildConfigurationList"
+    config_list = objects[config_list_id[1]]
+    assert "isa = XCConfigurationList;" in config_list
+    config_refs = re.search(r"buildConfigurations = \((.*?)\);", config_list, re.DOTALL)
+    assert config_refs, "app target has no buildConfigurations"
+    configs = {}
+    for config_id in re.findall(r"[A-F0-9]{24}", config_refs[1]):
+        body = objects[config_id]
+        assert "isa = XCBuildConfiguration;" in body
+        name = re.search(r"^\s*name = (Debug|Release);$", body, re.MULTILINE)
+        assert name, "unexpected app build configuration"
+        assert name[1] not in configs, "duplicate app build configuration"
+        configs[name[1]] = body
+    assert set(configs) == {"Debug", "Release"}
+    for name, bundle_id in {"Debug": "com.padzy.autocoach.dev",
+                            "Release": "com.padzy.autocoach"}.items():
+        ids = re.findall(r"^\s*PRODUCT_BUNDLE_IDENTIFIER = ([^;]+);$",
+                         configs[name], re.MULTILINE)
+        assert ids == [bundle_id], f"AutoCoach {name} must use {bundle_id}, got {ids}"
