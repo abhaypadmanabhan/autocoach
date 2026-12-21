@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { SocialButtons } from "@/components/auth/SocialButtons";
+import { FORGOT_PASSWORD_PATH } from "@/lib/passwordRecovery";
 import { analytics } from "@/lib/analytics";
 
 export default function LoginPage() {
@@ -128,7 +129,7 @@ export default function LoginPage() {
               Password
             </Label>
             <Link
-              href="#"
+              href={FORGOT_PASSWORD_PATH}
               className="text-[11px] text-[var(--accent-text)] hover:text-[var(--ink)] transition-colors"
             >
               Forgot?
