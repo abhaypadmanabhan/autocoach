@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { BrandMark } from "@/components/primitives-acx/BrandMark";
 import { ToastProvider } from "@/components/ui/Toast";
 import { analytics } from "@/lib/analytics";
+import { submitOnboarding } from "@/lib/onboardingSubmit";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +35,7 @@ export default function OnboardingPage() {
   const [goal, setGoal] = useState("");
   const [level, setLevel] = useState<"beginner" | "intermediate" | "advanced" | "">("");
   const [minutes, setMinutes] = useState<15 | 30 | 60 | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isLoading && onboarding?.has_completed) {
@@ -46,27 +48,29 @@ export default function OnboardingPage() {
 
   const submit = async () => {
     if (!goal || !level || !minutes) return;
-    try {
-      await completeOnboarding({
-        goal,
-        study_frequency: `${minutes} minutes/day`,
-        experience_level: level,
-        learning_topics: { experience_level: level, weekly_target_minutes: minutes },
-      });
-      const supabase = createBrowserClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user) analytics.identify(user.id, { experience_level: level });
-      analytics.capture("onboarding_completed", {
-        goal,
-        experience_level: level,
-        weekly_target_minutes: minutes,
-      });
-      router.push("/upload");
-    } catch (err) {
-      console.error("Failed to save onboarding:", err);
-    }
+    await submitOnboarding({
+      setError: setSaveError,
+      save: () =>
+        completeOnboarding({
+          goal,
+          study_frequency: `${minutes} minutes/day`,
+          experience_level: level,
+          learning_topics: { experience_level: level, weekly_target_minutes: minutes },
+        }),
+      afterSave: async () => {
+        const supabase = createBrowserClient();
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (user) analytics.identify(user.id, { experience_level: level });
+        analytics.capture("onboarding_completed", {
+          goal,
+          experience_level: level,
+          weekly_target_minutes: minutes,
+        });
+      },
+      navigate: () => router.push("/upload"),
+    });
   };
 
   const canAdvance =
@@ -249,6 +253,11 @@ export default function OnboardingPage() {
         </main>
 
         <footer className="border-t border-[var(--line-subtle)] px-6 py-4">
+          {step === 3 && saveError && (
+            <p role="alert" className="max-w-[680px] mx-auto mb-3 text-right text-[15px] text-[var(--danger)]">
+              {saveError}
+            </p>
+          )}
           <div className="max-w-[680px] mx-auto flex items-center justify-between">
             <Button
               variant="ghost"
