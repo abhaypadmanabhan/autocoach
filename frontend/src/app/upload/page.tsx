@@ -167,7 +167,14 @@ export default function UploadPage() {
                   </h3>
                   <p className="text-[13px] text-[var(--fg-tertiary)]">
                     or{" "}
-                    <span className="text-[var(--accent-text)]">click to browse</span>
+                    {/* The click bubbles to the drop zone, which opens the picker once. */}
+                    <button
+                      type="button"
+                      aria-label="Click to browse for a PDF or PowerPoint file"
+                      className="text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+                    >
+                      click to browse
+                    </button>
                   </p>
                   <p className="mt-6 inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-tertiary)]">
                     <FileText className="h-3 w-3" />

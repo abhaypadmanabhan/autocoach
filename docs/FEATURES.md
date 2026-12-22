@@ -13,6 +13,8 @@
 
 | Web password recovery | Sign in → Forgot?, or Settings → Reset password. | Neutral email confirmation including rate limits; only a successful code exchange in this page load opens the new-password form; bare, failed and expired links offer a fresh email even when signed in. | `frontend/src/lib/passwordRecovery.ts`, `frontend/src/app/(auth)/forgot-password/`, `frontend/src/app/(auth)/reset-password/` | `cd frontend && npm test`; D&Q captures desktop/mobile recovery flows with all Supabase Auth calls stubbed. |
 
+| Web upload file picker | Web `/upload` → Tab to “click to browse” → Enter or Space. | A named button shows an ink focus outline and opens the picker once. Clicking the zone still works; the browse button disappears while processing. | `frontend/src/app/upload/page.tsx`, `frontend/src/app/uploadPicker.test.ts` | `cd frontend && node --import ./scripts/tsx-test-loader.mjs --experimental-strip-types --test src/app/uploadPicker.test.ts`; D&Q checks keyboard, clicks, drag and drop, failure retry and unchanged resting appearance on desktop and 390px. |
+
 ## Debug app identity
 
 Build the app in Debug to use a separate `.dev` bundle identifier. Release keeps its installed identifier.
