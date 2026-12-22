@@ -248,6 +248,8 @@ function SessionContent() {
     }
   }, [isComplete, loadingNext, pollUntilReady, refetchQuestion, refetchSession, router, sessionId, question]);
 
+  const answerLocked = showFeedback || submitting || timeUp;
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -279,7 +281,7 @@ function SessionContent() {
         question?.options &&
         question.options.length > 0 &&
         !isTextarea &&
-        !showFeedback
+        !answerLocked
       ) {
         const upper = e.key.toUpperCase();
         const letterIdx = LETTERS.indexOf(upper as (typeof LETTERS)[number]);
@@ -299,7 +301,7 @@ function SessionContent() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [answer, handleNext, handleSubmit, loadingNext, question, showFeedback]);
+  }, [answer, answerLocked, handleNext, handleSubmit, loadingNext, question, showFeedback]);
 
   const progress = session
     ? (session.answered_questions / session.total_questions) * 100
@@ -388,7 +390,7 @@ function SessionContent() {
                   showFeedback={showFeedback}
                   correctAnswer={lastResult?.correct_answer}
                   isCorrect={lastResult?.is_correct}
-                  disabled={showFeedback || submitting || timeUp}
+                  disabled={answerLocked}
                 />
 
                 {!showFeedback && (
@@ -630,7 +632,7 @@ function QuestionView({
               <button
                 key={i}
                 type="button"
-                disabled={disabled && !showFeedback}
+                disabled={disabled}
                 onClick={() => setAnswer(opt, "click")}
                 className={cn(
                   "group relative w-full flex items-start gap-3 text-left p-3.5 border bg-[var(--bg-base)]",
@@ -641,6 +643,7 @@ function QuestionView({
                   !showFeedback && selected && "border-2 border-[var(--ink)]",
                   correct && "border-2 border-[var(--accent)]",
                   wrong && "border-2 border-[var(--danger)]",
+                  showFeedback && "cursor-default",
                   disabled && !showFeedback && "opacity-60 cursor-not-allowed",
                 )}
               >
@@ -703,7 +706,7 @@ function QuestionView({
               <button
                 key={opt}
                 type="button"
-                disabled={disabled && !showFeedback}
+                disabled={disabled}
                 onClick={() => setAnswer(opt, "click")}
                 className={cn(
                   "relative p-4 border bg-[var(--bg-base)] transition-[border-color,background-color] duration-[180ms]",
@@ -711,6 +714,7 @@ function QuestionView({
                   !showFeedback && selected && "border-2 border-[var(--ink)] text-[var(--ink)]",
                   correct && "border-2 border-[var(--accent)] text-[var(--accent-text)]",
                   wrong && "border-2 border-[var(--danger)] text-[var(--danger)]",
+                  showFeedback && "cursor-default",
                 )}
               >
                 {!showFeedback && selected && (
