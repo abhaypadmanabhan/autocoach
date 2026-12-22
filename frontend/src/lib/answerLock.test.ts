@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
+import * as nodeModule from "node:module";
 import { isValidElement, type ReactNode } from "react";
 import ts from "typescript";
 import type { CurrentQuestion } from "./types";
@@ -19,6 +19,12 @@ function transpile(source: string): string {
   }).outputText;
 }
 
+// The repo's Node 20 types predate the synchronous hooks available on Node >=22.15.
+const { registerHooks } = nodeModule as unknown as {
+  registerHooks(hooks: {
+    load(url: string, context: unknown, nextLoad: (url: string, context: unknown) => unknown): unknown;
+  }): void;
+};
 // Expose the real component only in this test module; production exports stay unchanged.
 registerHooks({
   load(url, context, nextLoad) {
@@ -55,7 +61,7 @@ function buttons(node: ReactNode, result: ButtonProps[] = []): ButtonProps[] {
   return result;
 }
 
-const base = { question_id: "q", question_number: 1, question_text: "Which answer?" };
+const base = { question_id: "q", question_number: 1, total_questions: 2, difficulty: "medium" as const, question_text: "Which answer?" };
 const cases: { name: string; question: CurrentQuestion; answer: string; correct: string }[] = [
   { name: "multiple choice", question: { ...base, question_type: "text_mcq", options: ["Mitochondria", "Nucleus", "Membrane"] }, answer: "Mitochondria", correct: "Membrane" },
   { name: "true/false", question: { ...base, question_type: "text_tf", options: null }, answer: "True", correct: "False" },
