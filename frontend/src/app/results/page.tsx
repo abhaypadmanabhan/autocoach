@@ -8,15 +8,17 @@ import {
   CheckCircle2,
   ChevronDown,
   Loader2,
+  Minus,
   RotateCcw,
   XCircle,
 } from "lucide-react";
 
-import { useSession } from "@/hooks/useQuiz";
+import { useLateVerdict, useSession } from "@/hooks/useQuiz";
 import { useDocument } from "@/hooks/useDocuments";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/api";
 import { analytics } from "@/lib/analytics";
+import { isAwaitingGrade } from "@/lib/lateVerdict";
 import { cn } from "@/lib/utils";
 
 import {
@@ -54,7 +56,9 @@ function ResultsContent() {
   const searchParams = useSearchParams();
   const sessionId = searchParams.get("session_id") ?? searchParams.get("id");
 
-  const { session, loading, error: sessionError } = useSession(sessionId);
+  const { session, loading, error: sessionError, mutate } = useSession(sessionId);
+  const lateVerdict = useLateVerdict(session, mutate);
+  const scoreIsFinal = lateVerdict === "none";
   const { document } = useDocument(session?.document_id ?? null);
   const completionTracked = useRef<Set<string>>(new Set());
 
@@ -94,6 +98,7 @@ function ResultsContent() {
   useEffect(() => {
     if (
       total > 0 &&
+      scoreIsFinal &&
       session?.status === "completed" &&
       sessionId &&
       !completionTracked.current.has(sessionId)
@@ -106,7 +111,7 @@ function ResultsContent() {
       });
       completionTracked.current.add(sessionId);
     }
-  }, [scorePercent, total, correct, session?.status, sessionId]);
+  }, [scorePercent, scoreIsFinal, total, correct, session?.status, sessionId]);
 
   if (loading) {
     return (
@@ -151,16 +156,36 @@ function ResultsContent() {
       showBack
       backHref="/dashboard"
     >
-      <Confetti score={scorePercent} />
+      {scoreIsFinal && <Confetti score={scorePercent} />}
       <PageContainer size="lg">
         {/* Hero score */}
         <Section className="mt-2">
-          <div className="flex flex-col items-center text-center">
-            <p className="kicker mb-3">Final score</p>
-            <ScoreGauge score={scorePercent} perQuestion={perQuestion} size="lg" />
-            <Badge variant={grade.variant} className="mt-4">
-              {grade.label}
-            </Badge>
+          <div
+            aria-live="polite"
+            className="flex min-h-[320px] flex-col items-center justify-center text-center"
+          >
+            {scoreIsFinal ? (
+              <>
+                <p className="kicker mb-3">Final score</p>
+                <ScoreGauge score={scorePercent} perQuestion={perQuestion} size="lg" />
+                <Badge variant={grade.variant} className="mt-4">
+                  {grade.label}
+                </Badge>
+              </>
+            ) : (
+              <>
+                <h2 className="display text-[28px] text-[var(--fg-primary)]">
+                  {lateVerdict === "overdue"
+                    ? "One answer isn't graded yet"
+                    : "Still grading one answer"}
+                </h2>
+                <p className="mt-3 max-w-[44ch] text-[16px] text-[var(--fg-secondary)]">
+                  {lateVerdict === "overdue"
+                    ? "Grading is taking longer than usual. Your answer is saved. Reload this page later to see your final score."
+                    : "Your final score will appear here when it's done. You don't need to reload."}
+                </p>
+              </>
+            )}
           </div>
         </Section>
 
@@ -170,7 +195,7 @@ function ResultsContent() {
             <Stat label="Correct" value={correct} />
             <Stat label="Wrong" value={wrong} />
             <Stat label="Total" value={total} />
-            <Stat label="Accuracy" value={`${scorePercent}%`} />
+            <Stat label="Accuracy" value={scoreIsFinal ? `${scorePercent}%` : "–"} />
             <Stat label="XP" value={`+${correct * 10}`} accent />
           </div>
         </Section>
@@ -302,9 +327,11 @@ function ReviewRow({ q }: { q: ReviewItem }) {
             <CheckCircle2 className="h-3.5 w-3.5" />
           ) : q.is_correct === false ? (
             <XCircle className="h-3.5 w-3.5" />
-          ) : (
+          ) : isAwaitingGrade(q) ? (
             // Verdict still pending (async grading) — ungraded, not missed.
             <Loader2 className="h-3.5 w-3.5" />
+          ) : (
+            <Minus className="h-3.5 w-3.5" />
           )}
         </span>
         <div className="flex-1 min-w-0">
@@ -316,6 +343,11 @@ function ReviewRow({ q }: { q: ReviewItem }) {
               {q.question_text}
             </span>
           </div>
+          {q.is_correct === null && (
+            <span className="block text-[13px] text-[var(--fg-secondary)]">
+              {isAwaitingGrade(q) ? "Not graded yet" : "Not answered"}
+            </span>
+          )}
         </div>
         <ChevronDown
           className={cn(
