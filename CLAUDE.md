@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 AutoCoach is an AI-powered tutoring app that turns documents (PDF, PPTX) into interactive adaptive quizzes via RAG.
 
 **Tech Stack:**
-- Frontend: Next.js 16 (App Router), React 19, TypeScript, TailwindCSS 4, SWR
+- iOS app (SwiftUI, in `/ios`, generated from `ios/project.yml` with XcodeGen): the main client. Bundle ID `com.padzy.autocoach`; Debug builds use `com.padzy.autocoach.dev` so they install beside the Release app.
+- Web frontend: Next.js 16 (App Router), React 19, TypeScript, TailwindCSS 4, SWR
 - Backend: FastAPI, Python 3.11.9
 - DBs: Supabase (Postgres + Auth + Storage), Qdrant Cloud (vectors)
 - LLMs: primary = OpenRouter (`OPENROUTER_MODEL`, default `deepseek/deepseek-v4.1-flash`) when `OPENROUTER_API_KEY` is set, else Kimi K2.6 direct (Moonshot); OpenAI GPT-4o-mini fallback
@@ -15,9 +16,9 @@ AutoCoach is an AI-powered tutoring app that turns documents (PDF, PPTX) into in
 - Observability: Langfuse v4. Migrated to Langfuse Cloud free tier on 2026-07-01 (Issue #16). Tracing is fully enabled and instrumented via 6 `@observe()` decorators. Configured on Railway with production environment settings and locally for development.
 
 **Hosting:**
-- Frontend: Vercel (`https://autocoach-rho.vercel.app`)
+- Web frontend: Vercel (`https://autocoach-rho.vercel.app`)
 - Backend: Railway (`https://autocoach-production.up.railway.app`). Self-hosted Langfuse stack that was co-located here was torn down 2026-05-19.
-- Migration head: `02968ade0f8e`
+- Migration head: `a1c7f4d2e8b9`
 
 ## Commands
 
@@ -34,7 +35,7 @@ npx tsc --noEmit # Type check
 source venv/bin/activate
 uvicorn app.main:app --reload  # Dev server at localhost:8000, docs at /docs
 alembic upgrade head           # Run migrations (uses local DATABASE_URL)
-pytest                         # Run tests (65 passed as of 2026-05-14; history in tasks/bugs.md)
+pytest                         # Run tests (history in tasks/bugs.md)
 ```
 
 ## Architecture
@@ -203,7 +204,8 @@ Frontend needs `NEXT_PUBLIC_BACKEND_URL` and Supabase publishable keys.
 ## Specs
 
 - `docs/specs/kimi-k2.6-migration.md` — K2.5 → K2.6 model bump
-- `docs/HANDOFF.md` — engineering handoff, "Phase 1.7 — Where We Are Right Now" is the canonical session-start read
+- `docs/FEATURES.md` — current feature map (how to reach each feature, expected result, key files, verify command); the session-start read
+- `docs/HANDOFF.md` — historical engineering handoff from 2026-05-10 (Phase 1.7); kept for history, not current state
 - `tasks/bugs.md` — test-failure tickets, all resolved 2026-05-14 (65 passed). NOTE: gitignored, absent in fresh clones
 - `tasks/lessons.md` — captured corrections (per global instructions)
 
@@ -224,14 +226,15 @@ Next:
 
 ## Active Branches
 
+- `dev` — integration branch; PRs merge here
 - `main` — production
-- `feat/ios-mobile-app` — full iOS mobile app (worktree at `.worktrees/feat-ios-mobile-app/mobile/`, Expo SDK 55, NativeWind v4 + TailwindCSS v3)
+- The native iOS app lives in `ios/` on `dev`. The older Expo app in `mobile/` (`feat/ios-mobile-app`) is not the current iOS client.
 
 ## How To Verify Prod Is Healthy (5-min check)
 
 1. `curl https://autocoach-production.up.railway.app/health` → 200
 2. `curl 'https://autocoach-production.up.railway.app/health?deep=true'` → 200 with `checks: {qdrant: ok, postgres: ok}`
-3. `railway run alembic current` → `02968ade0f8e`
+3. `railway run alembic current` → `a1c7f4d2e8b9`
 4. Open https://autocoach-rho.vercel.app/ in incognito → no console errors, login works
 5. Upload small PDF → wait ready → Start Quiz → answer 2 questions (Langfuse trace check N/A until Cloud migration — see `tasks/todo.md`)
 
