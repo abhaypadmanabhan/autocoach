@@ -216,15 +216,11 @@ function DocCard({
   const statusVariant = status === "ready" ? "ready" : status === "failed" ? "failed" : "processing";
   return (
     <Link
-      href={status === "ready" ? `/dashboard/${id}` : "#"}
-      onClick={(e) => {
-        if (status !== "ready") e.preventDefault();
-      }}
+      href={`/dashboard/${id}`}
       className={cn(
         "group relative flex flex-col p-3 border border-[var(--line-subtle)] bg-[var(--bg-base)]",
         "transition-[border-color,background-color] duration-[180ms]",
         "hover:border-[var(--line-default)] hover:bg-[var(--bg-surface)]",
-        status !== "ready" && "cursor-default",
       )}
     >
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -237,7 +233,11 @@ function DocCard({
         {title}
       </p>
       <div className="mt-auto">
-        {mastery !== undefined ? (
+        {status === "failed" ? (
+          <span className="text-[13px] text-[var(--fg-secondary)]">
+            Couldn&apos;t process. See why
+          </span>
+        ) : mastery !== undefined ? (
           <div>
             <div className="flex items-baseline justify-between mb-1.5">
               <MilestoneBadge level={milestoneFromMastery(mastery)} mastery={mastery} />
