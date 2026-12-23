@@ -1,5 +1,6 @@
 from uuid import UUID, uuid4
 import math
+import re
 
 from fastapi import (
     APIRouter,
@@ -438,6 +439,18 @@ async def get_document(
 
         doc = response.data[0]
 
+        # Stored failures can contain provider exception text. Match the entire
+        # known ingestion message and return fixed public copy, never raw text.
+        error_message = None
+        if doc["status"] == "failed":
+            stored_reason = doc.get("error_message") or ""
+            if stored_reason == "No text could be extracted from the document":
+                error_message = "No text could be extracted from the document"
+            elif re.fullmatch(r"File exceeds [0-9]+MB limit", stored_reason):
+                error_message = "File exceeds the size limit"
+            elif re.fullmatch(r"Unsupported file type: [a-z0-9]{1,10}", stored_reason):
+                error_message = "Unsupported file type"
+
         # Fetch latest session ID for this document
         session_id = None
         session_response = (
@@ -474,6 +487,7 @@ async def get_document(
             ai_title=doc.get("ai_title"),
             session_id=session_id,
             concept_count=concept_count,
+            error_message=error_message,
         )
     except HTTPException:
         raise
