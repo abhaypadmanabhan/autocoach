@@ -129,16 +129,17 @@ def test_production_requires_both_predeploy_intent_and_production_environment(mo
     connect.assert_not_called()
 
 
-def test_unescaped_at_password_fragment_never_reaches_refusal(monkeypatch, capsys):
-    url = f"postgresql://{POOLER_USER}:SecretPartOne@SecretPartTwo@{POOLER_HOST}:5432/postgres"
+@pytest.mark.parametrize("password", ["Aa1@Bb2/Cc3", "Aa1@Bb2?Cc3", "SecretPartOne@SecretPartTwo"])
+def test_unescaped_at_password_fragment_never_reaches_refusal(monkeypatch, capsys, password):
+    url = f"postgresql://{POOLER_USER}:{password}@{POOLER_HOST}:5432/postgres"
     connect, run = run_environment(monkeypatch, "localhost", pooler_url=url)
     with pytest.raises(SystemExit):
         run()
     connect.assert_not_called()
     output = capsys.readouterr()
     assert output.out == ""
-    assert output.err == f"{POOLER_HOST} production project\n"
-    assert "secretpart" not in output.err.lower()
+    assert output.err == "unreadable host\n"
+    assert password.lower() not in output.err.lower()
     assert POOLER_USER not in output.err
 
 
@@ -168,3 +169,15 @@ def test_predeploy_runner_argument_sets_intent_only_when_given(monkeypatch):
             assert config.attributes.get("predeploy", False) is expected
         monkeypatch.setattr(command, "upgrade", upgrade)
         assert migrate.main(arguments) == 0
+
+
+
+def test_unreadable_url_matches_production_identifier_anywhere_without_parsing_it(monkeypatch, capsys):
+    url = f"postgresql://unused:Aa1@Bb2/{PRODUCTION_REF}@{POOLER_HOST}/postgres"
+    connect, run = run_environment(monkeypatch, "localhost", pooler_url=url)
+    with pytest.raises(SystemExit):
+        run()
+    connect.assert_not_called()
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == "unreadable host\n"

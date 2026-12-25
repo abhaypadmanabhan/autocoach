@@ -25,7 +25,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # The new root already creates the complete live shape. Keep legacy replay intact.
-    if op.get_bind().info.get("autocoach_live_baseline"):
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
         return
     op.execute(
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_type "
@@ -41,7 +41,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_bind().info.get("autocoach_live_baseline"):
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
         raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     # Only drop plan_type — the other four are owned by 573f6db13c30.
     op.execute("ALTER TABLE users DROP COLUMN IF EXISTS plan_type")

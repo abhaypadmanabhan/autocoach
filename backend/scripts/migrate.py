@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from urllib.parse import unquote
 
 from alembic import command
 from alembic.config import Config
@@ -17,7 +18,15 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 
 def production_target(url: str) -> tuple[str, str | None]:
-    """Return the host and production match source, never a username or password."""
+    """Return a safe host label and production match source, never credentials."""
+    identifiers = [line.strip().lower() for line in
+                   (BACKEND / "production_hosts.txt").read_text().splitlines()
+                   if line.strip() and not line.lstrip().startswith("#")]
+    if url.count("@") > 1:
+        # Delimiters in a pasted password make every parsed URL field unsafe to print.
+        values = (unquote(url), os.environ.get("PGHOST", ""), os.environ.get("PGUSER", ""))
+        match = any(identifier in value.lower() for value in values for identifier in identifiers)
+        return "unreadable host", "unreadable" if match else None
     target = make_url(url)
     query = target.normalized_query
     hosts = (*query.get("host", ()), target.host or "", os.environ.get("PGHOST", ""))
@@ -25,9 +34,6 @@ def production_target(url: str) -> tuple[str, str | None]:
     safe_hosts = [host.rsplit("@", 1)[-1].lower() for host in hosts]
     host = next((host for host in safe_hosts if host), "localhost")
     usernames = (target.username or "", *query.get("user", ()), os.environ.get("PGUSER", ""))
-    identifiers = [line.strip().lower() for line in
-                   (BACKEND / "production_hosts.txt").read_text().splitlines()
-                   if line.strip() and not line.lstrip().startswith("#")]
     # Inspect libpq's alternate inputs too, even when one overrides another.
     for source, values in (("username", usernames), ("host", safe_hosts),
                            ("options", query.get("options", ()))):

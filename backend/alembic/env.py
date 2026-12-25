@@ -25,7 +25,7 @@ def guard_production() -> None:
     deploy_step = (config.attributes.get("predeploy") is True
                    and os.environ.get("RAILWAY_ENVIRONMENT_NAME") == "production")
     if not read_only and not deploy_step and match is not None:
-        suffix = " production project" if match != "host" else ""
+        suffix = " production project" if match not in {"host", "unreadable"} else ""
         print(f"{host}{suffix}", file=sys.stderr)
         raise SystemExit(1)
 

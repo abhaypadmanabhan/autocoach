@@ -27,7 +27,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # The new root already creates the complete live shape. Keep legacy replay intact.
-    if op.get_bind().info.get("autocoach_live_baseline"):
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
         return
     op.drop_column("documents", "summary_concepts_hash")
     op.drop_column("documents", "summary_version")
@@ -36,7 +36,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_bind().info.get("autocoach_live_baseline"):
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
         raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     # Restoring the columns; existing data is not recoverable since the
     # service that populated them was deleted.
