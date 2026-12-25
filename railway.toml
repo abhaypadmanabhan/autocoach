@@ -8,4 +8,5 @@ builder = "nixpacks"
 # raise further only after confirming container memory headroom. NOTE: the
 # in-memory rate limiter is per-worker, so effective rate limit scales with
 # worker count — daily Postgres quotas remain the real gate.
-startCommand = "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 2"
+preDeployCommand = ["python scripts/migrate.py"]
+startCommand = "uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 2"

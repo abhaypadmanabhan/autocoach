@@ -19,6 +19,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # The new root already creates the complete live shape. Keep legacy replay intact.
+    if op.get_bind().info.get("autocoach_live_baseline"):
+        return
     op.create_table(
         'user_daily_usage',
         sa.Column('user_id', sa.UUID(), nullable=False),

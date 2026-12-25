@@ -29,6 +29,9 @@ QUESTION_STATUS_VALUES = ("generating", "ready", "answered", "failed")
 
 
 def upgrade() -> None:
+    # The new root already creates the complete live shape. Keep legacy replay intact.
+    if op.get_bind().info.get("autocoach_live_baseline"):
+        return
     status_enum = postgresql.ENUM(
         *QUESTION_STATUS_VALUES, name="question_status_enum"
     )
