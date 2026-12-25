@@ -32,7 +32,8 @@ Three ways to run it::
     python -m evals.quiz_quality --replay <file> --gate
 
 A live run refuses to start unless ``LLM_SPEND_LEDGER_PATH`` is set, so every
-call it makes is counted (and capped by ``LLM_SPEND_CAP_USD``).
+call it makes is counted (and capped by ``LLM_SPEND_CAP_USD``). A run the cap
+stops still writes its finished rows, says so and exits 3, without a gate verdict.
 
 The question checks are shared with the generator
 (``app.services.question_checks``, pure string logic). Other app imports are
@@ -304,9 +305,12 @@ def collect(
     solve: SolveFn,
     spend_total: Callable[[], float],
     stop: Callable[[], bool] = lambda: False,
-) -> list[dict]:
-    """Rows for every doc x mode. Concepts and requested types are chosen
-    deterministically, so a later run asks about the same concepts."""
+    cap_error: type[Exception] | tuple[()] = (),
+) -> tuple[list[dict], bool]:
+    """Rows for every doc x mode, and whether the spend cap cut the run short.
+    Concepts and requested types are chosen deterministically, so a later run
+    asks about the same concepts. `cap_error` is what a model call raises at the
+    cap: the row it interrupts is dropped, the finished ones are kept."""
     rows: list[dict] = []
     for doc in docs:
         concepts = load_concepts(doc.document_id)[:per_doc]
@@ -316,20 +320,22 @@ def collect(
         for mode in modes:
             for index, concept in enumerate(concepts):
                 if stop():
-                    logger.error("Spend cap reached; stopping with %d rows", len(rows))
-                    return rows
+                    return rows, True
                 requested = TYPE_CYCLE[index % len(TYPE_CYCLE)]
-                row = collect_row(
-                    doc, concept, requested, mode,
-                    generate=generate, solve=solve, spend_total=spend_total,
-                )
+                try:
+                    row = collect_row(
+                        doc, concept, requested, mode,
+                        generate=generate, solve=solve, spend_total=spend_total,
+                    )
+                except cap_error:
+                    return rows, True
                 rows.append(row)
                 logger.info(
                     "%s [%s] %d/%d %s -> %s",
                     doc.slug, mode, index + 1, len(concepts), requested,
                     "ok" if row["question"] else "no question",
                 )
-    return rows
+    return rows, False
 
 
 def _live_load_concepts(document_id: str) -> list[dict]:
@@ -374,20 +380,32 @@ def _live_solver(model: str) -> SolveFn:
     return solve
 
 
-def rejudge(rows: list[dict], *, solve: SolveFn, stop: Callable[[], bool] = lambda: False) -> list[dict]:
-    """The same recorded questions with fresh solver replies. Used to score a
-    run with a judge that is NOT the model the generator verified against,
-    so the generator is not marking its own homework."""
+def rejudge(
+    rows: list[dict],
+    *,
+    solve: SolveFn,
+    stop: Callable[[], bool] = lambda: False,
+    cap_error: type[Exception] | tuple[()] = (),
+) -> tuple[list[dict], bool]:
+    """The same recorded questions with fresh solver replies, and whether the
+    spend cap cut the run short (as in `collect`). Used to score a run with a
+    judge that is NOT the model the generator verified against, so the
+    generator is not marking its own homework."""
     out = []
     for row in rows:
         row = {k: v for k, v in row.items() if k not in {"open_book", "closed_book"}}
         question = row.get("question")
-        if question and not stop():
-            row["open_book"] = parse_solver_reply(solve(open_book_prompt(question)))
-            if question.get("question_type") in {"text_mcq", "text_tf"}:
-                row["closed_book"] = parse_solver_reply(solve(closed_book_prompt(question)))
+        if question:
+            if stop():
+                return out, True
+            try:
+                row["open_book"] = parse_solver_reply(solve(open_book_prompt(question)))
+                if question.get("question_type") in {"text_mcq", "text_tf"}:
+                    row["closed_book"] = parse_solver_reply(solve(closed_book_prompt(question)))
+            except cap_error:
+                return out, True
         out.append(row)
-    return out
+    return out, False
 
 
 # --------------------------------------------------------------------------
@@ -471,6 +489,7 @@ def main(argv: Optional[list[str]] = None, *, golden_dir: Path = GOLDEN_DIR) -> 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
+    capped = False
     if args.replay:
         rows = read_recording(args.replay)
     else:
@@ -485,7 +504,8 @@ def main(argv: Optional[list[str]] = None, *, golden_dir: Path = GOLDEN_DIR) -> 
         cap = settings.llm_spend_cap_usd
         over_cap = lambda: cap > 0 and llm.spend_total() >= cap  # noqa: E731
         solve = _live_solver(args.solver_model)
-        rows = rejudge(read_recording(args.rejudge), solve=solve, stop=over_cap) if args.rejudge else collect(
+        at_cap = {"stop": over_cap, "cap_error": llm.SpendCapReached}
+        rows, capped = rejudge(read_recording(args.rejudge), solve=solve, **at_cap) if args.rejudge else collect(
             _resolve_docs(args.doc, args.document_id, golden_dir),
             per_doc=args.per_doc,
             modes=[m.strip() for m in args.modes.split(",") if m.strip()],
@@ -493,12 +513,15 @@ def main(argv: Optional[list[str]] = None, *, golden_dir: Path = GOLDEN_DIR) -> 
             generate=_live_generate,
             solve=solve,
             spend_total=llm.spend_total,
-            stop=over_cap,
+            **at_cap,
         )
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         recording = args.out_dir / f"quiz_quality_{args.label}_{stamp}.jsonl"
         write_recording(rows, recording)
         print(f"recording: {recording}")
+        if capped:
+            print(f"The spend cap stopped this run after {len(rows)} rows; the rest was not run.",
+                  file=sys.stderr)
 
     if not rows:
         print("No rows collected.", file=sys.stderr)
@@ -510,6 +533,8 @@ def main(argv: Optional[list[str]] = None, *, golden_dir: Path = GOLDEN_DIR) -> 
         print(f"csv: {csv_path}")
     summaries = summarize_by_mode(scored)
     print(format_table(summaries))
+    if capped:
+        return 3
 
     if args.gate:
         failed = False

@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+""":"
+# Prefer the repository's Python environment; CI can use its installed dependencies.
+cd "$(dirname "$0")/.." || exit 1
+if [ -x backend/venv/bin/python ]; then
+    exec backend/venv/bin/python "$0" "$@"
+fi
+exec python3 "$0" "$@"
+":"""
+"""Rebuild or read a database and compare the complete captured schema fingerprint."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+
+import psycopg2
+
+ROOT = Path(__file__).resolve().parents[1]
+BACKEND = ROOT / "backend"
+SCHEMA = BACKEND / "alembic" / "schema"
+IMAGE = "supabase/postgres:17.12.0.013"
+HEAD = "a1c7f4d2e8b9"
+STORAGE_COLUMNS = {"id", "public", "file_size_limit", "allowed_mime_types"}
+OBJECT_KEYS = {
+    "tables": ("table",), "columns": ("table", "column"),
+    "constraints": ("table", "name"), "indexes": ("table", "name"),
+    "enums": ("name",), "functions": ("name", "args"),
+    "triggers": ("schema", "table", "name"), "policies": ("table", "name"),
+    "grants": ("table", "grantee"), "views": ("name",),
+    "buckets": ("id",), "object_policies": ("table", "name"),
+}
+
+
+def diff(expected, actual):
+    """One named difference per added, removed or changed fingerprint object."""
+    differences = []
+    for section in sorted(expected.keys() | actual.keys()):
+        if section not in expected or section not in actual:
+            differences.append(f"{section}: section {'added' if section in actual else 'removed'}")
+            continue
+        keys = OBJECT_KEYS.get(section)
+        def objects(items):
+            return {tuple(item[key] for key in keys) if keys else (item,): item for item in items}
+        before, after = objects(expected[section]), objects(actual[section])
+        for name in sorted(before.keys() | after.keys()):
+            if name not in before:
+                change = "added"
+            elif name not in after:
+                change = "removed"
+            elif before[name] != after[name]:
+                change = "changed"
+            else:
+                continue
+            differences.append(f"{section}: {'.'.join(name)} {change}")
+    return differences
+
+
+def storage_available(connection):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT a.attname FROM pg_attribute a "
+            "JOIN pg_class c ON c.oid = a.attrelid "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'storage' AND c.relname = 'buckets' "
+            "AND a.attnum > 0 AND NOT a.attisdropped"
+        )
+        columns = {row[0] for row in cursor}
+    return STORAGE_COLUMNS <= columns
+
+
+def fingerprint(url):
+    # All reads, including capability detection, are forced read-only by PostgreSQL.
+    with psycopg2.connect(url, connect_timeout=5) as connection:
+        connection.set_session(readonly=True)
+        with connection.cursor() as cursor:
+            cursor.execute((SCHEMA / "introspect_public.sql").read_text())
+            public = cursor.fetchone()[0]
+            storage = None
+            if storage_available(connection):
+                cursor.execute((SCHEMA / "introspect_storage.sql").read_text())
+                storage = cursor.fetchone()[0]
+    return {"schema": public, "storage": storage}
+
+
+def compare(actual):
+    differences = diff(json.loads((SCHEMA / "live_public.json").read_text())["schema"], actual["schema"])
+    if actual["storage"] is None:
+        print("storage skipped: storage.buckets lacks the columns required by introspect_storage.sql")
+    else:
+        differences += [f"storage {line}" for line in diff(
+            json.loads((SCHEMA / "live_storage.json").read_text())["storage"], actual["storage"])]
+    for line in differences:
+        print(line)
+    if not differences:
+        print("schema diff: no differences")
+    return 1 if differences else 0
+
+
+def migrate(url):
+    environment = os.environ.copy()
+    environment.pop("SUPABASE_POOLER_URL", None)
+    environment["DATABASE_URL"] = url
+    # Never inherit a developer's dotenv settings when running a local proof.
+    environment["PYTHON_DOTENV_DISABLED"] = "1"
+    result = subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
+                            cwd=BACKEND, env=environment, text=True, capture_output=True)
+    if result.returncode:
+        # Alembic errors can include its URL. Only the disposable URL enters here.
+        print(result.stdout, end="")
+        print(result.stderr.replace(url, "<database>"), end="", file=sys.stderr)
+        raise RuntimeError("migration upgrade failed")
+
+
+@contextmanager
+def empty_database():
+    """Own exactly one disposable container, bound only to the loopback interface."""
+    if not shutil.which("docker") or subprocess.run(
+            ["docker", "info"], capture_output=True).returncode:
+        raise RuntimeError("Docker is not running")
+    name = f"autocoach-db-check-{uuid.uuid4().hex[:12]}"
+    started = False
+    previous_handlers = {}
+    try:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            previous_handlers[sig] = signal.signal(sig, lambda signum, frame: sys.exit(128 + signum))
+        # The daemon may create the named container before the client returns.
+        started = True
+        result = subprocess.run([
+            "docker", "run", "--detach", "--rm", "--name", name,
+            "--publish", "127.0.0.1::5432", "--env", "POSTGRES_PASSWORD=db-check-local",
+            "--env", "POSTGRES_DB=postgres", IMAGE,
+        ], capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimeError("could not start disposable Postgres container")
+        mapping = subprocess.check_output(["docker", "port", name, "5432/tcp"], text=True).strip()
+        port = int(mapping.rsplit(":", 1)[1])
+        url = f"postgresql://postgres:db-check-local@127.0.0.1:{port}/postgres"
+        deadline = time.monotonic() + 90
+        while True:
+            try:
+                connection = psycopg2.connect(url, connect_timeout=1)
+                connection.close()
+                break
+            except psycopg2.OperationalError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("disposable Postgres did not become ready within 90 seconds") from None
+                time.sleep(0.25)
+        yield url
+    finally:
+        # A second interrupt must not interrupt removal of the first one's container.
+        for sig in previous_handlers:
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            if started:
+                removal = subprocess.run(["docker", "rm", "--force", "--volumes", name],
+                                         capture_output=True, text=True)
+                if removal.returncode and "no such container" not in removal.stderr.lower():
+                    removal.check_returncode()
+        finally:
+            for sig, handler in previous_handlers.items():
+                signal.signal(sig, handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("empty", "compare", "replay"))
+    parser.add_argument("--url-env", metavar="NAME")
+    args = parser.parse_args()
+    if args.mode == "compare":
+        if not args.url_env or not os.environ.get(args.url_env):
+            parser.error("compare requires --url-env NAME naming a populated environment variable")
+        return compare(fingerprint(os.environ[args.url_env]))
+    if args.url_env:
+        parser.error("--url-env is only valid with compare")
+    with empty_database() as url:
+        migrate(url)
+        before = fingerprint(url)
+        if compare(before):
+            return 1
+        if args.mode == "replay":
+            with psycopg2.connect(url) as connection, connection.cursor() as cursor:
+                cursor.execute("SELECT version_num FROM public.alembic_version")
+                if cursor.fetchall() != [(HEAD,)]:
+                    raise RuntimeError("database did not reach the live migration head")
+            for run in (1, 2):
+                migrate(url)
+                if fingerprint(url) != before:
+                    raise RuntimeError(f"replay {run} changed the fingerprint")
+                print(f"replay {run}: identical fingerprints at {HEAD}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (psycopg2.Error, RuntimeError, subprocess.SubprocessError) as error:
+        # Connection errors contain credentials in some drivers. Never print them.
+        message = str(error) if isinstance(error, RuntimeError) else type(error).__name__
+        print(f"db-check failed: {message}", file=sys.stderr)
+        sys.exit(1)

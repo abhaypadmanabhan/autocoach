@@ -96,7 +96,12 @@ _DIRECT_LIST_PRICE = {"gpt-4o-mini": (0.15, 0.60)}
 
 
 class SpendCapReached(RuntimeError):
-    """The spend ledger total has reached `llm_spend_cap_usd`."""
+    """The spend ledger total has reached `llm_spend_cap_usd`.
+
+    Unlike every other failure, `call_kimi` and `call_openai` raise this
+    instead of returning "". Never catch it to try another provider: re-raise
+    it above any `except Exception`, so the request ends with a 503
+    (`app/main.py`) or the background question is marked failed."""
 
 
 def _ledger_path() -> str:
@@ -126,6 +131,11 @@ def _check_spend_cap() -> None:
     total = spend_total()
     if total >= cap:
         raise SpendCapReached(f"LLM spend ${total:.4f} has reached the ${cap:.2f} cap")
+
+
+def _report_spend_cap(label: str, error: SpendCapReached) -> None:
+    logger.error(f"{label} API call refused: {error}")
+    mark_current_observation_error(f"{label} API call refused: {error}")
 
 
 def _record_spend(label: str, model: str, usage, price: Optional[tuple]) -> None:
@@ -162,8 +172,12 @@ def _primary_llm() -> dict:
 
     `extra_body` is provider-specific: Moonshot takes `thinking`, OpenRouter takes
     a unified `reasoning` switch. Both suppress reasoning output for fast replies.
-    OpenRouter also gets a provider price ceiling (`max_price`, USD per million
-    tokens): it will not route a request to an endpoint priced above it."""
+    OpenRouter also gets provider rules that hold for every model, including a
+    per-call override: a price ceiling (`max_price`, USD per million tokens),
+    zero data retention (`zdr`) and no data collection (`data_collection`). It
+    will not route to an endpoint outside them. `zdr` still admits OpenRouter's
+    "Safety Retention" hosts unless the account's privacy setting is "ZDR only"
+    (https://openrouter.ai/docs/guides/features/zdr)."""
     if settings.openrouter_api_key:
         price = (
             settings.openrouter_max_price_prompt,
@@ -176,7 +190,11 @@ def _primary_llm() -> dict:
             "model": settings.openrouter_model,
             "extra_body": {
                 "reasoning": {"enabled": False},
-                "provider": {"max_price": {"prompt": price[0], "completion": price[1]}},
+                "provider": {
+                    "max_price": {"prompt": price[0], "completion": price[1]},
+                    "zdr": True,
+                    "data_collection": "deny",
+                },
             },
             "price": price,
             "tunable": True,
@@ -220,6 +238,9 @@ def call_kimi(
 
     Returns:
         The generated response text, or empty string on failure.
+
+    Raises:
+        SpendCapReached: The spend cap is reached; no call was made.
     """
     label = "Kimi"
     try:
@@ -256,6 +277,9 @@ def call_kimi(
             model=response.model or model,
             usage_details=_usage_details(response.usage),
         )
+    except SpendCapReached as e:
+        _report_spend_cap(label, e)
+        raise
     except Exception as e:
         logger.error(f"{label} API call failed: {e}")
         mark_current_observation_error(f"{label} API call failed: {e}")
@@ -279,6 +303,9 @@ def call_openai(
 
     Returns:
         The generated response text, or empty string on failure.
+
+    Raises:
+        SpendCapReached: The spend cap is reached; no call was made.
     """
     try:
         _check_spend_cap()
@@ -301,6 +328,9 @@ def call_openai(
             model=response.model or model,
             usage_details=_usage_details(response.usage),
         )
+    except SpendCapReached as e:
+        _report_spend_cap("OpenAI", e)
+        raise
     except Exception as e:
         logger.error(f"OpenAI API call failed: {e}")
         mark_current_observation_error(f"OpenAI API call failed: {e}")

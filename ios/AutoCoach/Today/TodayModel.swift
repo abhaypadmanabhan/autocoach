@@ -176,7 +176,8 @@ final class TodayModel {
     /// Start the free, quota-exempt review session.
     ///
     /// `mode: "review"` skips `consume_quiz_usage_or_429` server-side, so this
-    /// path must never touch ``CreditsStore``.
+    /// path must never touch ``CreditsStore``. Reviews have a daily cap of their
+    /// own, which arrives as `.reviewLimit`.
     func startReview() async {
         guard starting == nil else { return }
         starting = .review
@@ -282,6 +283,11 @@ final class TodayModel {
             // The one authoritative reading of the quota we ever get.
             credits.noteDailyQuotaReached(limit: limit)
             quotaBlocked = true
+            return
+        }
+        if case .reviewLimit(let message) = error {
+            // A designed limit, not a failure, and quizzes stay available.
+            toast = .info(message)
             return
         }
         toast = .error(error.errorDescription ?? "Something went wrong.")

@@ -31,6 +31,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # The new root already creates the complete live shape. Keep legacy replay intact.
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
+        return
     # IF NOT EXISTS: safe to re-run, and safe if the column was hotfixed by hand.
     op.execute(
         "ALTER TABLE public.user_onboarding "
@@ -46,4 +49,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
+        raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     op.execute("ALTER TABLE public.user_onboarding DROP COLUMN IF EXISTS updated_at")

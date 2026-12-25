@@ -53,8 +53,28 @@ def test_openrouter_key_routes_to_openrouter():
     assert kwargs["model"] == "moonshotai/kimi-k2.6"
     assert kwargs["extra_body"] == {
         "reasoning": {"enabled": False},
-        "provider": {"max_price": {"prompt": 0.15, "completion": 0.60}},
+        "provider": {
+            "max_price": {"prompt": 0.15, "completion": 0.60},
+            "zdr": True,
+            "data_collection": "deny",
+        },
     }
+
+
+@pytest.mark.parametrize("override", [None, "openai/gpt-6-luna"])
+def test_every_openrouter_request_demands_no_retention_and_no_collection(override):
+    """Student documents go only to hosts that keep nothing and train on
+    nothing: the rule must hold for the default model and the verifier."""
+    factory, _, client = _fake_openai(override or "moonshotai/kimi-k2.6")
+    with patch.object(llm, "settings", _settings(openrouter_api_key="or-k")), patch.object(llm, "OpenAI", factory):
+        llm.call_kimi("sys", "user", model=override)
+
+    kwargs = client.chat.completions.create.call_args.kwargs
+    assert kwargs["model"] == (override or "moonshotai/kimi-k2.6")
+    provider = kwargs["extra_body"]["provider"]
+    assert provider["zdr"] is True
+    assert provider["data_collection"] == "deny"
+    assert provider["max_price"] == {"prompt": 0.15, "completion": 0.60}
 
 
 def test_openrouter_model_is_configurable():
@@ -150,8 +170,10 @@ def test_spend_cap_refuses_primary_and_fallback_calls(tmp_path):
         llm_spend_cap_usd=1.80,
     )
     with patch.object(llm, "settings", s), patch.object(llm, "OpenAI", factory):
-        assert llm.call_kimi("sys", "user") == ""
-        assert llm.call_openai("sys", "user") == ""
+        with pytest.raises(llm.SpendCapReached):
+            llm.call_kimi("sys", "user")
+        with pytest.raises(llm.SpendCapReached):
+            llm.call_openai("sys", "user")
 
     client.chat.completions.create.assert_not_called()
 

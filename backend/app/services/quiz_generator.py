@@ -21,7 +21,7 @@ from app.services.question_checks import (
     structural_problems,
 )
 from app.services.retrieval import retrieve_for_concept, retrieve_relevant_chunks
-from app.services.llm import call_kimi, call_openai, tag_current_generation
+from app.services.llm import SpendCapReached, call_kimi, call_openai, tag_current_generation
 
 logger = logging.getLogger(__name__)
 
@@ -156,11 +156,15 @@ def _parse_llm_questions(
 
 
 def _call_quiz_llm(system_prompt: str, user_prompt: str) -> str:
-    """Call Kimi for quiz generation, falling back to OpenAI on failure."""
+    """Call Kimi for quiz generation, falling back to OpenAI on failure.
+
+    A reached spend cap is not a failure to route around: it propagates."""
     try:
         response = call_kimi(
             system_prompt, user_prompt, response_format={"type": "json_object"}
         )
+    except SpendCapReached:
+        raise
     except Exception as e:
         logger.warning("Kimi quiz generation failed, trying OpenAI fallback: %s", e)
         response = ""
@@ -275,6 +279,8 @@ def _verification_failure(question: dict, passages: list[dict], solver: bool) ->
                 max_tokens=200,
             )
         )
+    except SpendCapReached:
+        raise
     except Exception as e:
         logger.warning("[verify] solver call raised, delivering on the free checks: %s", e)
         return None
@@ -569,6 +575,8 @@ Return ONLY the JSON object {{"questions": [...]}} with no markdown formatting."
             logger.debug(f"Raw response: {response}")
             return []
 
+    except SpendCapReached:
+        raise
     except Exception as e:
         logger.error(f"Failed to generate quiz questions: {e}")
         return []
@@ -606,7 +614,8 @@ def generate_quiz_questions(
             another model family to pick the key (MCQ and true/false).
 
     Returns:
-        List of question dictionaries, or empty list on failure.
+        List of question dictionaries, or empty list on failure. Raises
+        `SpendCapReached` when the spend cap refuses a model call.
     """
     if question_types is None:
         question_types = ["text_mcq", "text_tf", "text_free"]
@@ -718,6 +727,8 @@ def generate_single_question(
                     logger.info(
                         "[dedup] retry still a near-duplicate (or empty); keeping first question"
                     )
+        except SpendCapReached:
+            raise
         except Exception as e:
             # Dedup is best-effort — a failure here must not drop the question.
             logger.warning(f"[dedup] semantic dedup check failed, using question as-is: {e}")

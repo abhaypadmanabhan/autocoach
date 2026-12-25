@@ -8,6 +8,7 @@ from langfuse import propagate_attributes
 
 from app.observability.langfuse import observe, score_current_trace
 from app.services.llm import (
+    SpendCapReached,
     call_kimi,
     call_openai,
     mark_current_observation_error,
@@ -363,7 +364,9 @@ def evaluate_free_text(
     (None when the grader gave no usable score). `document_id` lets the grader
     see passages from the source document; None grades against the reference
     answer only. Defaults to is_correct=False on every failure path to prevent
-    prompt-injection or LLM-downtime-driven free wins.
+    prompt-injection or LLM-downtime-driven free wins. A reached spend cap is
+    not graded at all: `SpendCapReached` propagates and the answer stays
+    ungraded.
 
     `session_id`/`user_id` are tagged onto the Langfuse trace (#71); model +
     token usage are tagged onto this generation span per cascade branch (#72).
@@ -425,6 +428,8 @@ def evaluate_free_text(
             )
             return result
 
+        except SpendCapReached:
+            raise
         except Exception as e:
             logger.error(f"Error evaluating free text answer: {e}")
             mark_current_observation_error(f"Free-text evaluation raised: {e}")

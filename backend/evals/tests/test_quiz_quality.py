@@ -185,7 +185,7 @@ def test_collect_records_cost_latency_and_both_solver_passes():
         prompts.append(prompt)
         return '{"answer": "B", "quote": "x"}'
 
-    rows = qq.collect(
+    rows, capped = qq.collect(
         [qq.EvalDoc("doc", "doc-id")],
         per_doc=2,
         modes=["default"],
@@ -195,6 +195,7 @@ def test_collect_records_cost_latency_and_both_solver_passes():
         spend_total=lambda: spent[0],
     )
 
+    assert capped is False
     assert [r["requested_type"] for r in rows] == ["text_mcq", "text_tf"]
     assert rows[0]["gen_cost_usd"] == pytest.approx(0.002)
     assert rows[0]["open_book"] == {"answer": "B", "quote": "x"} == rows[0]["closed_book"] | {"quote": "x"}
@@ -204,7 +205,7 @@ def test_collect_records_cost_latency_and_both_solver_passes():
 
 
 def test_collect_stops_when_the_spend_cap_is_hit():
-    rows = qq.collect(
+    result = qq.collect(
         [qq.EvalDoc("doc", "doc-id")],
         per_doc=5,
         modes=["default"],
@@ -214,7 +215,7 @@ def test_collect_stops_when_the_spend_cap_is_hit():
         spend_total=lambda: 0.0,
         stop=lambda: True,
     )
-    assert rows == []
+    assert result == ([], True)
 
 
 # ---- replay + gate -----------------------------------------------------------
@@ -288,6 +289,92 @@ def test_live_run_refuses_to_start_without_a_spend_ledger(monkeypatch, capsys):
     assert "LLM_SPEND_LEDGER_PATH" in capsys.readouterr().err
 
 
+@pytest.fixture
+def live(monkeypatch, tmp_path):
+    """A live run of `main` with only the model calls and the ledger faked.
+    `live.calls` counts model calls; the one after `live.allowed` hits the cap."""
+    from types import SimpleNamespace
+
+    for name in ("QDRANT_URL", "QDRANT_API_KEY", "KIMI_API_KEY", "OPENAI_API_KEY", "SUPABASE_URL",
+                 "SUPABASE_SECRET_KEY", "SUPABASE_PUBLISHABLE_KEY"):
+        monkeypatch.setenv(name, "http://localhost" if name.endswith("URL") else "test")
+    import app.config
+    from app.services import llm
+
+    run = SimpleNamespace(calls=0, allowed=10**6, spent=0.0)
+
+    def model_call(*_args, **_kwargs):
+        if run.calls == run.allowed:
+            raise llm.SpendCapReached("LLM spend has reached the cap")
+        run.calls += 1
+        return '{"answer": "B", "quote": "x"}'
+
+    def generate(*_args):
+        model_call()
+        return _mcq()
+
+    def start(*argv):
+        code = qq.main([*argv, "--out-dir", str(tmp_path)])
+        recording, = tmp_path.glob("*.jsonl")
+        return code, qq.read_recording(recording)
+
+    monkeypatch.setattr(app.config, "get_settings",
+                        lambda: SimpleNamespace(llm_spend_ledger_path="ledger", llm_spend_cap_usd=1.0))
+    monkeypatch.setattr(llm, "spend_total", lambda: run.spent)
+    monkeypatch.setattr(llm, "call_kimi", model_call)
+    monkeypatch.setattr(qq, "_live_generate", generate)
+    monkeypatch.setattr(qq, "_live_load_concepts", lambda _id: [{"id": i} for i in range(5)])
+    run.start = start
+    return run
+
+
+COLLECT = ("--doc", "none", "--document-id", "doc-id")
+
+
+@pytest.mark.parametrize("allowed", [6, 7, 8])  # three calls a row: generate, open book, closed book
+def test_a_live_run_cut_off_by_the_cap_writes_its_finished_rows(live, capsys, allowed):
+    live.allowed = allowed
+    code, rows = live.start(*COLLECT)
+    assert code == 3
+    assert len(rows) == 2 and all("closed_book" in r for r in rows)
+    assert "The spend cap stopped this run after 2 rows" in capsys.readouterr().err
+
+
+def test_a_live_run_stopped_between_rows_is_not_reported_as_complete(live, capsys, monkeypatch):
+    monkeypatch.setattr("app.services.llm.spend_total", lambda: 1.0 if live.calls >= 6 else 0.0)
+    code, rows = live.start(*COLLECT, "--gate")
+    assert (code, len(rows)) == (3, 2)
+    out = capsys.readouterr()
+    assert "The spend cap stopped this run after 2 rows" in out.err and "GATE PASS" not in out.out
+
+
+def test_a_live_run_that_ends_exactly_at_the_cap_is_complete(live, capsys, monkeypatch):
+    monkeypatch.setattr("app.services.llm.spend_total", lambda: 1.0 if live.calls >= 15 else 0.0)
+    code, rows = live.start(*COLLECT)
+    assert (code, len(rows)) == (0, 5)
+    assert "spend cap" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("allowed", [4, 5])  # two calls a row
+def test_a_rejudge_cut_off_by_the_cap_writes_its_finished_rows(live, fixtures_dir, capsys, allowed):
+    live.allowed = allowed
+    code, rows = live.start("--rejudge", str(fixtures_dir / GOOD))
+    assert code == 3
+    assert [r["question"] for r in rows] == [
+        r["question"] for r in qq.read_recording(fixtures_dir / GOOD)[:2]
+    ]
+    assert "The spend cap stopped this run after 2 rows" in capsys.readouterr().err
+
+
+def test_any_other_error_still_ends_the_run(live, monkeypatch):
+    def broken(*_args):
+        raise KeyError("a bug, not the cap")
+
+    monkeypatch.setattr(qq, "_live_generate", broken)
+    with pytest.raises(KeyError):
+        live.start(*COLLECT)
+
+
 def test_rejudge_replaces_solver_replies_and_keeps_the_question(fixtures_dir):
     rows = qq.read_recording(fixtures_dir / GOOD)
     prompts = []
@@ -296,8 +383,9 @@ def test_rejudge_replaces_solver_replies_and_keeps_the_question(fixtures_dir):
         prompts.append(prompt)
         return '{"answer": "unknown", "quote": ""}'
 
-    judged = qq.rejudge(rows, solve=solve)
+    judged, capped = qq.rejudge(rows, solve=solve)
 
+    assert capped is False
     assert [r["question"] for r in judged] == [r["question"] for r in rows]
     assert all(r["open_book"] == {"answer": "unknown", "quote": ""} for r in judged)
     assert "closed_book" not in judged[3]  # free text has no closed-book pass
