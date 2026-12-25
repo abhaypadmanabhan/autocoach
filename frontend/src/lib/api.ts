@@ -97,7 +97,12 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ detail: "Unknown error" }));
-    const detail = typeof errorData.detail === "string" ? errorData.detail : undefined;
+    // `detail` is a sentence, or for the daily limits an object that carries one.
+    const reason = errorData.detail?.message ?? errorData.detail;
+    const detail =
+      errorData.error === "spend_cap_reached"
+        ? "We can't write new questions right now. Please try again later."
+        : typeof reason === "string" ? reason : undefined;
     const message = typeof errorData.message === "string" ? errorData.message : undefined;
     const code = typeof errorData.code === "string" ? errorData.code : undefined;
     const errorMessage = detail || message || `HTTP ${response.status} Error`;

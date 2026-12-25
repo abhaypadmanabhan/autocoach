@@ -1,6 +1,7 @@
 """Health endpoints — shallow (always 200) and deep (probes Qdrant + Postgres)."""
 
 import logging
+import os
 import time
 
 from fastapi import APIRouter, Query, Response, status
@@ -56,9 +57,13 @@ async def health_check(
 
     Deep (`/health?deep=true`): probes Qdrant + Postgres. Returns 503 if any
     check fails, with a `checks` map showing per-dep status and latency.
+
+    Both name the `commit` this process was built from (null outside Railway),
+    so a caller can wait for a deploy to go live.
     """
+    commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA") or None
     if not deep:
-        return {"status": "healthy", "service": "autocoach-api"}
+        return {"status": "healthy", "service": "autocoach-api", "commit": commit}
 
     qdrant_status, qdrant_ms = _probe_qdrant()
     pg_status, pg_ms = _probe_postgres()
@@ -70,6 +75,7 @@ async def health_check(
     return {
         "status": "healthy" if all_ok else "degraded",
         "service": "autocoach-api",
+        "commit": commit,
         "checks": {
             "qdrant": {"status": qdrant_status, "latency_ms": round(qdrant_ms, 1)},
             "postgres": {"status": pg_status, "latency_ms": round(pg_ms, 1)},
