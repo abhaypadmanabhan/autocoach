@@ -30,7 +30,7 @@ QUESTION_STATUS_VALUES = ("generating", "ready", "answered", "failed")
 
 def upgrade() -> None:
     # The new root already creates the complete live shape. Keep legacy replay intact.
-    if op.get_bind().info.get("autocoach_live_baseline"):
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
         return
     status_enum = postgresql.ENUM(
         *QUESTION_STATUS_VALUES, name="question_status_enum"
@@ -73,6 +73,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
+        raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     op.drop_index("idx_questions_session_status_qnum", table_name="questions")
     op.drop_column("questions", "generation_attempts")
     op.drop_column("questions", "ready_at")

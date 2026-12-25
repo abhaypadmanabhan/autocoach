@@ -20,7 +20,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # The new root already creates the complete live shape. Keep legacy replay intact.
-    if op.get_bind().info.get("autocoach_live_baseline"):
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
         return
     op.create_table(
         'user_daily_usage',
@@ -35,4 +35,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
+        raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     op.drop_table('user_daily_usage')

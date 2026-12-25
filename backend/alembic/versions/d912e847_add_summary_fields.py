@@ -20,7 +20,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # The new root already creates the complete live shape. Keep legacy replay intact.
-    if op.get_bind().info.get("autocoach_live_baseline"):
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
         return
     op.add_column('documents', sa.Column('summary_json', postgresql.JSONB(astext_type=sa.Text()), nullable=True))
     op.add_column('documents', sa.Column('summary_generated_at', sa.DateTime(timezone=True), nullable=True))
@@ -28,6 +28,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
+        raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     op.drop_column('documents', 'summary_version')
     op.drop_column('documents', 'summary_generated_at')
     op.drop_column('documents', 'summary_json')

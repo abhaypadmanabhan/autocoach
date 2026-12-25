@@ -1,16 +1,15 @@
 """Alembic configuration shared by the CLI and the pre-deploy runner."""
 import os
-from pathlib import Path
 import sys
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool, text
-from sqlalchemy.engine import make_url
 
 from alembic import context
 from alembic.script import ScriptDirectory
 from app.db.base import Base
 import app.db.models  # noqa: F401
+from scripts.migrate import production_target
 
 config = context.config
 # Explicit process settings only. Migration tooling must never load a laptop's .env.
@@ -20,15 +19,14 @@ if db_url:
 
 
 def guard_production() -> None:
-    host = (make_url(config.get_main_option("sqlalchemy.url")).host or "").lower()
+    host, match = production_target(config.get_main_option("sqlalchemy.url"))
     command = getattr(getattr(config, "cmd_opts", None), "cmd", None)
     read_only = bool(command and command[0].__name__ in {"current", "history", "show"})
-    identifiers = [line.strip().lower() for line in
-                   (Path(__file__).resolve().parents[1] / "production_hosts.txt").read_text().splitlines()
-                   if line.strip() and not line.lstrip().startswith("#")]
-    if (not read_only and os.environ.get("RAILWAY_ENVIRONMENT_NAME") != "production"
-            and any(identifier in host for identifier in identifiers)):
-        print(host, file=sys.stderr)
+    deploy_step = (config.attributes.get("predeploy") is True
+                   and os.environ.get("RAILWAY_ENVIRONMENT_NAME") == "production")
+    if not read_only and not deploy_step and match is not None:
+        suffix = " production project" if match not in {"host", "unreadable"} else ""
+        print(f"{host}{suffix}", file=sys.stderr)
         raise SystemExit(1)
 
 

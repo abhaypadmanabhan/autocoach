@@ -130,6 +130,8 @@ def empty_database():
     try:
         for sig in (signal.SIGTERM, signal.SIGINT):
             previous_handlers[sig] = signal.signal(sig, lambda signum, frame: sys.exit(128 + signum))
+        # The daemon may create the named container before the client returns.
+        started = True
         result = subprocess.run([
             "docker", "run", "--detach", "--rm", "--name", name,
             "--publish", "127.0.0.1::5432", "--env", "POSTGRES_PASSWORD=db-check-local",
@@ -137,7 +139,6 @@ def empty_database():
         ], capture_output=True, text=True)
         if result.returncode:
             raise RuntimeError("could not start disposable Postgres container")
-        started = True
         mapping = subprocess.check_output(["docker", "port", name, "5432/tcp"], text=True).strip()
         port = int(mapping.rsplit(":", 1)[1])
         url = f"postgresql://postgres:db-check-local@127.0.0.1:{port}/postgres"
@@ -153,11 +154,18 @@ def empty_database():
                 time.sleep(0.25)
         yield url
     finally:
-        if started:
-            subprocess.run(["docker", "rm", "--force", "--volumes", name],
-                           check=True, capture_output=True)
-        for sig, handler in previous_handlers.items():
-            signal.signal(sig, handler)
+        # A second interrupt must not interrupt removal of the first one's container.
+        for sig in previous_handlers:
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            if started:
+                removal = subprocess.run(["docker", "rm", "--force", "--volumes", name],
+                                         capture_output=True, text=True)
+                if removal.returncode and "no such container" not in removal.stderr.lower():
+                    removal.check_returncode()
+        finally:
+            for sig, handler in previous_handlers.items():
+                signal.signal(sig, handler)
 
 
 def main():
