@@ -4,7 +4,10 @@ Staging shares the vector cluster with production, so one call that still
 names the production collection would change or delete live vectors."""
 
 import importlib.util
+import os
+import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -74,3 +77,54 @@ def test_the_health_probe_checks_the_configured_collection(staging):
 def test_the_collection_defaults_to_the_production_name(monkeypatch):
     monkeypatch.delenv("QDRANT_COLLECTION", raising=False)
     assert app.config.Settings(_env_file=None).qdrant_collection == "documents"
+
+
+# ---- staging must name its own collection ------------------------------------
+
+
+def _settings(monkeypatch, environment, collection=None):
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    if collection is None:
+        monkeypatch.delenv("QDRANT_COLLECTION", raising=False)
+    else:
+        monkeypatch.setenv("QDRANT_COLLECTION", collection)
+    return app.config.Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("environment, collection", [
+    ("staging", None), ("staging", "documents"), ("Staging", None), (" staging ", " documents "),
+])
+def test_staging_refuses_the_production_collection(monkeypatch, environment, collection):
+    with pytest.raises(ValueError) as refused:
+        _settings(monkeypatch, environment, collection)
+    assert "Set QDRANT_COLLECTION" in str(refused.value)
+
+
+def test_the_refusal_prints_no_setting_into_the_deploy_log(monkeypatch):
+    """By default the message quotes the first and last settings it was given."""
+    monkeypatch.setenv("SUPABASE_URL", "first-value")
+    monkeypatch.setenv("SENTRY_DSN", "last-value")
+    with pytest.raises(ValueError) as refused:
+        _settings(monkeypatch, "staging")
+    assert "first-value" not in str(refused.value) and "last-value" not in str(refused.value)
+
+
+def test_staging_starts_with_a_collection_of_its_own(monkeypatch):
+    assert _settings(monkeypatch, "staging", COLLECTION).qdrant_collection == COLLECTION
+
+
+@pytest.mark.parametrize("environment", ["development", "test", "production"])
+def test_other_environments_need_no_new_variable(monkeypatch, environment):
+    assert _settings(monkeypatch, environment).qdrant_collection == "documents"
+
+
+def test_the_app_process_does_not_start_on_staging_without_a_collection(tmp_path):
+    """The real import uvicorn makes, away from any local .env file."""
+    env = {**os.environ, "ENVIRONMENT": "staging", "PYTHONPATH": str(Path(__file__).parents[1])}
+    env.pop("QDRANT_COLLECTION", None)
+    started = subprocess.run(
+        [sys.executable, "-c", "import app.main"],
+        env=env, cwd=tmp_path, capture_output=True, text=True, timeout=60,
+    )
+    assert started.returncode != 0
+    assert "Set QDRANT_COLLECTION" in started.stderr

@@ -1,7 +1,10 @@
 from functools import lru_cache
 from typing import List
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
+
+PRODUCTION_QDRANT_COLLECTION = "documents"
 
 
 class Settings(BaseSettings):
@@ -10,6 +13,9 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         extra = "ignore"
+        # A validation error is printed to the deploy log: never with the values,
+        # which include every key above and below.
+        hide_input_in_errors = True
 
     # Supabase
     supabase_url: str = ""
@@ -19,9 +25,9 @@ class Settings(BaseSettings):
     # Qdrant
     qdrant_url: str
     qdrant_api_key: str
-    # Environments that share a cluster (staging and production) must each set
-    # their own collection.
-    qdrant_collection: str = "documents"
+    # Staging shares the cluster with production, so it must set its own
+    # collection: see `_staging_has_its_own_collection`.
+    qdrant_collection: str = PRODUCTION_QDRANT_COLLECTION
     # Background ping interval to keep the Qdrant Cloud cluster from idling
     # into suspension. 0 disables the keep-alive loop. Default 300s (5 min).
     qdrant_keepalive_interval_s: int = 300
@@ -58,7 +64,7 @@ class Settings(BaseSettings):
     )
     cors_allow_credentials: bool = False
 
-    # Environment: "development" or "production"
+    # Environment: "development", "test", "staging" or "production"
     environment: str = "development"
 
     # Abuse controls
@@ -101,6 +107,21 @@ class Settings(BaseSettings):
 
     # Sentry
     sentry_dsn: str | None = None
+
+    @model_validator(mode="after")
+    def _staging_has_its_own_collection(self):
+        """Refuse to start rather than read, overwrite and delete production's
+        vectors from staging."""
+        if (
+            self.environment.strip().lower() == "staging"
+            and self.qdrant_collection.strip() == PRODUCTION_QDRANT_COLLECTION
+        ):
+            raise ValueError(
+                f"ENVIRONMENT is staging, but the vector collection is "
+                f"'{PRODUCTION_QDRANT_COLLECTION}', which belongs to production. "
+                "Set QDRANT_COLLECTION to a name of its own, for example documents_staging."
+            )
+        return self
 
     def get_admin_emails(self) -> set[str]:
         """Return normalized emails with unlimited access."""

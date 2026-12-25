@@ -3,15 +3,18 @@ import Foundation
 /// Typed client error decoding FastAPI's dual-shape `{"detail": <string|object>}`
 /// envelope (research §1, 429 table). `detail` may be a plain string (per-minute
 /// rate limit, document quota, 401/400/404/500…) or a structured object (the
-/// daily quiz quota carries `{error, type, limit, message}`).
+/// daily quiz and review limits carry `{error, type, limit, message}`).
 enum APIError: Error, Sendable, LocalizedError {
     /// 401 after the one refresh-retry failed; the user has been signed out.
     case unauthorized
     /// 429 with a string `detail` — per-minute quiz limiter or document quota.
     case rateLimited(String)
-    /// 429 with an object `detail` — daily quiz quota. Server deletes the
-    /// just-created session on this path; treat as "no session created".
+    /// 429 with an object `detail` — daily quiz quota. The server refuses
+    /// before it creates a session.
     case dailyQuota(limit: Int, message: String)
+    /// 429 with an object `detail` of type `review` — the daily review cap. It
+    /// says nothing about the quiz quota, which may still have room.
+    case reviewLimit(String)
     /// Any other non-2xx with a string detail.
     case http(status: Int, detail: String)
     /// Body could not be decoded into the expected type.
@@ -25,7 +28,8 @@ enum APIError: Error, Sendable, LocalizedError {
         switch self {
         case .unauthorized:
             return "Session expired. Please sign in again."
-        case .rateLimited(let m), .http(_, let m), .network(let m), .configMissing(let m), .decoding(let m):
+        case .rateLimited(let m), .reviewLimit(let m), .http(_, let m), .network(let m),
+             .configMissing(let m), .decoding(let m):
             return m
         case .dailyQuota(_, let m):
             return m
@@ -84,6 +88,9 @@ enum APIErrorDecoder {
             return .http(status: status, detail: s)
         case .object(let o):
             if status == 429 {
+                if o.type == "review" {
+                    return .reviewLimit(o.message ?? "You've reached your daily review limit.")
+                }
                 let msg = o.message ?? "You've reached your daily quiz limit."
                 return .dailyQuota(limit: o.limit ?? 0, message: msg)
             }
