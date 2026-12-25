@@ -17,6 +17,7 @@ interface Props {
 interface Node { type: unknown; props: Props; parent: Node | null }
 
 const runtime: { slots: unknown[]; next: number; opened: number } = { slots: [], next: 0, opened: 0 };
+let polledDocument: { status: string; error_message: string | null } | undefined;
 const Pass = ({ children }: Props) => children;
 const stubs: Record<string, unknown> = {
   react: {
@@ -35,7 +36,7 @@ const stubs: Record<string, unknown> = {
       upload: () => new Promise(() => {}), uploading: false, progress: 0, stage: "idle", error: null,
     }),
   },
-  "@/hooks/useDocuments": { usePollDocumentStatus: () => ({}) },
+  "@/hooks/useDocuments": { usePollDocumentStatus: () => ({ document: polledDocument }) },
   "@/lib/supabase/client": {},
   "@/lib/analytics": {},
   "@/lib/utils": { cn: (...names: unknown[]) => names.filter(Boolean).join(" ") },
@@ -122,4 +123,20 @@ test("a file being processed leaves nothing in the zone to focus or open", () =>
   assert.ok(zone);
   click(zone);
   assert.equal(runtime.opened, 0);
+});
+
+test("Upload shows a failed document reason once, with a fallback for null", () => {
+  try {
+    for (const reason of ["No text could be extracted from the document", null]) {
+      reset();
+      runtime.slots = [false, { name: "scan.pdf", size: 1 }, "doc-failed"];
+      polledDocument = { status: "failed", error_message: reason };
+      const visible = text({ props: render()[0].props });
+      assert.equal(visible.split(reason ?? "Processing failed").length - 1, 1);
+      assert.match(visible, /Try another file/);
+    }
+  } finally {
+    polledDocument = undefined;
+    reset();
+  }
 });

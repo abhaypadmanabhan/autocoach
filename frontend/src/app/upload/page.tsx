@@ -223,11 +223,6 @@ export default function UploadPage() {
                     <span className="h-1.5 w-1.5 rounded-full bg-[var(--danger)]" aria-hidden />
                     {uploadError ?? document?.error_message ?? "Processing failed"}
                   </p>
-                  {document?.error_message && (
-                    <p className="font-mono text-[11px] text-[var(--fg-tertiary)] mt-2">
-                      {document.error_message}
-                    </p>
-                  )}
                   <Button
                     variant="secondary"
                     size="sm"
