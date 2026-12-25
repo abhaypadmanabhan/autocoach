@@ -91,7 +91,7 @@ jobs:
         run: scripts/verify db-empty
 
   frontend:
-    name: frontend · tsc + eslint + tests
+    name: frontend · tsc + eslint  # the dev branch rule requires this exact name; tests run in this job too
     runs-on: ubuntu-latest
     defaults:
       run:

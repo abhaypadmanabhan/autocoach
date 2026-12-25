@@ -5,6 +5,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+import pathlib
 import unittest
 
 import yaml
@@ -96,6 +97,16 @@ class StagingCITests(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 self.assertIn("python-runtime: " + ("PASS" if code == 0 else "FAIL"), result.stdout)
 
+
+
+class RequiredCheckNames(unittest.TestCase):
+    def test_job_names_the_dev_branch_rule_requires_still_exist(self):
+        # GitHub's rule on dev waits for these exact names; renaming a job blocks every merge.
+        text = (pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
+        names = {line.split("name:", 1)[1].split("#")[0].strip() for line in text.splitlines()
+                 if line.startswith("    name:")}
+        for required in ("backend · pytest", "frontend · tsc + eslint"):
+            self.assertIn(required, names)
 
 if __name__ == "__main__":
     unittest.main()
