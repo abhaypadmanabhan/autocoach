@@ -141,7 +141,7 @@ jobs:
         run: python scripts/wait_for_staging_commit.py
       - name: Stage smoke 1 of 2
         if: steps.staging.outputs.configured == 'true'
-        run: scripts/verify stage-smoke
+        run: exec scripts/verify stage-smoke
       - name: Stage smoke 2 of 2
         if: steps.staging.outputs.configured == 'true'
-        run: scripts/verify stage-smoke
+        run: exec scripts/verify stage-smoke

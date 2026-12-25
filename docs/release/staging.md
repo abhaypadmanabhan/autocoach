@@ -54,7 +54,8 @@ never URL credentials, ports, paths or queries. Production references are checke
 and decoded username, because Supabase poolers share hosts. A username match prints only
 `(production project)` beside the host. Empty values and missing default files say `unset`.
 A set but invalid URL says `unreadable` and exits 1 without printing any of it. An explicit missing
-settings file exits 2 with one error line. Setting names accept lowercase, like the backend loader.
+settings file exits 2 with one error line. Database names `SUPABASE_POOLER_URL` and `DATABASE_URL`
+require exact capitals, like Alembic; other backend names accept lowercase, like the settings loader.
 Exit 1 means an unreadable URL, production host/project or unsafe vector collection: choose the
 staging resources and set a staging collection instead of the default
 `documents`. An invalid collection is also unsafe. `db-empty` needs Docker and the backend Python

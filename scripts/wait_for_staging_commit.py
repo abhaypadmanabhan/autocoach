@@ -1,5 +1,6 @@
 """Wait for the staging backend to report the commit CI is about to smoke."""
 import json
+from http.client import HTTPException
 import os
 import re
 import time
@@ -43,7 +44,7 @@ def main() -> int:
             if isinstance(health, dict) and health.get("commit") == commit:
                 print("stage-commit: PASS", flush=True)
                 return 0
-        except (URLError, OSError, ValueError):
+        except (HTTPException, URLError, OSError, ValueError):
             # A deploy can briefly make health unavailable. Never echo a response body.
             pass
         time.sleep(min(pause, max(0, deadline - time.monotonic())))

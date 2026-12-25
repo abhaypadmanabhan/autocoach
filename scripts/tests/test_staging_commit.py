@@ -44,6 +44,15 @@ class CommitWaitTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("stage-commit: FAIL: timed out", result.stdout)
 
+    def test_cut_off_reply_and_bad_status_are_retried(self):
+        with Stack(health_commits=[COMMIT], health_faults=["truncated", "bad-status"]) as stack:
+            result = self.wait_for_commit(stack)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("stage-commit: PASS", result.stdout)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(len(stack.requests), 3)
+            self.assertEqual(stack.health_faults, [])
+
 
 if __name__ == "__main__":
     unittest.main()

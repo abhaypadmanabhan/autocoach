@@ -6,7 +6,8 @@ import re
 from verify_hosts import ROOT, hostname, production_identifiers, production_match
 
 
-BACKEND_NAMES = {"SUPABASE_URL", "SUPABASE_POOLER_URL", "DATABASE_URL", "QDRANT_URL", "QDRANT_COLLECTION"}
+DATABASE_NAMES = {"SUPABASE_POOLER_URL", "DATABASE_URL"}
+BACKEND_NAMES = {"SUPABASE_URL", "QDRANT_URL", "QDRANT_COLLECTION"} | DATABASE_NAMES
 FRONTEND_NAMES = {"NEXT_PUBLIC_BACKEND_URL", "NEXT_PUBLIC_SUPABASE_URL"}
 
 
@@ -17,6 +18,8 @@ def read_settings(path: Path, names: set[str]) -> dict[str, str]:
             for line in source:
                 match = re.match(r"^\s*(?:export\s+)?([A-Za-z_]+)\s*=\s*(.*?)\s*$", line)
                 if not match or match[1].upper() not in names:
+                    continue
+                if match[1].upper() in DATABASE_NAMES and match[1] not in DATABASE_NAMES:
                     continue
                 value = match[2]
                 if value.startswith(("'", '"')):

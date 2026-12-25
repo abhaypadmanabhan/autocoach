@@ -27,7 +27,7 @@ class Stack:
     def __init__(self, *, never_ready=False, quiz_status=200, confirmation=False,
                  broken_results=False, redirect=False, signup_failure=False, confirmation_user_root=False,
                  free_text_second=False, document_survives_delete=False, signin_after_delete=False,
-                 health_commits=None):
+                 health_commits=None, health_faults=None):
         self.never_ready = never_ready
         self.quiz_status = quiz_status
         self.confirmation = confirmation
@@ -41,6 +41,7 @@ class Stack:
         self.pending_result_reads = 0
         self.document_read = threading.Event()
         self.health_commits = list(health_commits or [None])
+        self.health_faults = list(health_faults or [])
         self.requests = []
         self.answers = {}
         self.deleted = False
@@ -72,6 +73,19 @@ class Stack:
                 body = json.loads(raw) if raw and self.headers.get_content_type() == "application/json" else raw
                 url = urlsplit(self.path)
                 stack.requests.append((self.command, url.path, body, dict(self.headers), url.query))
+                if url.path == "/health" and stack.health_faults:
+                    fault = stack.health_faults.pop(0)
+                    if fault == "truncated":
+                        self.send_response(200)
+                        self.send_header("Content-Length", "100")
+                        self.end_headers()
+                        self.wfile.write(b'{"commit":')
+                    elif fault == "bad-status":
+                        self.wfile.write(b"not an HTTP status\r\n\r\n")
+                    else:
+                        raise AssertionError("unknown health fault")
+                    self.close_connection = True
+                    return
                 status, data = stack.respond(self.command, url.path, body, parse_qs(url.query))
                 self.send_response(status)
                 if status == 302:

@@ -127,13 +127,42 @@ class EnvironmentTests(unittest.TestCase):
 
     def test_lowercase_settings_match_backend_loader(self):
         result = self.check_environment("supabase_url=https://mzvpuuadfyspnkospztm.supabase.co\n"
-                                        "database_url=postgresql://db.stage.example/postgres\n"
+                                        "DATABASE_URL=postgresql://db.stage.example/postgres\n"
                                         "qdrant_url=https://vector.example\nqdrant_collection=stage_vectors\n",
                                         "next_public_backend_url=https://backend.stage.example\n")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("SUPABASE_URL: mzvpuuadfyspnkospztm.supabase.co production", result.stdout)
         self.assertIn("DATABASE_URL: db.stage.example not production", result.stdout)
         self.assertIn("NEXT_PUBLIC_BACKEND_URL: backend.stage.example not production", result.stdout)
+
+    def test_lowercase_pooler_cannot_hide_capital_database_production(self):
+        result = self.check_environment(
+            "DATABASE_URL=postgresql://postgres.mzvpuuadfyspnkospztm:fixture-password@pool.example/postgres\n"
+            "supabase_pooler_url=postgresql://postgres.stagingref:fixture-password@pool.example/postgres\n")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("DATABASE_URL: pool.example (production project) production", result.stdout)
+        self.assertNotIn("SUPABASE_POOLER_URL:", result.stdout)
+        for sensitive in ("mzvpuuadfyspnkospztm", "stagingref", "fixture-password", "postgres."):
+            self.assertNotIn(sensitive, result.stdout + result.stderr)
+
+    def test_database_names_require_exact_capitals(self):
+        result = self.check_environment(
+            "Database_URL=postgresql://db.stage.example/postgres\n"
+            "database_url=postgresql://db.stage.example/postgres\n"
+            "Supabase_Pooler_URL=postgresql://pool.stage.example/postgres\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("DATABASE_URL: unset not production", result.stdout)
+
+    def test_at_followed_by_path_query_or_port_is_unreadable(self):
+        for password in ("S3cret@Fragment/x", "S3cret@Fragment?x", "S3cret@Fragment:5/x"):
+            for project in ("mzvpuuadfyspnkospztm", "stagingref"):
+                with self.subTest(password=password, project=project):
+                    result = self.check_environment(
+                        f"SUPABASE_POOLER_URL=postgresql://postgres.{project}:{password}@pool.example:5432/postgres\n")
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("SUPABASE_POOLER_URL: unreadable production", result.stdout)
+                    for sensitive in (project, "postgres.", "S3cret", "Fragment", "fragment", "pool.example"):
+                        self.assertNotIn(sensitive, result.stdout + result.stderr)
 
     def assert_database_password(self, character):
         host = "aws-0-us-west-1.pooler.supabase.com"

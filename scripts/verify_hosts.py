@@ -22,6 +22,9 @@ def _target(value: str) -> tuple[str, str] | None:
     match = URL.fullmatch(value)
     if not match:
         return None
+    end = match.end("ipv6") if match["ipv6"] else match.end("host")
+    if "@" in value[end:]:
+        return None
     try:
         if match["port"] and not 0 <= int(match["port"]) <= 65535:
             return None
