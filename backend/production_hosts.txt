@@ -1,5 +1,5 @@
 # Production identifiers, one per line. A host that contains any of these is production.
-# Not secrets: all three are public addresses. Read by the migration guard and `scripts/verify env`.
+# Not secrets: all three are public addresses. Kept inside backend/ so the deployed container has it. Read by the migration guard and `scripts/verify env`.
 mzvpuuadfyspnkospztm
 autocoach-production.up.railway.app
 autocoach-rho.vercel.app
