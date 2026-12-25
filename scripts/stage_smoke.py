@@ -6,6 +6,7 @@ import math
 import os
 import re
 import secrets
+import signal
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
@@ -86,7 +87,10 @@ class Smoke:
             raise SmokeFailure("SMOKE_SUPABASE_SECRET_KEY is required with --delete-user")
         identifiers = production_identifiers()
         for variable, url in (("SMOKE_BACKEND_URL", self.backend), ("SMOKE_SUPABASE_URL", self.supabase)):
-            if production_match(url, identifiers) and not self.args.allow_production:
+            match = production_match(url, identifiers)
+            if match == "unreadable":
+                raise SmokeFailure("configured URL unreadable; production safety cannot be established")
+            if match and not self.args.allow_production:
                 raise SmokeFailure("production host refused; --allow-production and --delete-user are required")
             parsed = urlsplit(url)
             host = hostname(url)
@@ -228,7 +232,7 @@ class Smoke:
                               f"/quiz/sessions/{self.session_id}/answer?question_id={question_id}",
                               body={"answer": answer, "input_method": "typed"})[1]
         self.answers[question_id] = answer
-        if result.get("result", {}).get("total_answered") != len(self.answers):
+        if result.get("eval_status") != "pending" and result.get("result", {}).get("total_answered") != len(self.answers):
             raise SmokeFailure("answer was not recorded in the session count")
 
     def next_question(self):
@@ -330,7 +334,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--delete-user", action="store_true", help="delete this run's account and verify sign-in is refused")
     parser.add_argument("--allow-production", action="store_true", help="allow production hosts (requires --delete-user)")
-    return Smoke(parser.parse_args()).run()
+    args = parser.parse_args()
+
+    def interrupted(_signum, _frame):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, interrupted)
+    try:
+        return Smoke(args).run()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

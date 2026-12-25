@@ -61,6 +61,24 @@ class StagingCITests(unittest.TestCase):
                 if not configured:
                     self.assertIn("::warning::Staging smoke not run", result.stdout)
 
+    def test_python_jobs_use_a_runner_with_a_3119_build(self):
+        for name in ("backend", "migrations", "stage-smoke"):
+            with self.subTest(job=name):
+                self.assertEqual(self.workflow["jobs"][name]["runs-on"], "ubuntu-24.04")
+
+    def test_commit_wait_precedes_smokes_and_skip_is_manual_only(self):
+        dispatch = self.workflow["on"]["workflow_dispatch"]
+        self.assertIsInstance(dispatch, dict)
+        inputs = dispatch["inputs"]
+        self.assertEqual(inputs["skip_commit_wait"]["type"], "boolean")
+        self.assertEqual(inputs["skip_commit_wait"]["default"], "false")
+        steps = self.workflow["jobs"]["stage-smoke"]["steps"]
+        index = next(index for index, step in enumerate(steps)
+                     if step.get("run") == "python scripts/wait_for_staging_commit.py")
+        self.assertEqual(steps[index]["if"], "steps.staging.outputs.configured == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_commit_wait)")
+        self.assertTrue(all(index < position for position, step in enumerate(steps)
+                            if step.get("run") == "scripts/verify stage-smoke"))
+
     def test_runtime_guard_passes_matching_version_and_fails_drift(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime = Path(directory) / "runtime.txt"

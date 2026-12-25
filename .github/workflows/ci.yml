@@ -3,6 +3,11 @@ name: CI
 # Local gates for dev/main; deployed-stack smoke on dev pushes and manual runs.
 on:
   workflow_dispatch:
+    inputs:
+      skip_commit_wait:
+        description: Smoke an older staging build without waiting for this commit
+        type: boolean
+        default: false
   pull_request:
     branches: [dev, main]
   push:
@@ -18,7 +23,7 @@ concurrency:
 jobs:
   backend:
     name: backend · pytest
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend
@@ -70,7 +75,7 @@ jobs:
 
   migrations:
     name: migrations · empty database
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -110,8 +115,8 @@ jobs:
   stage-smoke:
     name: staging · two complete smokes
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     env:
       SMOKE_BACKEND_URL: ${{ vars.STAGING_BACKEND_URL }}
       SMOKE_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
@@ -131,6 +136,9 @@ jobs:
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Wait for pushed commit
+        if: steps.staging.outputs.configured == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_commit_wait)
+        run: python scripts/wait_for_staging_commit.py
       - name: Stage smoke 1 of 2
         if: steps.staging.outputs.configured == 'true'
         run: scripts/verify stage-smoke
