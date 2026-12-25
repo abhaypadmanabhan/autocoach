@@ -151,24 +151,21 @@ class Smoke:
         return {"email": self.email, "password": self.password}
 
     def signup(self):
+        if self.secret:
+            # With the admin key the account is made confirmed through the admin interface and
+            # sign-up is not called: production Auth refuses a made-up test address (HTTP 400)
+            # and rate-limits repeats (HTTP 429). Sign-up itself is exercised without the key.
+            result = self.auth("POST", "/admin/users", admin=True,
+                               body={**self.credentials(), "email_confirm": True}, expected=(200, 201))
+            self.user_id = identifier((result.get("user") or result).get("id"))
+            return
         result = self.auth("POST", "/signup", body=self.credentials(), expected=(200, 201))
         user = result.get("user") or result
         if user.get("id"):
             self.user_id = identifier(user["id"])
         session = result.get("session") or result
-        if session.get("access_token"):
-            return
-        if not self.secret:
+        if not session.get("access_token"):
             raise SmokeFailure("no sign-up session: disable email confirmation on staging or set SMOKE_SUPABASE_SECRET_KEY")
-        # Sign-up may already have reserved the address. Replace only this run's new,
-        # unconfirmed account, then use the admin create interface with confirmation.
-        if self.user_id:
-            self.auth("DELETE", f"/admin/users/{self.user_id}", admin=True,
-                      body={"should_soft_delete": False}, expected=(200, 204))
-            self.user_id = None
-        result = self.auth("POST", "/admin/users", admin=True,
-                           body={**self.credentials(), "email_confirm": True}, expected=(200, 201))
-        self.user_id = identifier((result.get("user") or result).get("id"))
 
     def signin(self):
         result = self.auth("POST", "/token?grant_type=password", body=self.credentials())

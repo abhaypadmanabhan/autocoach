@@ -25,16 +25,16 @@ PASSWORD = "recognisable-password"
 
 class Stack:
     def __init__(self, *, never_ready=False, quiz_status=200, confirmation=False,
-                 broken_results=False, redirect=False, signup_failure=False, confirmation_user_root=False,
+                 broken_results=False, redirect=False, signup_failure=False,
                  free_text_second=False, document_survives_delete=False, signin_after_delete=False,
-                 health_commits=None, health_faults=None):
+                 health_commits=None, health_faults=None, address_refused=False):
+        self.address_refused = address_refused
         self.never_ready = never_ready
         self.quiz_status = quiz_status
         self.confirmation = confirmation
         self.broken_results = broken_results
         self.redirect = redirect
         self.signup_failure = signup_failure
-        self.confirmation_user_root = confirmation_user_root
         self.free_text_second = free_text_second
         self.document_survives_delete = document_survives_delete
         self.signin_after_delete = signin_after_delete
@@ -115,7 +115,7 @@ class Stack:
 
     def respond(self, method, path, body, query):
         # Even a hostile error body must not reach the command's output.
-        if path == "/auth/v1/signup":
+        if path in ("/auth/v1/signup", "/auth/v1/admin/users") and method == "POST":
             self.password = body["password"]
         error = {"message": f"{PUBLISHABLE} {SECRET} {TOKEN} {self.password}"}
         if path == "/health":
@@ -124,11 +124,9 @@ class Stack:
                 self.health_commits.pop(0)
             return 200, {"commit": commit} if commit is not None else {"status": "ok"}
         if path == "/auth/v1/signup":
-            if self.signup_failure:
-                return 400, error
+            if self.signup_failure or self.address_refused:
+                return 400, error  # address_refused: Auth rejects the test address, as production does.
             if self.confirmation:
-                if self.confirmation_user_root:
-                    return 200, {"id": USER}
                 return 200, {"user": {"id": USER}, "session": None}
             return 200, {"user": {"id": USER}, "access_token": TOKEN}
         if path == f"/auth/v1/admin/users/{USER}" and method == "DELETE":
@@ -136,7 +134,9 @@ class Stack:
             return 200, {}
         if path == "/auth/v1/admin/users" and method == "POST":
             assert body["email_confirm"] is True
-            if self.confirmation and not self.user_deleted:
+            if self.signup_failure:
+                return 400, error
+            if any(request[1] == "/auth/v1/signup" for request in self.requests):
                 return 422, error  # Sign-up already reserved this email address.
             self.admin_created = True
             self.user_deleted = False
@@ -312,14 +312,6 @@ class SmokeTests(unittest.TestCase):
             self.assertTrue(stack.admin_created)
             self.assertTrue(stack.user_deleted)
 
-    def test_raw_auth_confirmation_response_replaces_the_unconfirmed_account(self):
-        # GoTrue returns the User at the root when no session exists (the SDK wraps it).
-        with Stack(confirmation=True, confirmation_user_root=True) as stack:
-            result, output = self.run_smoke(stack, "--delete-user", secret=True)
-            self.assertEqual(result.returncode, 0, output)
-            self.assertTrue(stack.admin_created)
-            self.assertTrue(stack.user_deleted)
-
     def test_recognisable_password_is_never_printed_on_pass_or_failure(self):
         for status in (200, 429):
             with self.subTest(status=status), Stack(quiz_status=status) as stack:
@@ -426,6 +418,23 @@ class SmokeTests(unittest.TestCase):
             self.assertIn("HTTP 302", output)
             self.assertFalse(any(request[1] == "/must-not-follow" for request in stack.requests))
             self.assertTrue(stack.deleted)
+
+    def test_refused_test_address_with_admin_key_uses_a_confirmed_admin_account(self):
+        # Production Auth answers 400 to a made-up example.com sign-up; the admin interface accepts it.
+        with Stack(address_refused=True) as stack:
+            result, output = self.run_smoke(stack, "--delete-user", secret=True)
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("stage-smoke: PASS", output)
+            self.assertTrue(stack.admin_created)
+            self.assertTrue(stack.user_deleted)
+            self.assertFalse(any(request[1] == "/auth/v1/signup" for request in stack.requests))
+
+    def test_refused_test_address_without_admin_key_fails_at_sign_up(self):
+        with Stack(address_refused=True) as stack:
+            result, output = self.run_smoke(stack)
+            self.assertEqual(result.returncode, 1, output)
+            self.assertIn("FAIL at sign up: HTTP 400", output)
+            self.assertFalse(stack.admin_created)
 
     def test_auth_failure_does_not_leak_password_or_keys(self):
         with Stack(signup_failure=True) as stack:

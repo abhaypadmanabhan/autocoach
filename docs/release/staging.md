@@ -55,8 +55,10 @@ bucket under the user's id, registers it, waits for ready, answers two questions
 results, then deletes the document and confirms a 404. Background free-text grading is allowed to
 finish before checking results; grades do not determine success. Cleanup also runs after failure,
 Ctrl-C or SIGTERM and removes an uploaded blob if registration fails. CI leaves test accounts;
-`--delete-user` removes its account on success or failure. If email confirmation is enabled, an
-admin key lets the smoke replace its newly created unconfirmed account with a confirmed account.
+`--delete-user` removes its account on success or failure. With the admin key the smoke creates a confirmed
+account through the admin interface and does not call sign-up: production Auth refuses a made-up
+test address (HTTP 400) and rate-limits repeats (HTTP 429). Sign-up itself is proven by runs
+without the key, as in CI.
 
 Production is refused before requests. An explicitly approved production run requires
 `--allow-production --delete-user` and the admin key. Never put the admin key in repository variables.
