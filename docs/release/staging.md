@@ -4,7 +4,29 @@ Staging is a separate Supabase project (Auth, Storage and Postgres), a backend f
 and a separate Qdrant collection. Web previews and laptops use these test resources. Production
 identifiers live in `backend/production_hosts.txt`; both checks use that list.
 
-**Staging addresses: PLACEHOLDER — orchestrator fills in backend, Supabase and web addresses.**
+## Where staging lives
+
+Addresses are not written here. Read them from the repository variables:
+`gh variable list` shows `STAGING_BACKEND_URL`, `STAGING_SUPABASE_URL` and
+`STAGING_SUPABASE_PUBLISHABLE_KEY`.
+
+| Piece | Where |
+| --- | --- |
+| Backend | Railway project `autocoach backend`, environment `staging`, service `autocoach`. Follows `dev` and deploys every push without waiting for CI. |
+| Database, Auth, Storage | Supabase project `autocoach-staging` (same organisation and region as production). Email confirmation is off so the smoke can sign in. |
+| Vectors | Collection `documents_staging` in the same Qdrant cluster as production. `ENVIRONMENT=staging` refuses to start on `documents`. |
+| Web | Vercel Preview and Development settings use the staging backend and Supabase; Production settings are separate entries. Staging's CORS list allows the `dev` branch preview and `http://localhost:3000`; other preview addresses are refused by the backend. |
+| Model keys, Langfuse, Sentry | Shared with production; Langfuse and the backend report `staging` as the environment. |
+
+Each Railway environment carries the two commands in its own service settings, because Railway
+stops reading `railway.toml` for existing services on 2027-01-01: pre-deploy
+`python scripts/migrate.py --predeploy`, start
+`uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 2`.
+
+Change a staging variable in the Railway dashboard with the `staging` environment selected, then
+read it back: `railway variable list --environment staging --service autocoach` (this prints
+values). `railway environment edit --service-config` (CLI 5.91.2) answered `No changes to apply`
+and changed nothing here.
 
 ## Run the smoke
 
