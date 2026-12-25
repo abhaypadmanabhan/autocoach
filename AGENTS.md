@@ -34,7 +34,8 @@ npx tsc --noEmit # Type check
 ```bash
 source venv/bin/activate
 uvicorn app.main:app --reload  # Dev server at localhost:8000, docs at /docs
-alembic upgrade head           # Run migrations (uses local DATABASE_URL)
+python scripts/migrate.py      # Run migrations with lock/statement timeouts. Reads SUPABASE_POOLER_URL (else DATABASE_URL)
+                               # from the shell, never from .env, and refuses a production database.
 pytest                         # Run tests (history in tasks/bugs.md)
 ```
 
@@ -62,7 +63,8 @@ On ingestion, also: AI-generated title + concept extraction over the whole docum
 - `response.model` echo-check warns on silent provider downgrade.
 - Every OpenRouter request carries a provider price ceiling (`OPENROUTER_MAX_PRICE_PROMPT` / `_COMPLETION`, USD per million tokens, default 0.15 / 0.60): OpenRouter will not route above it.
 - `call_kimi` takes optional `model`, `temperature`, `response_format`, `max_tokens`.
-- Spend guard for evals and local runs: with `LLM_SPEND_LEDGER_PATH` set, every call is appended to that JSONL and refused once `LLM_SPEND_CAP_USD` is reached. Unset in production.
+- Every OpenRouter request also sends `zdr: true` and `data_collection: "deny"`, so only hosts that keep and train on nothing are used. The OpenRouter account must also be set to "ZDR only".
+- Spend guard for evals and local runs: with `LLM_SPEND_LEDGER_PATH` set, every call is appended to that JSONL and refused once `LLM_SPEND_CAP_USD` is reached. Unset in production. At the cap `SpendCapReached` ends the request (HTTP 503 `{"error": "spend_cap_reached"}`); nothing falls back to another model.
 - Free-text answer eval cascade: `call_kimi → call_openai` fallback.
 
 ### Auth Pattern
@@ -83,7 +85,7 @@ On ingestion, also: AI-generated title + concept extraction over the whole docum
 - **Qdrant keep-alive** (PR #12): `qdrant_keepalive_loop` pings every `QDRANT_KEEPALIVE_INTERVAL_S` (default 300s) to prevent Cloud cluster suspension. Wrapped in `asyncio.to_thread`. Set env to `0` to disable. Per-replica + per-process (idempotent).
 
 ### Health Check
-- `GET /health` — static 200 (cheap, used by Railway liveness probe).
+- `GET /health` — static 200 (cheap, used by Railway liveness probe). Both forms carry `commit` (`RAILWAY_GIT_COMMIT_SHA`, null off Railway); the CI smoke waits on it.
 - `GET /health?deep=true` (PR #11) — actively probes Qdrant + Postgres, returns 503 with per-dep `checks` map on degraded.
 
 ## Key Directories
@@ -177,7 +179,10 @@ OPENROUTER_MAX_PRICE_COMPLETION=0.60
 LLM_SPEND_LEDGER_PATH=, LLM_SPEND_CAP_USD=   # eval/local spend guard; leave unset in prod
 NEXT_QUESTION_MAX_WAIT_MS=10000         # long-poll cap
 FRONTEND_ORIGINS=...                    # comma-separated CORS allowlist
-ENVIRONMENT=development|production
+ENVIRONMENT=development|staging|production   # staging refuses to start with QDRANT_COLLECTION=documents
+QDRANT_COLLECTION=documents             # vector collection; production uses the default, staging its own
+REVIEW_SESSIONS_DAILY_LIMIT=5           # review sessions per user per UTC day
+MIGRATION_LOCK_TIMEOUT=5s, MIGRATION_STATEMENT_TIMEOUT=60s   # scripts/migrate.py
 ```
 
 Frontend needs `NEXT_PUBLIC_BACKEND_URL` and Supabase publishable keys.
@@ -185,13 +190,15 @@ Frontend needs `NEXT_PUBLIC_BACKEND_URL` and Supabase publishable keys.
 ## Critical Gotchas (read before touching anything)
 
 - **`vercel.json` has NO `ignoreCommand`** — DO NOT add one. Previous attempt silently skipped every deploy for weeks.
-- **`railway.toml` startCommand auto-runs alembic on every deploy.** CWD is `backend/` (per nixpacks Python inference). DO NOT add `cd backend &&`.
+- **Migrations run in Railway's pre-deploy step** (`python scripts/migrate.py --predeploy`), not at app start. If the step fails the deploy stops and the previous build keeps serving. The start command is uvicorn only. CWD is `backend/` (per nixpacks Python inference). DO NOT add `cd backend &&`. Railway stops reading `railway.toml` for existing services on 2027-01-01 (docs.railway.com/config-as-code/reference): the same two commands must be set in each service's settings.
+- **Only the deploy step may migrate production.** `backend/alembic/env.py` refuses any write to a database named in `backend/production_hosts.txt` unless it was started by `migrate.py --predeploy` on Railway's production environment. `railway run alembic upgrade head` on a laptop is refused; `railway run alembic current` (read-only) still works. Never type `railway run python scripts/migrate.py --predeploy`: that is the one command that still gets through.
+- **The migration chain starts at `000000000001` (the live shape) and its head stays `a1c7f4d2e8b9`.** A database built from empty is marked and skips the 16 older revisions, which also refuse to downgrade there. New migrations go after the head and carry no such guard. `scripts/verify db-empty` proves an empty database builds to the live shape (`backend/alembic/schema/`).
 - **Alembic uses `SUPABASE_POOLER_URL`** (Session pooler, port 5432, IPv4) NOT `DATABASE_URL` (direct host, IPv6, unreachable from Railway egress). Fallback chain in `backend/alembic/env.py`.
 - **CSP set in `frontend/next.config.ts` only.** Allows: Railway backend, Supabase, PostHog (`us.i.posthog.com`, `us-assets.i.posthog.com`). Do not add `app.posthog.com`.
 - **Migration `6e3be108bedc` drops the stale Supabase CHECK** (`DROP CONSTRAINT IF EXISTS questions_question_type_check`, lines 28-31) before backfilling the enum — idempotent, safe on fresh + already-migrated DBs. (Previously flagged here as missing this; verified present 2026-06-27, gotcha was stale.)
 - **`render_kind`/`render_payload` columns** exist but unused until Phase 2 (Mermaid + Plotly).
 - **Service-role client bypasses RLS** — every backend query MUST `.eq("user_id", str(user_id))`. Audit any new route.
-- **In-memory rate limiter (`core/rate_limit.py`) is per-worker** — multi-replica deploys multiply the effective limit. Daily quotas (Postgres-backed) are the real gate.
+- **In-memory rate limiter (`core/rate_limit.py`) is per-worker** — multi-replica deploys multiply the effective limit. Daily quotas (Postgres-backed) are the real gate: a quiz start is counted before question 1 is generated and given back if the start fails; review sessions have their own daily cap. Both refuse with HTTP 429 before any model, embedding or vector call.
 - **Frontend design system is "Quiet Brutalism" (Padzy OS), light-only** — warm cream `#F9F1E6` ground, ink `#171717`, single emerald accent `#109462`, error `#C2402A`. Fonts: Space Grotesk (display) / Inter (body) / Space Mono (all data) via `next/font/google`. ALL radii are 0 (zeroed in `globals.css` `@theme`). Hard offset shadow (`.shadow-hard`, 4px ink, zero blur) is reserved for primary CTA buttons + the active quiz card ONLY. No blurred shadows, gradients, `backdrop-blur`, pills, or dark mode (next-themes removed). Any future `shadcn add` pulls rounded/shadowed defaults — audit and brutalize before committing. Status = `StatusMark` (form carries state, colour only on failure). **Numbered mono kickers (`01 / DASHBOARD`) are BANNED** — overruled 2026-07-27 as AI slop; use a real title in the display face, or nothing. **Mono is for data only** (counts, percentages, timers, IDs) — labels, buttons and body copy are Inter, sentence case, never forced uppercase. Progress bars are 8pt, not hairlines. The house UI-UX vault (`~/Documents/Obsidian Vault/UI-UX`, `AI Design Tells.md`) outranks this design system wherever they conflict.
 
 ## Evals
@@ -229,6 +236,10 @@ Next:
 - `dev` — integration branch; PRs merge here
 - `main` — production
 - The native iOS app lives in `ios/` on `dev`. The older Expo app in `mobile/` (`feat/ios-mobile-app`) is not the current iOS client.
+
+## Staging
+
+A second Supabase project, its own Qdrant collection and a Railway backend that follows `dev`; web previews and laptops point at it. Addresses, the smoke (`scripts/verify stage-smoke`), the laptop check (`scripts/verify env`, must report no production host) and how to read failures: `docs/release/staging.md`.
 
 ## How To Verify Prod Is Healthy (5-min check)
 
