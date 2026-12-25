@@ -26,8 +26,9 @@ LOCATION_KEYS = ("page", "slide")
 # a 6 MB batch of 200 timed out on a slow uplink.
 UPSERT_BATCH_SIZE = 64
 
-# Default collection settings
-DEFAULT_COLLECTION_NAME = "documents"
+# Collection settings. The name comes from QDRANT_COLLECTION, so environments
+# can share a cluster without sharing vectors.
+DEFAULT_COLLECTION_NAME = settings.qdrant_collection
 VECTOR_SIZE = 1536  # OpenAI text-embedding-3-small dimensions
 
 

@@ -20,6 +20,7 @@ from fastapi import FastAPI, Request, Response  # noqa: E402
 from fastapi.exception_handlers import request_validation_exception_handler  # noqa: E402
 from fastapi.exceptions import RequestValidationError  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import JSONResponse  # noqa: E402
 
 from app.api.routes import (  # noqa: E402
     health,
@@ -32,6 +33,7 @@ from app.api.routes import (  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.core.qdrant import keepalive_loop as qdrant_keepalive_loop  # noqa: E402
 from app.observability.langfuse import flush as langfuse_flush, is_enabled as langfuse_enabled  # noqa: E402
+from app.services.llm import SpendCapReached  # noqa: E402
 
 settings = get_settings()
 
@@ -163,3 +165,8 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         )
 
     return await request_validation_exception_handler(request, exc)
+
+
+@app.exception_handler(SpendCapReached)
+async def spend_cap_exception_handler(_request: Request, _exc: SpendCapReached):
+    return JSONResponse(status_code=503, content={"error": "spend_cap_reached"})

@@ -5,7 +5,7 @@ import time
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.core.qdrant import qdrant_client
+from app.core.qdrant import DEFAULT_COLLECTION_NAME, qdrant_client
 from app.core.supabase import supabase_admin
 
 logger = logging.getLogger(__name__)
@@ -15,10 +15,15 @@ DEEP_PROBE_TIMEOUT_S = 5.0
 
 
 def _probe_qdrant() -> tuple[str, float]:
-    """Return (status_str, latency_ms). status_str is 'ok' or 'error: ...'."""
+    """Return (status_str, latency_ms). status_str is 'ok' or 'error: ...'.
+
+    A reachable cluster without this environment's collection is an error:
+    every upload and search would fail."""
     t0 = time.perf_counter()
     try:
-        qdrant_client.get_collections()
+        names = {c.name for c in qdrant_client.get_collections().collections}
+        if DEFAULT_COLLECTION_NAME not in names:
+            raise LookupError(f"collection '{DEFAULT_COLLECTION_NAME}' does not exist")
         return "ok", (time.perf_counter() - t0) * 1000.0
     except Exception as e:
         latency = (time.perf_counter() - t0) * 1000.0

@@ -85,17 +85,7 @@ def test_create_quiz_session_returns_429_with_structured_detail(mocker):
     detail = _limit_detail("quiz", 5, "You've reached your daily quiz limit.")
 
     mocker.patch.object(sessions_route, "supabase_admin", _mock_sessions_supabase())
-    mocker.patch.object(
-        sessions_route,
-        "create_session",
-        return_value={
-            "session_id": "sess-quiz",
-            "document_id": str(uuid4()),
-            "difficulty": "medium",
-            "total_questions": 5,
-            "first_question": None,
-        },
-    )
+    create_mock = mocker.patch.object(sessions_route, "create_session")
     mocker.patch.object(
         sessions_route,
         "consume_quiz_usage_or_429",
@@ -109,9 +99,10 @@ def test_create_quiz_session_returns_429_with_structured_detail(mocker):
 
     assert response.status_code == 429
     assert response.json()["detail"] == detail
+    create_mock.assert_not_called()
 
 
-def test_create_quiz_session_consumes_quota_after_success(mocker):
+def test_create_quiz_session_consumes_quota_once(mocker):
     mocker.patch.object(sessions_route, "supabase_admin", _mock_sessions_supabase())
     create_mock = mocker.patch.object(
         sessions_route,

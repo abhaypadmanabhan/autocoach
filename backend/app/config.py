@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Qdrant
     qdrant_url: str
     qdrant_api_key: str
+    # Environments that share a cluster (staging and production) must each set
+    # their own collection.
+    qdrant_collection: str = "documents"
     # Background ping interval to keep the Qdrant Cloud cluster from idling
     # into suspension. 0 disables the keep-alive loop. Default 300s (5 min).
     qdrant_keepalive_interval_s: int = 300
@@ -63,6 +66,8 @@ class Settings(BaseSettings):
     max_document_mb: int = 20
     max_documents_per_user: int = 2
     max_quiz_sessions_per_day: int = 5
+    # Review sessions do not use up the quiz count, so they have their own cap.
+    review_sessions_daily_limit: int = 5
     quiz_requests_per_minute: int = 60
 
     # Adaptive loop / async generation
