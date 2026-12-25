@@ -17,6 +17,7 @@ from app.observability.langfuse import observe
 from app.services.quiz_generator import generate_single_question
 from app.services.answer_evaluator import FREE_TEXT_GRADE_EXTRAS, evaluate_answer
 from app.services.embeddings import get_embeddings
+from app.services.llm import SpendCapReached
 from app.models.quiz import QuestionType
 from app.services.concepts import get_document_concepts, get_due_concepts
 
@@ -788,6 +789,9 @@ def generate_next_question_bg(session_id: str, user_id: str) -> None:
                 f"[bg-gen {session_id}] q#{next_qnum} ready after {attempts} attempt(s)"
             )
             return
+        except SpendCapReached as e:
+            last_err = e
+            break  # every further model call would be refused too
         except Exception as e:
             last_err = e
             logger.warning(f"[bg-gen {session_id}] attempt {attempts} raised: {e}")
@@ -903,6 +907,16 @@ def check_next_question(session_id: str, user_id: str) -> dict:
     return {"status": "preparing"}
 
 
+def _discard_session(session_id: str) -> None:
+    """Remove a session that never got its first question, so it neither shows
+    up as active nor counts toward the daily review cap. Logs instead of
+    raising: the caller is already raising the reason."""
+    try:
+        supabase_admin.table("quiz_sessions").delete().eq("id", session_id).execute()
+    except Exception as e:
+        logger.error(f"[session {session_id}] failed to remove the unstarted session: {e}")
+
+
 def create_session(
     user_id: str,
     document_id: str,
@@ -951,20 +965,21 @@ def create_session(
         }
         supabase_admin.table("quiz_sessions").insert(session_data).execute()
 
-        first_question = _generate_and_insert_question(
-            session_id=session_id,
-            document_id=document_id,
-            user_id=user_id,
-            difficulty=difficulty,
-            question_types=question_types,
-            question_number=1,
-            session_type=session_type,
-        )
-
-        if not first_question:
-            # Roll back session if we cannot produce a question.
-            supabase_admin.table("quiz_sessions").delete().eq("id", session_id).execute()
-            raise ValueError("Failed to generate the first question")
+        try:
+            first_question = _generate_and_insert_question(
+                session_id=session_id,
+                document_id=document_id,
+                user_id=user_id,
+                difficulty=difficulty,
+                question_types=question_types,
+                question_number=1,
+                session_type=session_type,
+            )
+            if not first_question:
+                raise ValueError("Failed to generate the first question")
+        except Exception:
+            _discard_session(session_id)
+            raise
 
         logger.info(
             f"Created adaptive session {session_id} (cap={num_questions}); "

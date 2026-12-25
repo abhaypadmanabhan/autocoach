@@ -35,7 +35,13 @@ from app.services.session_manager import (
     wait_for_next_question,
     pick_review_document,
 )
-from app.services.usage import consume_quiz_usage_or_429
+from app.services.llm import SpendCapReached
+from app.services.usage import (
+    _get_today_str,
+    consume_quiz_usage_or_429,
+    enforce_review_limit_or_429,
+    refund_quiz_usage,
+)
 from app.api.routes.documents import get_user_id_from_token
 from app.core.supabase import supabase_admin
 from app.core.rate_limit import rate_limiter
@@ -70,12 +76,16 @@ def create_quiz_session(
         Dictionary with session_id and first question.
 
     Raises:
-        HTTPException: 404 if document not found, 400 if not ready, 500 on error.
+        HTTPException: 404 if document not found, 400 if not ready, 429 over a
+            daily limit, 500 on error.
+        SpendCapReached: no model call is allowed; the app answers 503.
     """
     try:
         if request.mode == "review":
-            # Smart Review: auto-pick the most-due document, scope the selector
-            # to its due concepts, and run a FREE session (no quota consumed).
+            # Smart Review: auto-pick the most-due document and scope the
+            # selector to its due concepts. It does not use up the quiz quota;
+            # it has its own daily cap.
+            enforce_review_limit_or_429(user_id)
             picked = pick_review_document(str(user_id))
             if not picked:
                 raise HTTPException(
@@ -83,7 +93,7 @@ def create_quiz_session(
                     detail="No concepts are due for review right now.",
                 )
             review_document_id, due_ids = picked
-            session_data = create_session(
+            return create_session(
                 user_id=str(user_id),
                 document_id=review_document_id,
                 num_questions=max(1, min(len(due_ids), 10)),
@@ -91,8 +101,6 @@ def create_quiz_session(
                 question_types=request.question_types,
                 session_type="review",
             )
-            # Review is FREE — intentionally skip consume_quiz_usage_or_429.
-            return session_data
 
         if not request.document_id:
             raise HTTPException(status_code=400, detail="document_id is required.")
@@ -139,31 +147,26 @@ def create_quiz_session(
                     status_code=400, detail="Invalid UUID format in focus_concept_ids."
                 )
 
-        # Create session
-        session_data = create_session(
-            user_id=str(user_id),
-            document_id=request.document_id,
-            num_questions=request.num_questions,
-            difficulty=request.difficulty,
-            question_types=request.question_types,
-            focus_concept_ids=request.focus_concept_ids,
-        )
-
+        # Count the quiz before creating it: question 1 costs model calls, so
+        # a refused start must not get that far. A failed start is given back
+        # to the day it was counted on.
+        day = _get_today_str()
+        counted = consume_quiz_usage_or_429(user_id, day)
         try:
-            consume_quiz_usage_or_429(user_id)
-        except HTTPException as exc:
-            if exc.status_code == 429:
-                supabase_admin.table("questions").delete().eq(
-                    "session_id", session_data["session_id"]
-                ).execute()
-                supabase_admin.table("quiz_sessions").delete().eq(
-                    "id", session_data["session_id"]
-                ).execute()
+            return create_session(
+                user_id=str(user_id),
+                document_id=request.document_id,
+                num_questions=request.num_questions,
+                difficulty=request.difficulty,
+                question_types=request.question_types,
+                focus_concept_ids=request.focus_concept_ids,
+            )
+        except Exception:
+            if counted:
+                refund_quiz_usage(user_id, day)
             raise
 
-        return session_data
-
-    except HTTPException:
+    except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
         logger.error(f"Failed to create quiz session: {e}")

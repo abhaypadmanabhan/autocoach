@@ -122,6 +122,7 @@ def test_review_session_skips_quota(mocker):
     client = _client_with_user()
     from app.api.routes import sessions as sessions_route
 
+    mocker.patch.object(sessions_route, "enforce_review_limit_or_429")
     mocker.patch.object(sessions_route, "pick_review_document", return_value=(DOC_A, [C1, C2]))
     create_mock = mocker.patch.object(
         sessions_route, "create_session",
@@ -133,7 +134,7 @@ def test_review_session_skips_quota(mocker):
     resp = client.post("/quiz/sessions/", json={"mode": "review"})
 
     assert resp.status_code == 200
-    consume_mock.assert_not_called()                      # review is FREE
+    consume_mock.assert_not_called()                      # never uses up the quiz count
     create_mock.assert_called_once()
     kwargs = create_mock.call_args.kwargs
     assert kwargs["session_type"] == "review"
@@ -144,6 +145,7 @@ def test_review_session_skips_quota(mocker):
 def test_review_session_404_when_nothing_due(mocker):
     client = _client_with_user()
     from app.api.routes import sessions as sessions_route
+    mocker.patch.object(sessions_route, "enforce_review_limit_or_429")
     mocker.patch.object(sessions_route, "pick_review_document", return_value=None)
     resp = client.post("/quiz/sessions/", json={"mode": "review"})
     assert resp.status_code == 404
