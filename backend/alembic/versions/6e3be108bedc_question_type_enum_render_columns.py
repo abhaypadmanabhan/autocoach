@@ -72,6 +72,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if op.get_bind().info.get("autocoach_live_baseline"):
+        raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     op.drop_column("questions", "render_payload")
     op.drop_column("questions", "render_kind")
     op.execute(

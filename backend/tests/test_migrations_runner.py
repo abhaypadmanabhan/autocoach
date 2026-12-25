@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -201,7 +202,7 @@ def test_runner_applies_both_timeouts_to_the_migration_session(monkeypatch):
         assert config.attributes["skip_unknown_revision"] is True
         assert config.attributes["migration_timeouts"] == {"lock_timeout": "2s", "statement_timeout": "9s"}
     monkeypatch.setattr(command, "upgrade", upgrade)
-    assert module.main() == 0
+    assert module.main([]) == 0
 
 
 def test_storage_bootstrap_and_comparison_when_storage_is_available(database):
@@ -249,3 +250,66 @@ def test_storage_bootstrap_and_comparison_when_storage_is_available(database):
     assert after["schema"] == public_before
     assert after["storage"] is not None
     assert db_check.compare(after) == 0
+
+
+
+def test_real_container_is_removed_when_sigterm_arrives_during_launch(database, monkeypatch):
+    real_run = subprocess.run
+    launched = []
+    def interrupted_run(arguments, **kwargs):
+        result = real_run(arguments, **kwargs)
+        if arguments[:2] == ["docker", "run"]:
+            assert result.returncode == 0
+            launched.append(arguments[arguments.index("--name") + 1])
+            # The daemon has created the actual container, but empty_database
+            # has not received docker run's result yet: the reported leak window.
+            signal.raise_signal(signal.SIGTERM)
+        return result
+    monkeypatch.setattr(db_check.subprocess, "run", interrupted_run)
+    try:
+        with pytest.raises(SystemExit) as error:
+            with db_check.empty_database():
+                pytest.fail("interrupted startup must not yield a database")
+        assert error.value.code == 128 + signal.SIGTERM
+        assert len(launched) == 1
+        state = real_run(["docker", "container", "inspect", launched[0]], capture_output=True)
+        assert state.returncode != 0, "SIGTERM during launch left the real container running"
+    finally:
+        for name in launched:
+            real_run(["docker", "rm", "--force", "--volumes", name], capture_output=True)
+
+
+def test_marked_database_refuses_real_downgrade_without_schema_or_revision_change(database):
+    before = db_check.fingerprint(database)
+    try:
+        result = subprocess.run([sys.executable, "-m", "alembic", "downgrade", "-1"],
+                                cwd=BACKEND, env=environment(database), text=True, capture_output=True)
+        assert result.returncode != 0
+        assert "live baseline is retained" in result.stderr
+        assert execute(database, "SELECT version_num FROM public.alembic_version") == [(db_check.HEAD,)]
+        assert db_check.fingerprint(database) == before
+    finally:
+        # Restore the disposable fixture even when running this regression on the old code.
+        execute(database, "ALTER TABLE public.user_onboarding ADD COLUMN IF NOT EXISTS "
+                          "updated_at timestamptz NOT NULL DEFAULT now()")
+        execute(database, f"UPDATE public.alembic_version SET version_num = '{db_check.HEAD}'")
+
+
+def test_unmarked_database_retains_legacy_downgrade_and_upgrade_behavior(database):
+    before = db_check.fingerprint(database)
+    execute(database, "COMMENT ON TABLE public.alembic_version IS NULL")
+    try:
+        result = subprocess.run([sys.executable, "-m", "alembic", "downgrade", "-1"],
+                                cwd=BACKEND, env=environment(database), text=True, capture_output=True)
+        assert result.returncode == 0, result.stderr
+        assert execute(database, "SELECT version_num FROM public.alembic_version") == [("c4e8b2a1f9d3",)]
+        assert not any(column["table"] == "user_onboarding" and column["column"] == "updated_at"
+                       for column in db_check.fingerprint(database)["schema"]["columns"])
+        result = runner(database)
+        assert result.returncode == 0, result.stderr
+        assert db_check.fingerprint(database) == before
+    finally:
+        execute(database, "ALTER TABLE public.user_onboarding ADD COLUMN IF NOT EXISTS "
+                          "updated_at timestamptz NOT NULL DEFAULT now()")
+        execute(database, f"UPDATE public.alembic_version SET version_num = '{db_check.HEAD}'")
+        execute(database, "COMMENT ON TABLE public.alembic_version IS 'autocoach:live-baseline-20261224'")

@@ -41,5 +41,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if op.get_bind().info.get("autocoach_live_baseline"):
+        raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     # Only drop plan_type — the other four are owned by 573f6db13c30.
     op.execute("ALTER TABLE users DROP COLUMN IF EXISTS plan_type")

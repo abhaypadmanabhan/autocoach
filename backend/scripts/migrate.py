@@ -3,6 +3,7 @@
 MIGRATION_LOCK_TIMEOUT and MIGRATION_STATEMENT_TIMEOUT accept PostgreSQL duration
 strings (defaults 5s and 60s). Zero (unlimited) timeouts are rejected.
 """
+import argparse
 import os
 from pathlib import Path
 import re
@@ -18,16 +19,20 @@ BACKEND = Path(__file__).resolve().parents[1]
 def production_target(url: str) -> tuple[str, str | None]:
     """Return the host and production match source, never a username or password."""
     target = make_url(url)
-    host = (target.host or "").lower()
-    username = (target.username or "").lower()
+    query = target.normalized_query
+    hosts = (*query.get("host", ()), target.host or "", os.environ.get("PGHOST", ""))
+    # A pasted password with an unescaped @ can be parsed as part of the host.
+    safe_hosts = [host.rsplit("@", 1)[-1].lower() for host in hosts]
+    host = next((host for host in safe_hosts if host), "localhost")
+    usernames = (target.username or "", *query.get("user", ()), os.environ.get("PGUSER", ""))
     identifiers = [line.strip().lower() for line in
                    (BACKEND / "production_hosts.txt").read_text().splitlines()
                    if line.strip() and not line.lstrip().startswith("#")]
-    # Supabase poolers share a host; their username identifies the project.
-    if any(identifier in username for identifier in identifiers):
-        return host, "username"
-    if any(identifier in host for identifier in identifiers):
-        return host, "host"
+    # Inspect libpq's alternate inputs too, even when one overrides another.
+    for source, values in (("username", usernames), ("host", safe_hosts),
+                           ("options", query.get("options", ()))):
+        if any(identifier in value.lower() for value in values for identifier in identifiers):
+            return host, source
     return host, None
 
 
@@ -38,10 +43,15 @@ def timeout(name, default):
     return value
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--predeploy", action="store_true",
+                        help="explicitly permit production migrations in Railway's production environment")
+    arguments = parser.parse_args(argv)
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     config.attributes["skip_unknown_revision"] = True
+    config.attributes["predeploy"] = arguments.predeploy
     config.attributes["migration_timeouts"] = {
         "lock_timeout": timeout("MIGRATION_LOCK_TIMEOUT", "5s"),
         "statement_timeout": timeout("MIGRATION_STATEMENT_TIMEOUT", "60s"),

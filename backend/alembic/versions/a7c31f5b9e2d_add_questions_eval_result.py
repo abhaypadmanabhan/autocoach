@@ -33,4 +33,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if op.get_bind().info.get("autocoach_live_baseline"):
+        raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     op.execute("ALTER TABLE questions DROP COLUMN IF EXISTS eval_result")

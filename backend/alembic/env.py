@@ -22,9 +22,10 @@ def guard_production() -> None:
     host, match = production_target(config.get_main_option("sqlalchemy.url"))
     command = getattr(getattr(config, "cmd_opts", None), "cmd", None)
     read_only = bool(command and command[0].__name__ in {"current", "history", "show"})
-    if (not read_only and os.environ.get("RAILWAY_ENVIRONMENT_NAME") != "production"
-            and match is not None):
-        suffix = " production project" if match == "username" else ""
+    deploy_step = (config.attributes.get("predeploy") is True
+                   and os.environ.get("RAILWAY_ENVIRONMENT_NAME") == "production")
+    if not read_only and not deploy_step and match is not None:
+        suffix = " production project" if match != "host" else ""
         print(f"{host}{suffix}", file=sys.stderr)
         raise SystemExit(1)
 
