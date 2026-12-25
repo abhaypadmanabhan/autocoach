@@ -1,11 +1,12 @@
 """Health endpoints — shallow (always 200) and deep (probes Qdrant + Postgres)."""
 
 import logging
+import os
 import time
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.core.qdrant import qdrant_client
+from app.core.qdrant import DEFAULT_COLLECTION_NAME, qdrant_client
 from app.core.supabase import supabase_admin
 
 logger = logging.getLogger(__name__)
@@ -15,10 +16,15 @@ DEEP_PROBE_TIMEOUT_S = 5.0
 
 
 def _probe_qdrant() -> tuple[str, float]:
-    """Return (status_str, latency_ms). status_str is 'ok' or 'error: ...'."""
+    """Return (status_str, latency_ms). status_str is 'ok' or 'error: ...'.
+
+    A reachable cluster without this environment's collection is an error:
+    every upload and search would fail."""
     t0 = time.perf_counter()
     try:
-        qdrant_client.get_collections()
+        names = {c.name for c in qdrant_client.get_collections().collections}
+        if DEFAULT_COLLECTION_NAME not in names:
+            raise LookupError(f"collection '{DEFAULT_COLLECTION_NAME}' does not exist")
         return "ok", (time.perf_counter() - t0) * 1000.0
     except Exception as e:
         latency = (time.perf_counter() - t0) * 1000.0
@@ -51,9 +57,13 @@ async def health_check(
 
     Deep (`/health?deep=true`): probes Qdrant + Postgres. Returns 503 if any
     check fails, with a `checks` map showing per-dep status and latency.
+
+    Both name the `commit` this process was built from (null outside Railway),
+    so a caller can wait for a deploy to go live.
     """
+    commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA") or None
     if not deep:
-        return {"status": "healthy", "service": "autocoach-api"}
+        return {"status": "healthy", "service": "autocoach-api", "commit": commit}
 
     qdrant_status, qdrant_ms = _probe_qdrant()
     pg_status, pg_ms = _probe_postgres()
@@ -65,6 +75,7 @@ async def health_check(
     return {
         "status": "healthy" if all_ok else "degraded",
         "service": "autocoach-api",
+        "commit": commit,
         "checks": {
             "qdrant": {"status": qdrant_status, "latency_ms": round(qdrant_ms, 1)},
             "postgres": {"status": pg_status, "latency_ms": round(pg_ms, 1)},

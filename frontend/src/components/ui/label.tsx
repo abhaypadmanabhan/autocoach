@@ -11,8 +11,7 @@ const labelVariants = cva(
   {
     variants: {
       variant: {
-        default: "text-[13px] font-medium text-[var(--fg-primary)]",
-        mono: "font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-tertiary)]",
+        default: "text-[14px] font-medium text-[var(--fg-secondary)]",
       },
     },
     defaultVariants: {

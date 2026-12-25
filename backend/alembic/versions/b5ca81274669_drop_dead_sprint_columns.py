@@ -21,6 +21,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # The new root already creates the complete live shape. Keep legacy replay intact.
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
+        return
     op.execute("DROP TABLE IF EXISTS daily_sprints")
     op.execute("ALTER TABLE quiz_sessions DROP COLUMN IF EXISTS score")
     op.execute("ALTER TABLE users DROP COLUMN IF EXISTS streak_count")
@@ -29,6 +32,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if getattr(op.get_bind(), "info", {}).get("autocoach_live_baseline"):
+        raise RuntimeError("The live baseline is retained; rollback by deploying the previous build")
     op.execute(
         "ALTER TABLE chunks ADD COLUMN IF NOT EXISTS page_number INTEGER"
     )

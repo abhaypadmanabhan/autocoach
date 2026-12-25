@@ -7,6 +7,7 @@ import { createBrowserClient } from "@/lib/supabase/client";
 import { apiFetch, ApiError } from "@/lib/api";
 import { analytics } from "@/lib/analytics";
 import type { Document } from "@/lib/types";
+import { storageFilename } from "@/lib/storageFilename.mjs";
 
 interface RegisterDocumentRequest {
   filename: string;
@@ -72,7 +73,7 @@ export function useUploadDocument() {
 
         // Generate unique file path: userId/uuid-filename
         const fileId = uuidv4();
-        const filePath = `${user.id}/${fileId}-${file.name}`;
+        const filePath = `${user.id}/${fileId}-${storageFilename(file.name)}`;
 
         // Stage 1: Upload to Supabase Storage
         setStage("uploading");

@@ -102,6 +102,7 @@ function Reveal({
 }) {
   return (
     <motion.div
+      data-reveal=""
       className={className}
       initial={{ opacity: 0, y: 16 }}
       whileInView={{ opacity: 1, y: 0 }}
@@ -115,21 +116,16 @@ function Reveal({
 
 function SectionShell({
   id,
-  kicker,
   children,
   className,
 }: {
   id?: string;
-  kicker: string;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <section id={id} className={cn("relative border-t border-[var(--line-subtle)]", className)}>
       <div className="mx-auto max-w-[1120px] px-4 sm:px-6 lg:px-8 py-16 sm:py-20 lg:py-24">
-        <Reveal>
-          <p className="kicker mb-8">{kicker}</p>
-        </Reveal>
         {children}
       </div>
     </section>
@@ -170,7 +166,7 @@ function Nav() {
             <a
               key={l.href}
               href={l.href}
-              className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-tertiary)] hover:text-[var(--fg-primary)] transition-colors"
+              className="text-[15px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
             >
               {l.label}
             </a>
@@ -179,7 +175,7 @@ function Nav() {
         <div className="flex items-center gap-3">
           <Link
             href="/login"
-            className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
+            className="text-[15px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
           >
             Sign in
           </Link>
@@ -204,7 +200,7 @@ function Nav() {
               key={l.href}
               href={l.href}
               onClick={() => setOpen(false)}
-              className="block border-b border-[var(--line-subtle)] px-4 py-3 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
+              className="block border-b border-[var(--line-subtle)] px-4 py-3 text-[15px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
             >
               {l.label}
             </a>
@@ -225,10 +221,7 @@ function Hero() {
       <div className="mx-auto max-w-[1120px] px-4 sm:px-6 lg:px-8 pt-16 sm:pt-24 lg:pt-28 pb-16 sm:pb-24">
         <div className="grid gap-12 lg:grid-cols-[1.1fr_1fr] lg:gap-16 items-center">
           <div>
-            <Reveal>
-              <p className="kicker mb-6">01 / AutoCoach</p>
-            </Reveal>
-            <Reveal delay={0.05}>
+            <div>
               <h1 className="font-display font-bold uppercase tracking-[-0.02em] leading-[0.98] text-[clamp(40px,7vw,84px)]">
                 Read it once.
                 <br />
@@ -236,16 +229,16 @@ function Hero() {
                 <br />
                 for good.
               </h1>
-            </Reveal>
-            <Reveal delay={0.1}>
+            </div>
+            <div>
               <p className="mt-6 max-w-[52ch] text-[16px] leading-[1.6] text-[var(--fg-secondary)]">
                 AutoCoach turns any PDF or slide deck into an adaptive quiz engine. It
                 extracts the concepts that matter, drills you where you&apos;re weak, and
                 schedules reviews before you forget — so studying compounds instead of
                 evaporating.
               </p>
-            </Reveal>
-            <Reveal delay={0.15}>
+            </div>
+            <div>
               <div className="mt-8 flex flex-wrap items-center gap-4">
                 <Button size="xl" asChild>
                   <Link href="/signup">
@@ -257,8 +250,8 @@ function Hero() {
                   <a href="#how">See how it works</a>
                 </Button>
               </div>
-            </Reveal>
-            <Reveal delay={0.2}>
+            </div>
+            <div>
               <p className="mt-8 font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-tertiary)]">
                 <span className="text-[var(--accent-text)]">●</span> PDF + PPTX
                 <span className="mx-2 text-[var(--fg-disabled)]">·</span>
@@ -268,11 +261,11 @@ function Hero() {
                 <span className="mx-2 text-[var(--fg-disabled)]">·</span>
                 No card decks to build
               </p>
-            </Reveal>
+            </div>
           </div>
 
           {/* Active quiz card vignette — the one hard-shadowed artifact */}
-          <Reveal delay={0.15}>
+          <div>
             <div className="border-2 border-[var(--ink)] bg-[var(--bg-base)] shadow-hard p-5 sm:p-6 max-w-[440px] lg:ml-auto">
               <p className="kicker">Q.04/10 — B-Trees</p>
               <p className="mt-3 text-[16px] font-medium leading-snug">
@@ -318,7 +311,7 @@ function Hero() {
                 </span>
               </div>
             </div>
-          </Reveal>
+          </div>
         </div>
       </div>
     </section>
@@ -331,7 +324,7 @@ function Hero() {
 
 function Problem() {
   return (
-    <SectionShell id="problem" kicker="02 / The problem">
+    <SectionShell id="problem">
       <div className="grid gap-10 lg:grid-cols-2 lg:gap-16 items-center">
         <div>
           <Reveal>
@@ -450,7 +443,7 @@ const STEPS = [
 
 function HowItWorks() {
   return (
-    <SectionShell id="how" kicker="03 / How it works">
+    <SectionShell id="how">
       <Reveal>
         <DisplayHeading className="max-w-[24ch]">
           From document to drill in three steps.
@@ -486,7 +479,6 @@ function HowItWorks() {
 
 const FEATURES = [
   {
-    n: "01",
     title: "Concept extraction, not flashcard busywork",
     body: "You never write a card. AutoCoach reads your document and identifies the concepts that actually carry the material, ranks them by importance, and tags the core ones. Every quiz question traces back to a concept, and every concept traces back to the passage it came from.",
     vignette: (
@@ -514,7 +506,6 @@ const FEATURES = [
     ),
   },
   {
-    n: "02",
     title: "An engine that adapts every single question",
     body: "The selector watches your mastery per concept and aims each new question at the gap — weighted toward what you miss, with a recency window so sessions never loop the same idea twice in a row. Free-text answers are graded by an LLM that explains exactly what was missing from your answer.",
     vignette: (
@@ -526,7 +517,6 @@ const FEATURES = [
     ),
   },
   {
-    n: "03",
     title: "A review queue that knows when you'll forget",
     body: "Every concept you've touched gets a review date based on how well you know it. Open AutoCoach and the day's due reviews are waiting — five minutes of targeted recall instead of an hour of re-reading. Miss one and it comes back sooner; nail it and the interval stretches.",
     vignette: (
@@ -547,7 +537,6 @@ const FEATURES = [
     ),
   },
   {
-    n: "04",
     title: "Keyboard-first sessions, progress you can see",
     body: "Answer with 1–4, submit with Enter, next question with Space — sessions move at the speed you think. XP, streaks, and per-concept mastery bars make the invisible work of remembering visible, and the dashboard shows exactly which chapters are solid and which are theater.",
     vignette: (
@@ -568,7 +557,7 @@ const FEATURES = [
 
 function Features() {
   return (
-    <SectionShell id="features" kicker="04 / Features">
+    <SectionShell id="features">
       <Reveal>
         <DisplayHeading className="max-w-[22ch]">
           Built for remembering, not for collecting documents.
@@ -576,7 +565,7 @@ function Features() {
       </Reveal>
       <div className="mt-12 divide-y divide-[var(--line-subtle)] border-t border-b border-[var(--line-subtle)]">
         {FEATURES.map((f, i) => (
-          <Reveal key={f.n}>
+          <Reveal key={f.title}>
             <div
               className={cn(
                 "grid gap-6 py-10 md:grid-cols-[1fr_300px] md:gap-12 items-start",
@@ -584,7 +573,6 @@ function Features() {
               )}
             >
               <div className={cn(i % 2 === 1 && "md:order-2")}>
-                <p className="kicker mb-3">{f.n} /</p>
                 <h3 className="font-display font-semibold uppercase tracking-[-0.01em] text-[20px] leading-tight max-w-[28ch]">
                   {f.title}
                 </h3>
@@ -621,7 +609,7 @@ const MASTERY_ROWS = [
 
 function Engine() {
   return (
-    <SectionShell id="engine" kicker="05 / The engine">
+    <SectionShell id="engine">
       <div className="grid gap-10 lg:grid-cols-2 lg:gap-16 items-center">
         <div>
           <Reveal>
@@ -704,7 +692,7 @@ function Pricing() {
   const isInView = useInView(priceRef, { once: true, margin: "-60px" });
 
   return (
-    <SectionShell id="pricing" kicker="06 / Pricing">
+    <SectionShell id="pricing">
       <Reveal>
         <DisplayHeading>Free to start. $8 when it sticks.</DisplayHeading>
       </Reveal>
@@ -817,7 +805,7 @@ const FAQS = [
 
 function Faq() {
   return (
-    <SectionShell id="faq" kicker="07 / FAQ">
+    <SectionShell id="faq">
       <div className="grid gap-10 lg:grid-cols-[1fr_1.4fr] lg:gap-16">
         <Reveal>
           <DisplayHeading>Questions, answered.</DisplayHeading>
@@ -856,7 +844,7 @@ function Faq() {
 
 function FinalCta() {
   return (
-    <SectionShell kicker="08 / Start">
+    <SectionShell>
       <div aria-hidden className="pointer-events-none absolute right-[4%] top-1/2 hidden -translate-y-1/2 opacity-[0.08] lg:block">
         <LogoGlyph size={320} />
       </div>
@@ -908,7 +896,7 @@ function Footer() {
               <a
                 key={l.href}
                 href={l.href}
-                className="font-mono text-[10.5px] uppercase tracking-[0.1em] text-[var(--fg-tertiary)] hover:text-[var(--fg-primary)] transition-colors"
+                className="text-[15px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
               >
                 {l.label}
               </a>

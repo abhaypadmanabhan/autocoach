@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import { Camera, Loader2, Trash2 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 
 import { createBrowserClient } from "@/lib/supabase/client";
+import { recoveryRedirectUrl } from "@/lib/passwordRecovery";
 import { analytics } from "@/lib/analytics";
 import { useAvatar } from "@/hooks/useAvatar";
 import { useToast } from "@/hooks/useToast";
@@ -29,6 +30,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
+const noopSubscribe = () => () => {};
+
 export default function SettingsPage() {
   const router = useRouter();
   const { showToast } = useToast();
@@ -38,7 +41,9 @@ export default function SettingsPage() {
   const [loadingUser, setLoadingUser] = useState(true);
   const [sendingReset, setSendingReset] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [analyticsEnabled, setAnalyticsEnabled] = useState(true);
+  const optedOut = useSyncExternalStore(noopSubscribe, analytics.hasOptedOut, () => false);
+  const [analyticsOverride, setAnalyticsOverride] = useState<boolean | null>(null);
+  const analyticsEnabled = analyticsOverride ?? !optedOut;
 
   const { avatarUrl, uploading, uploadAvatar, deleteAvatar } = useAvatar(
     user?.id ?? null,
@@ -50,10 +55,6 @@ export default function SettingsPage() {
       setUser(user);
       setLoadingUser(false);
     });
-  }, []);
-
-  useEffect(() => {
-    setAnalyticsEnabled(!analytics.hasOptedOut());
   }, []);
 
   const initials = (user?.email ?? "??").slice(0, 2).toUpperCase();
@@ -85,7 +86,7 @@ export default function SettingsPage() {
     try {
       const supabase = createBrowserClient();
       const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
-        redirectTo: `${window.location.origin}/settings`,
+        redirectTo: recoveryRedirectUrl(window.location.origin),
       });
       if (error) throw error;
       showToast("Reset email sent", "success");
@@ -102,7 +103,7 @@ export default function SettingsPage() {
     } else {
       analytics.optOut();
     }
-    setAnalyticsEnabled(enabled);
+    setAnalyticsOverride(enabled);
   };
 
   const onSignOut = async () => {
@@ -126,13 +127,12 @@ export default function SettingsPage() {
         ) : (
           <div className="space-y-10 mt-2">
             <header className="pb-2">
-              <p className="kicker">04 / SETTINGS</p>
-              <h1 className="mt-2 font-display uppercase tracking-[-0.02em] text-[24px] text-[var(--ink)]">
+              <h1 className="font-display uppercase tracking-[-0.02em] text-[24px] text-[var(--ink)]">
                 Settings
               </h1>
             </header>
 
-            <SettingsRow label="01 / Profile">
+            <SettingsRow label="Profile">
               <div className="flex items-start gap-5">
                 <div className="relative">
                   <button
@@ -177,7 +177,7 @@ export default function SettingsPage() {
                 </div>
                 <div className="flex-1 space-y-3">
                   <div className="space-y-1.5">
-                    <Label variant="mono">Email</Label>
+                    <Label>Email</Label>
                     <Input value={user?.email ?? ""} disabled readOnly />
                   </div>
                   {avatarUrl && (
@@ -194,7 +194,7 @@ export default function SettingsPage() {
               </div>
             </SettingsRow>
 
-            <SettingsRow label="02 / Security">
+            <SettingsRow label="Security">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-[14px] font-medium text-[var(--fg-primary)]">
@@ -221,7 +221,7 @@ export default function SettingsPage() {
               </div>
             </SettingsRow>
 
-            <SettingsRow label="03 / Subscription">
+            <SettingsRow label="Subscription">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
@@ -242,10 +242,10 @@ export default function SettingsPage() {
               </div>
             </SettingsRow>
 
-            <SettingsRow label="04 / Privacy">
+            <SettingsRow label="Privacy">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <Label variant="mono">Analytics</Label>
+                  <Label>Analytics</Label>
                   <p className="text-[13px] text-[var(--fg-secondary)] mt-0.5">
                     Share anonymous usage events to help improve AutoCoach. No
                     document content or personal data is included.

@@ -6,6 +6,7 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  CircleDashed,
   Loader2,
   XCircle,
 } from "lucide-react";
@@ -21,6 +22,9 @@ import { createBrowserClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/api";
 import { analytics } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
+import { resolveCorrectOptionIndex } from "@/lib/correctOption";
+import { shouldRedirectCompletedSession } from "@/lib/sessionRedirect";
+import { shouldShowSessionLoadError } from "@/lib/sessionLoadError";
 import {
   LEARNING_TIP_ROTATION_MS,
   LEARNING_TIPS,
@@ -35,7 +39,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ProgressHairline } from "@/components/primitives-acx/ProgressHairline";
 import { Kbd } from "@/components/primitives-acx/Kbd";
-import { WhyInset } from "@/components/primitives-acx/WhyInset";
+import { Explanation } from "@/components/primitives-acx/WhyInset";
 import { KeyboardHints } from "@/components/primitives-acx/KeyboardHints";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"] as const;
@@ -61,7 +65,7 @@ function SessionContent() {
     refetch: refetchSession,
   } = useSession(sessionId);
   const {
-    question,
+    question: currentQuestion,
     loading: questionLoading,
     error: questionError,
     refetch: refetchQuestion,
@@ -73,13 +77,21 @@ function SessionContent() {
 
   const [answer, setAnswer] = useState("");
   const [showFeedback, setShowFeedback] = useState(false);
+  const [feedbackQuestion, setFeedbackQuestion] = useState<CurrentQuestion | null>(null);
+  // SWR may publish a new question before refetch resolves. Keep the answered
+  // question paired with its feedback until the transition is committed.
+  const question = showFeedback ? feedbackQuestion : currentQuestion;
   const [lastResult, setLastResult] = useState<AnswerResult | null>(null);
+  // Free-text partial credit: graded "not correct" but some points landed.
+  const partlyRight = lastResult?.is_correct === false && lastResult.score === 1;
   const [isComplete, setIsComplete] = useState(false);
   const [inputMethod, setInputMethod] = useState<"click" | "typed" | "voice">(
     "typed",
   );
   const [nextError, setNextError] = useState<string | null>(null);
+  const [loadingNext, setLoadingNext] = useState(false);
   const startedTrackedRef = useRef(false);
+  const answeredThisVisitRef = useRef<string | null>(null);
 
   // Timer — init from sessionStorage to handle page refresh mid-session
   const [remaining, setRemaining] = useState<number | null>(() => {
@@ -150,9 +162,12 @@ function SessionContent() {
     }
   }, [timeUp, sessionId, router]);
 
-  // Already complete → redirect
+  // Redirect completed visits, but let an answer submitted here keep its feedback.
   useEffect(() => {
-    if (session?.status === "completed" && sessionId) {
+    if (
+      shouldRedirectCompletedSession(session?.status, answeredThisVisitRef.current, sessionId) &&
+      sessionId
+    ) {
       router.replace(`/results?session_id=${sessionId}`);
     }
   }, [session?.status, sessionId, router]);
@@ -173,28 +188,28 @@ function SessionContent() {
     if (!question || !answer.trim() || timeUp || submitting) return;
     try {
       const trimmed = answer.trim();
+      // Session revalidation can mark it completed before submitAnswer returns.
+      answeredThisVisitRef.current = sessionId;
       const result = await submitAnswer(question.question_id, trimmed, inputMethod);
+      setFeedbackQuestion(question);
       setLastResult(result.result);
       setIsComplete(result.session_complete);
       setShowFeedback(true);
     } catch {
+      answeredThisVisitRef.current = null;
       // surfaced via submitError
     }
-  }, [answer, inputMethod, question, submitAnswer, submitting, timeUp]);
+  }, [answer, inputMethod, question, sessionId, submitAnswer, submitting, timeUp]);
 
   const handleNext = useCallback(async () => {
-    setShowFeedback(false);
-    setAnswer("");
-    setLastResult(null);
-    setInputMethod("typed");
+    if (!sessionId || loadingNext) return;
     setNextError(null);
-
-    if (!sessionId) return;
     if (isComplete) {
       router.push(`/results?session_id=${sessionId}`);
       return;
     }
 
+    setLoadingNext(true);
     try {
       const result = await pollUntilReady({ waitMs: 5000, maxAttempts: 4 });
       if (result.status === "ended") {
@@ -203,15 +218,37 @@ function SessionContent() {
         return;
       }
       if (result.status === "failed") {
-        setNextError(result.message ?? "Couldn't load next question.");
-        return;
+        throw new Error(result.message ?? "Couldn't load next question.");
       }
-      await refetchQuestion();
+      const nextQuestion = await refetchQuestion();
+      // A failed SWR revalidation can resolve with the cached question.
+      if (!nextQuestion || nextQuestion.question_id === question?.question_id) {
+        throw new Error("Couldn't load the next question. Try again.");
+      }
+      setShowFeedback(false);
+      setAnswer("");
+      setLastResult(null);
+      setInputMethod("typed");
+      setFeedbackQuestion(null);
       await refetchSession();
-    } catch (err) {
-      setNextError(err instanceof Error ? err.message : "Failed to fetch next question");
+    } catch {
+      // Grading may have completed the session while /next was failing.
+      try {
+        const s = await refetchSession();
+        if (s?.status === "completed") {
+          router.push(`/results?session_id=${sessionId}`);
+          return;
+        }
+      } catch {
+        // Keep the original error visible even if session refresh also fails.
+      }
+      setNextError("Couldn't load the next question. Try again.");
+    } finally {
+      setLoadingNext(false);
     }
-  }, [isComplete, pollUntilReady, refetchQuestion, refetchSession, router, sessionId]);
+  }, [isComplete, loadingNext, pollUntilReady, refetchQuestion, refetchSession, router, sessionId, question]);
+
+  const answerLocked = showFeedback || submitting || timeUp;
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -224,7 +261,7 @@ function SessionContent() {
       if (e.key === "Enter" && !e.shiftKey) {
         if (showFeedback) {
           e.preventDefault();
-          handleNext();
+          if (!loadingNext && !e.repeat) handleNext();
           return;
         }
         if (!isTextarea && answer.trim()) {
@@ -244,7 +281,7 @@ function SessionContent() {
         question?.options &&
         question.options.length > 0 &&
         !isTextarea &&
-        !showFeedback
+        !answerLocked
       ) {
         const upper = e.key.toUpperCase();
         const letterIdx = LETTERS.indexOf(upper as (typeof LETTERS)[number]);
@@ -264,7 +301,7 @@ function SessionContent() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [answer, handleNext, handleSubmit, question, showFeedback]);
+  }, [answer, answerLocked, handleNext, handleSubmit, loadingNext, question, showFeedback]);
 
   const progress = session
     ? (session.answered_questions / session.total_questions) * 100
@@ -323,8 +360,8 @@ function SessionContent() {
           )}
         >
           {sessionLoading || questionLoading ? (
-            <QuizLoadingTips kicker={isReview ? "01 / SMART REVIEW" : undefined} />
-          ) : sessionError || questionError ? (
+            <QuizLoadingTips kicker={isReview ? "Smart review" : undefined} />
+          ) : shouldShowSessionLoadError({ showFeedback, session, sessionError, question, questionError }) ? (
             <ErrorState
               message={sessionError ?? questionError ?? "Failed to load session"}
               onRetry={() => {
@@ -353,7 +390,7 @@ function SessionContent() {
                   showFeedback={showFeedback}
                   correctAnswer={lastResult?.correct_answer}
                   isCorrect={lastResult?.is_correct}
-                  disabled={showFeedback || submitting || timeUp}
+                  disabled={answerLocked}
                 />
 
                 {!showFeedback && (
@@ -415,12 +452,16 @@ function SessionContent() {
                           "p-4 border",
                           lastResult.is_correct
                             ? "border-[var(--accent)]"
-                            : "border-[var(--danger)]",
+                            : partlyRight
+                              ? "border-[var(--ink)]"
+                              : "border-[var(--danger)]",
                         )}
                       >
                         <div className="flex items-center gap-2">
                           {lastResult.is_correct ? (
                             <CheckCircle2 className="h-4 w-4 text-[var(--accent-text)]" />
+                          ) : partlyRight ? (
+                            <CircleDashed className="h-4 w-4 text-[var(--fg-primary)]" />
                           ) : (
                             <XCircle className="h-4 w-4 text-[var(--danger)]" />
                           )}
@@ -429,10 +470,16 @@ function SessionContent() {
                               "font-mono text-[11px] uppercase tracking-[0.08em]",
                               lastResult.is_correct
                                 ? "text-[var(--accent-text)]"
-                                : "text-[var(--danger)]",
+                                : partlyRight
+                                  ? "text-[var(--fg-primary)]"
+                                  : "text-[var(--danger)]",
                             )}
                           >
-                            {lastResult.is_correct ? "Correct" : "Incorrect"}
+                            {lastResult.is_correct
+                              ? "Correct"
+                              : partlyRight
+                                ? "Partly right"
+                                : "Incorrect"}
                           </span>
                           {lastResult.xp_awarded != null && lastResult.xp_awarded !== 0 && (
                             <span className="ml-auto font-mono text-[11px] tabular-nums text-[var(--fg-secondary)]">
@@ -447,7 +494,13 @@ function SessionContent() {
                           <span className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-[var(--fg-tertiary)]">
                             You said
                           </span>
-                          <p className="text-[14px] text-[var(--fg-secondary)] line-through decoration-[var(--line-default)]">
+                          <p
+                            className={cn(
+                              "text-[14px] text-[var(--fg-secondary)]",
+                              // A partly right answer is not struck out.
+                              !partlyRight && "line-through decoration-[var(--line-default)]",
+                            )}
+                          >
                             {answer || "—"}
                           </p>
                         </div>
@@ -464,18 +517,31 @@ function SessionContent() {
                         </div>
                       )}
 
+                      {partlyRight && lastResult.hint && (
+                        <div className="space-y-1.5 border border-[var(--line-default)] p-4">
+                          {lastResult.points_hit && lastResult.points_hit.length > 0 && (
+                            <p className="text-[14px] text-[var(--fg-secondary)]">
+                              You covered: {lastResult.points_hit.join("; ")}
+                            </p>
+                          )}
+                          <p className="text-[15px] font-medium text-[var(--fg-primary)]">
+                            {lastResult.hint}
+                          </p>
+                        </div>
+                      )}
+
                       {lastResult.explanation && (
-                        <WhyInset>{lastResult.explanation}</WhyInset>
+                        <Explanation text={lastResult.explanation} />
                       )}
                     </>
                   )}
 
                   {nextError && (
-                    <p className="text-[12px] text-[var(--danger)]">{nextError}</p>
+                    <p role="alert" className="text-[12px] text-[var(--danger)]">{nextError}</p>
                   )}
 
-                  <Button onClick={handleNext} block size="lg">
-                    {isComplete ? "View results" : "Next question"}
+                  <Button onClick={handleNext} disabled={loadingNext} block size="lg">
+                    {loadingNext ? "Loading" : isComplete ? "View results" : "Next question"}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </Button>
                 </aside>
@@ -537,6 +603,7 @@ function QuestionView({
 }) {
   const isMcq = (question.options?.length ?? 0) > 0;
   const isFreeText = question.question_type === "text_free";
+  const correctIndex = resolveCorrectOptionIndex(question.options ?? [], correctAnswer);
 
   return (
     <div className="space-y-6">
@@ -558,14 +625,14 @@ function QuestionView({
           {question.options.map((opt, i) => {
             const letter = LETTERS[i] ?? String(i + 1);
             const selected = answer === opt;
-            const correct = showFeedback && correctAnswer === opt;
+            const correct = showFeedback && correctIndex === i;
             // Pending verdict (null) must not paint the selection as wrong.
             const wrong = showFeedback && selected && isCorrect === false;
             return (
               <button
                 key={i}
                 type="button"
-                disabled={disabled && !showFeedback}
+                disabled={disabled}
                 onClick={() => setAnswer(opt, "click")}
                 className={cn(
                   "group relative w-full flex items-start gap-3 text-left p-3.5 border bg-[var(--bg-base)]",
@@ -576,6 +643,7 @@ function QuestionView({
                   !showFeedback && selected && "border-2 border-[var(--ink)]",
                   correct && "border-2 border-[var(--accent)]",
                   wrong && "border-2 border-[var(--danger)]",
+                  showFeedback && "cursor-default",
                   disabled && !showFeedback && "opacity-60 cursor-not-allowed",
                 )}
               >
@@ -638,7 +706,7 @@ function QuestionView({
               <button
                 key={opt}
                 type="button"
-                disabled={disabled && !showFeedback}
+                disabled={disabled}
                 onClick={() => setAnswer(opt, "click")}
                 className={cn(
                   "relative p-4 border bg-[var(--bg-base)] transition-[border-color,background-color] duration-[180ms]",
@@ -646,6 +714,7 @@ function QuestionView({
                   !showFeedback && selected && "border-2 border-[var(--ink)] text-[var(--ink)]",
                   correct && "border-2 border-[var(--accent)] text-[var(--accent-text)]",
                   wrong && "border-2 border-[var(--danger)] text-[var(--danger)]",
+                  showFeedback && "cursor-default",
                 )}
               >
                 {!showFeedback && selected && (
@@ -682,7 +751,7 @@ function questionTypeLabel(t: QuestionType) {
   }
 }
 
-function QuizLoadingTips({ kicker = "01 / QUIZ LAUNCH" }: { kicker?: string }) {
+function QuizLoadingTips({ kicker = "Quiz launch" }: { kicker?: string }) {
   const [tipIndex, setTipIndex] = useState(0);
   const tip = getRotatingTip(LEARNING_TIPS, tipIndex) ?? LEARNING_TIPS[0];
 

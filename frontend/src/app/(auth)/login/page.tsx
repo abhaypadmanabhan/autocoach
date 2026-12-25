@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { SocialButtons } from "@/components/auth/SocialButtons";
+import { FORGOT_PASSWORD_PATH } from "@/lib/passwordRecovery";
 import { analytics } from "@/lib/analytics";
 
 export default function LoginPage() {
@@ -84,7 +85,7 @@ export default function LoginPage() {
 
       <div className="relative my-6">
         <Separator />
-        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-3 bg-[var(--bg-base)] font-mono text-[10.5px] uppercase tracking-[0.12em] text-[var(--fg-tertiary)]">
+        <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-3 bg-[var(--bg-base)] text-[14px] text-[var(--fg-secondary)]">
           or with email
         </span>
       </div>
@@ -101,7 +102,7 @@ export default function LoginPage() {
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
         <div className="space-y-1.5">
-          <Label htmlFor="email" variant="mono">
+          <Label htmlFor="email">
             Email
           </Label>
           <Input
@@ -112,7 +113,7 @@ export default function LoginPage() {
             placeholder="you@example.com"
             {...register("email")}
             aria-invalid={!!errors.email}
-            className="h-8 text-[12px] font-mono"
+            className="text-[12px] font-mono"
           />
           {errors.email && (
             <p className="text-[12px] text-[var(--danger)] flex items-center gap-1.5">
@@ -124,11 +125,11 @@ export default function LoginPage() {
 
         <div className="space-y-1.5">
           <div className="flex items-baseline justify-between">
-            <Label htmlFor="password" variant="mono">
+            <Label htmlFor="password">
               Password
             </Label>
             <Link
-              href="#"
+              href={FORGOT_PASSWORD_PATH}
               className="text-[11px] text-[var(--accent-text)] hover:text-[var(--ink)] transition-colors"
             >
               Forgot?
@@ -142,7 +143,7 @@ export default function LoginPage() {
               placeholder="••••••••"
               {...register("password")}
               aria-invalid={!!errors.password}
-              className="h-8 text-[12px] font-mono pr-8"
+              className="text-[12px] font-mono pr-8"
             />
             <button
               type="button"

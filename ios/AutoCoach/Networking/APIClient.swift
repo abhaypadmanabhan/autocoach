@@ -18,14 +18,14 @@ actor APIClient {
     private let baseURL: URL
     private let session: URLSession
 
-    init(supabase: SupabaseClient, baseURL: URL) {
+    init(supabase: SupabaseClient, baseURL: URL, session: URLSession? = nil) {
         self.supabase = supabase
         self.baseURL = baseURL
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 20
         config.waitsForConnectivity = true
-        self.session = URLSession(configuration: config)
+        self.session = session ?? URLSession(configuration: config)
     }
 
     // MARK: - Typed helpers

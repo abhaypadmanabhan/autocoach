@@ -7,7 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 AutoCoach is an AI-powered tutoring app that turns documents (PDF, PPTX) into interactive adaptive quizzes via RAG.
 
 **Tech Stack:**
-- Frontend: Next.js 16 (App Router), React 19, TypeScript, TailwindCSS 4, SWR
+- iOS app (SwiftUI, in `/ios`, generated from `ios/project.yml` with XcodeGen): the main client. Bundle ID `com.padzy.autocoach`; Debug builds use `com.padzy.autocoach.dev` so they install beside the Release app.
+- Web frontend: Next.js 16 (App Router), React 19, TypeScript, TailwindCSS 4, SWR
 - Backend: FastAPI, Python 3.11.9
 - DBs: Supabase (Postgres + Auth + Storage), Qdrant Cloud (vectors)
 - LLMs: primary = OpenRouter (`OPENROUTER_MODEL`, default `deepseek/deepseek-v4.1-flash`) when `OPENROUTER_API_KEY` is set, else Kimi K2.6 direct (Moonshot); OpenAI GPT-4o-mini fallback
@@ -15,9 +16,9 @@ AutoCoach is an AI-powered tutoring app that turns documents (PDF, PPTX) into in
 - Observability: Langfuse v4. Migrated to Langfuse Cloud free tier on 2026-07-01 (Issue #16). Tracing is fully enabled and instrumented via 6 `@observe()` decorators. Configured on Railway with production environment settings and locally for development.
 
 **Hosting:**
-- Frontend: Vercel (`https://autocoach-rho.vercel.app`)
+- Web frontend: Vercel (`https://autocoach-rho.vercel.app`)
 - Backend: Railway (`https://autocoach-production.up.railway.app`). Self-hosted Langfuse stack that was co-located here was torn down 2026-05-19.
-- Migration head: `02968ade0f8e`
+- Migration head: `a1c7f4d2e8b9`
 
 ## Commands
 
@@ -33,8 +34,9 @@ npx tsc --noEmit # Type check
 ```bash
 source venv/bin/activate
 uvicorn app.main:app --reload  # Dev server at localhost:8000, docs at /docs
-alembic upgrade head           # Run migrations (uses local DATABASE_URL)
-pytest                         # Run tests (65 passed as of 2026-05-14; history in tasks/bugs.md)
+python scripts/migrate.py      # Run migrations with lock/statement timeouts. Reads SUPABASE_POOLER_URL (else DATABASE_URL)
+                               # from the shell, never from .env, and refuses a production database.
+pytest                         # Run tests (history in tasks/bugs.md)
 ```
 
 ## Architecture
@@ -44,18 +46,25 @@ pytest                         # Run tests (65 passed as of 2026-05-14; history 
 Client upload → Supabase Storage → Backend register → Text extract (PDF/PPTX) → Chunk → OpenAI embeddings → Qdrant upsert
 ```
 Document status: `pending` → `processing` → `ready` (or `failed`).
-On ingestion, also: AI-generated title + concept extraction (top 20 chunks via Kimi).
+Extraction is per page (PDF) or per slide (PPTX: title, body, table rows as `header: value`, speaker notes); chunks never cross a page or slide and carry `metadata.page` / `metadata.slide` (1-based) in Postgres and the Qdrant payload. Documents ingested before 2026-11-23 have empty metadata and get no citation. Up to 2,500 chunks; truncation is logged as `ingestion.truncated {json}`. Vectors are upserted in batches of 64.
+On ingestion, also: AI-generated title + concept extraction over the whole document in one call when it fits ~300K tokens (else 10 evenly spaced windows); each concept's evidence chunks are stored in `concepts.chunk_ids`.
 
 ### Adaptive Quiz Flow (latency-split)
 1. `POST /quiz/sessions/` — creates session + first question (synchronous LLM call).
 2. `POST /quiz/sessions/{id}/answer` — fast write (~250ms p50). MCQ/T-F evaluated inline; `text_free` evaluated via LLM (still inline, see Followup #2).
 3. `GET /quiz/sessions/{id}/next` — long-polls for the *next* question, generated in background (FSM: `pending → generating → ready → answered`, 30s stale-TTL self-heals).
-4. Question selection: mastery-weighted concept selector with `RECENT_ASK_WINDOW=3` dedup (PR #10) — excludes any concept asked in the last 3 answered Qs. Two-level fallback for tiny core pools.
+4. Each question is written from passages chosen by `retrieval.retrieve_for_concept` (Qdrant dense + in-process BM25, RRF, neighbours) and checked before delivery (`quiz_generator._verified_question`): structural checks, a `source_quote` that must appear word for word in the passages, and a blind solver (`QUIZ_VERIFIER_MODEL`, default `openai/gpt-6-luna`) that must reach the key. Failure → regenerate once → true/false fallback → no question. Q1 skips the solver call unless `QUIZ_VERIFY_FIRST_QUESTION=true`. The explanation ends with `\n\nSource: Page n` / `Source: Slide n` when known; the web app splits that suffix off (`frontend/src/lib/explanation.ts`). `source_quote` and `context_chunks` are never stored or returned.
+5. Free-text grading (`answer_evaluator.evaluate_free_text`) retrieves source passages, scores 0-2 against a rubric and returns one hint at score 1. `is_correct` = score 2; `score`, `hint`, `points_hit` are optional fields on `AnswerResult` and live in `questions.eval_result`.
+6. Question selection: mastery-weighted concept selector with `RECENT_ASK_WINDOW=3` dedup (PR #10) — excludes any concept asked in the last 3 answered Qs. Two-level fallback for tiny core pools.
 
 ### LLM Layer (`backend/app/services/llm.py`)
 - `call_kimi` (historical name) picks its backend in `_primary_llm()`: OpenRouter if `OPENROUTER_API_KEY` is set (model from `OPENROUTER_MODEL`), else Kimi direct via the `KIMI_MODEL` constant. Unset the OpenRouter key to revert.
 - Reasoning is suppressed per backend: Kimi direct sends `extra_body={"thinking": {"type": "disabled"}}`, OpenRouter sends `{"reasoning": {"enabled": false}}` (models that force reasoning, e.g. `z-ai/glm-5.3-flash`, reject this with a 400).
 - `response.model` echo-check warns on silent provider downgrade.
+- Every OpenRouter request carries a provider price ceiling (`OPENROUTER_MAX_PRICE_PROMPT` / `_COMPLETION`, USD per million tokens, default 0.15 / 0.60): OpenRouter will not route above it.
+- `call_kimi` takes optional `model`, `temperature`, `response_format`, `max_tokens`.
+- Every OpenRouter request also sends `zdr: true` and `data_collection: "deny"`, so only hosts that keep and train on nothing are used. The OpenRouter account must also be set to "ZDR only".
+- Spend guard for evals and local runs: with `LLM_SPEND_LEDGER_PATH` set, every call is appended to that JSONL and refused once `LLM_SPEND_CAP_USD` is reached. Unset in production. At the cap `SpendCapReached` ends the request (HTTP 503 `{"error": "spend_cap_reached"}`); nothing falls back to another model.
 - Free-text answer eval cascade: `call_kimi → call_openai` fallback.
 
 ### Auth Pattern
@@ -76,7 +85,7 @@ On ingestion, also: AI-generated title + concept extraction (top 20 chunks via K
 - **Qdrant keep-alive** (PR #12): `qdrant_keepalive_loop` pings every `QDRANT_KEEPALIVE_INTERVAL_S` (default 300s) to prevent Cloud cluster suspension. Wrapped in `asyncio.to_thread`. Set env to `0` to disable. Per-replica + per-process (idempotent).
 
 ### Health Check
-- `GET /health` — static 200 (cheap, used by Railway liveness probe).
+- `GET /health` — static 200 (cheap, used by Railway liveness probe). Both forms carry `commit` (`RAILWAY_GIT_COMMIT_SHA`, null off Railway); the CI smoke waits on it.
 - `GET /health?deep=true` (PR #11) — actively probes Qdrant + Postgres, returns 503 with per-dep `checks` map on degraded.
 
 ## Key Directories
@@ -163,9 +172,17 @@ Optional:
 LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_HOST, LANGFUSE_ENVIRONMENT   # fully configured on Railway (production) and locally (development).
 QDRANT_KEEPALIVE_INTERVAL_S=300         # 0 disables
 GENERATION_STALE_TTL_SECONDS=30         # FSM self-heal threshold
+QUIZ_VERIFIER_MODEL=openai/gpt-6-luna   # blind solver for question verification
+QUIZ_VERIFY_FIRST_QUESTION=false        # true adds the solver call to the synchronous Q1
+OPENROUTER_MAX_PRICE_PROMPT=0.15        # provider price ceiling, USD per million tokens
+OPENROUTER_MAX_PRICE_COMPLETION=0.60
+LLM_SPEND_LEDGER_PATH=, LLM_SPEND_CAP_USD=   # eval/local spend guard; leave unset in prod
 NEXT_QUESTION_MAX_WAIT_MS=10000         # long-poll cap
 FRONTEND_ORIGINS=...                    # comma-separated CORS allowlist
-ENVIRONMENT=development|production
+ENVIRONMENT=development|staging|production   # staging refuses to start with QDRANT_COLLECTION=documents
+QDRANT_COLLECTION=documents             # vector collection; production uses the default, staging its own
+REVIEW_SESSIONS_DAILY_LIMIT=5           # review sessions per user per UTC day
+MIGRATION_LOCK_TIMEOUT=5s, MIGRATION_STATEMENT_TIMEOUT=60s   # scripts/migrate.py
 ```
 
 Frontend needs `NEXT_PUBLIC_BACKEND_URL` and Supabase publishable keys.
@@ -173,19 +190,29 @@ Frontend needs `NEXT_PUBLIC_BACKEND_URL` and Supabase publishable keys.
 ## Critical Gotchas (read before touching anything)
 
 - **`vercel.json` has NO `ignoreCommand`** — DO NOT add one. Previous attempt silently skipped every deploy for weeks.
-- **`railway.toml` startCommand auto-runs alembic on every deploy.** CWD is `backend/` (per nixpacks Python inference). DO NOT add `cd backend &&`.
+- **Migrations run in Railway's pre-deploy step** (`python scripts/migrate.py --predeploy`), not at app start. If the step fails the deploy stops and the previous build keeps serving. The start command is uvicorn only. CWD is `backend/` (per nixpacks Python inference). DO NOT add `cd backend &&`. Railway stops reading `railway.toml` for existing services on 2027-01-01 (docs.railway.com/config-as-code/reference): the same two commands must be set in each service's settings.
+- **Only the deploy step may migrate production.** `backend/alembic/env.py` refuses any write to a database named in `backend/production_hosts.txt` unless it was started by `migrate.py --predeploy` on Railway's production environment. `railway run alembic upgrade head` on a laptop is refused; `railway run alembic current` (read-only) still works. Never type `railway run python scripts/migrate.py --predeploy`: that is the one command that still gets through.
+- **The migration chain starts at `000000000001` (the live shape) and its head stays `a1c7f4d2e8b9`.** A database built from empty is marked and skips the 16 older revisions, which also refuse to downgrade there. New migrations go after the head and carry no such guard. `scripts/verify db-empty` proves an empty database builds to the live shape (`backend/alembic/schema/`).
 - **Alembic uses `SUPABASE_POOLER_URL`** (Session pooler, port 5432, IPv4) NOT `DATABASE_URL` (direct host, IPv6, unreachable from Railway egress). Fallback chain in `backend/alembic/env.py`.
 - **CSP set in `frontend/next.config.ts` only.** Allows: Railway backend, Supabase, PostHog (`us.i.posthog.com`, `us-assets.i.posthog.com`). Do not add `app.posthog.com`.
 - **Migration `6e3be108bedc` drops the stale Supabase CHECK** (`DROP CONSTRAINT IF EXISTS questions_question_type_check`, lines 28-31) before backfilling the enum — idempotent, safe on fresh + already-migrated DBs. (Previously flagged here as missing this; verified present 2026-06-27, gotcha was stale.)
 - **`render_kind`/`render_payload` columns** exist but unused until Phase 2 (Mermaid + Plotly).
 - **Service-role client bypasses RLS** — every backend query MUST `.eq("user_id", str(user_id))`. Audit any new route.
-- **In-memory rate limiter (`core/rate_limit.py`) is per-worker** — multi-replica deploys multiply the effective limit. Daily quotas (Postgres-backed) are the real gate.
+- **In-memory rate limiter (`core/rate_limit.py`) is per-worker** — multi-replica deploys multiply the effective limit. Daily quotas (Postgres-backed) are the real gate: a quiz start is counted before question 1 is generated and given back if the start fails; review sessions have their own daily cap. Both refuse with HTTP 429 before any model, embedding or vector call.
 - **Frontend design system is "Quiet Brutalism" (Padzy OS), light-only** — warm cream `#F9F1E6` ground, ink `#171717`, single emerald accent `#109462`, error `#C2402A`. Fonts: Space Grotesk (display) / Inter (body) / Space Mono (all data) via `next/font/google`. ALL radii are 0 (zeroed in `globals.css` `@theme`). Hard offset shadow (`.shadow-hard`, 4px ink, zero blur) is reserved for primary CTA buttons + the active quiz card ONLY. No blurred shadows, gradients, `backdrop-blur`, pills, or dark mode (next-themes removed). Any future `shadcn add` pulls rounded/shadowed defaults — audit and brutalize before committing. Status = `StatusMark` (form carries state, colour only on failure). **Numbered mono kickers (`01 / DASHBOARD`) are BANNED** — overruled 2026-07-27 as AI slop; use a real title in the display face, or nothing. **Mono is for data only** (counts, percentages, timers, IDs) — labels, buttons and body copy are Inter, sentence case, never forced uppercase. Progress bars are 8pt, not hairlines. The house UI-UX vault (`~/Documents/Obsidian Vault/UI-UX`, `AI Design Tells.md`) outranks this design system wherever they conflict.
+
+## Evals
+
+- `backend/evals/quiz_quality.py` — question-quality eval (validity, evidence-hit, closed-book guess rate, completion, latency, cost per quiz) with `--replay`, `--gate` and `--rejudge`; see `backend/evals/README.md`.
+- `backend/evals/grading_cases.py` — 20 labelled free-text grading cases, `--baseline` for the old grader.
+- `backend/evals/concept_coverage.py` — share of a document's deciles that hold concept evidence.
+- Frontend unit tests: `cd frontend && npm test` (Node's built-in runner, no dependency).
 
 ## Specs
 
 - `docs/specs/kimi-k2.6-migration.md` — K2.5 → K2.6 model bump
-- `docs/HANDOFF.md` — engineering handoff, "Phase 1.7 — Where We Are Right Now" is the canonical session-start read
+- `docs/FEATURES.md` — current feature map (how to reach each feature, expected result, key files, verify command); the session-start read
+- `docs/HANDOFF.md` — historical engineering handoff from 2026-05-10 (Phase 1.7); kept for history, not current state
 - `tasks/bugs.md` — test-failure tickets, all resolved 2026-05-14 (65 passed). NOTE: gitignored, absent in fresh clones
 - `tasks/lessons.md` — captured corrections (per global instructions)
 
@@ -206,14 +233,19 @@ Next:
 
 ## Active Branches
 
+- `dev` — integration branch; PRs merge here
 - `main` — production
-- `feat/ios-mobile-app` — full iOS mobile app (worktree at `.worktrees/feat-ios-mobile-app/mobile/`, Expo SDK 55, NativeWind v4 + TailwindCSS v3)
+- The native iOS app lives in `ios/` on `dev`. The older Expo app in `mobile/` (`feat/ios-mobile-app`) is not the current iOS client.
+
+## Staging
+
+A second Supabase project, its own Qdrant collection and a Railway backend that follows `dev`; web previews and laptops point at it. Addresses, the smoke (`scripts/verify stage-smoke`), the laptop check (`scripts/verify env`, must report no production host) and how to read failures: `docs/release/staging.md`.
 
 ## How To Verify Prod Is Healthy (5-min check)
 
 1. `curl https://autocoach-production.up.railway.app/health` → 200
 2. `curl 'https://autocoach-production.up.railway.app/health?deep=true'` → 200 with `checks: {qdrant: ok, postgres: ok}`
-3. `railway run alembic current` → `02968ade0f8e`
+3. `railway run alembic current` → `a1c7f4d2e8b9`
 4. Open https://autocoach-rho.vercel.app/ in incognito → no console errors, login works
 5. Upload small PDF → wait ready → Start Quiz → answer 2 questions (Langfuse trace check N/A until Cloud migration — see `tasks/todo.md`)
 

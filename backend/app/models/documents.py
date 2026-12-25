@@ -12,6 +12,7 @@ class DocumentResponse(BaseModel):
     file_type: str
     file_size: int
     status: str
+    error_message: str | None = None
     ai_title: str | None = None
     session_id: str | None = None
     concept_count: int | None = None

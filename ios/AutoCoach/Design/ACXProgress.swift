@@ -7,11 +7,11 @@ import SwiftUI
 
 // MARK: - ProgressHairline
 
-/// 2pt bar, accent fill on a surface track, zero radius.
+/// 8pt bar, accent fill on a surface track, zero radius.
 ///
 /// Determinate takes a 0…1 `value`. Indeterminate sweeps a short segment and is
-/// gated on Reduce Motion — when the user has asked for less motion the bar
-/// holds still at a third-width rather than animating forever.
+/// replaced under Reduce Motion with a full-width muted bar, so a still segment
+/// cannot be mistaken for a measured percentage.
 struct ProgressHairline: View {
     /// `nil` == indeterminate.
     var value: Double?
@@ -36,18 +36,19 @@ struct ProgressHairline: View {
                     Rectangle()
                         .fill(ACXColor.accent)
                         .frame(width: geo.size.width * clamped(value))
+                } else if reduceMotion {
+                    Rectangle().fill(ACXColor.muted)
                 } else {
                     Rectangle()
                         .fill(ACXColor.accent)
                         .frame(width: geo.size.width * 0.33)
-                        .offset(x: reduceMotion ? 0 : (sweep ? geo.size.width * 0.67 : 0))
+                        .offset(x: sweep ? geo.size.width * 0.67 : 0)
                         .animation(
-                            reduceMotion
-                                ? nil
-                                : .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
+                            .easeInOut(duration: 0.9).repeatForever(autoreverses: true),
                             value: sweep
                         )
-                        .onAppear { if !reduceMotion { sweep = true } }
+                        .onAppear { sweep = true }
+                        .onDisappear { sweep = false }
                 }
             }
         }

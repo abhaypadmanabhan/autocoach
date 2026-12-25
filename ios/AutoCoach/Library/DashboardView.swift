@@ -176,6 +176,7 @@ struct DashboardView: View {
             NavigationLink(value: DocumentRoute(documentID: doc.id, fallbackTitle: doc.displayTitle)) {
                 documentRow(doc)
             }
+            .accessibilityIdentifier("library-document-\(doc.id)")
             .listRowInsets(EdgeInsets(top: 14, leading: 20, bottom: 14, trailing: 12))
             .listRowBackground(Color.clear)
             .listRowSeparatorTint(ACXColor.surface)
@@ -229,6 +230,9 @@ struct DashboardView: View {
 
             if isReady {
                 ProgressHairline(value: Double(mastery ?? 0) / 100)
+                Text("Pick concepts and start")
+                    .font(ACXFont.bodySemibold(17))
+                    .foregroundStyle(ACXColor.accentText)
             } else if doc.status == "failed" {
                 Text("Processing failed. Delete it and try uploading again.")
                     .font(ACXFont.body(15))
@@ -260,7 +264,10 @@ struct DashboardView: View {
     private func rowAccessibilityLabel(_ doc: Document, mastery: Int?, concepts: Int?) -> String {
         var parts = [doc.displayTitle, doc.status]
         if let concepts, concepts > 0 { parts.append("\(concepts) concepts") }
-        if doc.status == "ready" { parts.append("\(mastery ?? 0) percent mastery") }
+        if doc.status == "ready" {
+            parts.append("\(mastery ?? 0) percent mastery")
+            parts.append("Pick concepts and start")
+        }
         return parts.joined(separator: ", ")
     }
 }

@@ -5,7 +5,6 @@ Retrieval/answer/judge are injected as stubs — no network or API key needed.
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 
@@ -219,21 +218,25 @@ def test_coerce_chunk_id_excludes_bool_and_empty_strings():
     assert rr._coerce_chunk_id(3.14) is None
 
 
-def test_retrieved_chunk_ids_csv_round_trips_through_json_with_null_holes():
-    """json.dumps on write -> json.loads recovers the exact list incl. None."""
-    df = pd.DataFrame([{"retrieved_chunk_ids": ["pt-a", None, 42]}])
-    csv_df = rr._serialize_chunk_ids_column(df)
-    # In-memory frame is untouched (still real lists, not strings).
-    assert df["retrieved_chunk_ids"].tolist() == [["pt-a", None, 42]]
-    # CSV cell is JSON, not a Python repr.
-    buf = csv_df.to_csv(index=False)
-    read_back = pd.read_csv(io.StringIO(buf), dtype={"retrieved_chunk_ids": str})
-    raw_cell = read_back["retrieved_chunk_ids"].iloc[0]
-    assert raw_cell.startswith("[")
-    assert "pt-a" in raw_cell and "null" in raw_cell  # JSON null, not None
-    assert json.loads(raw_cell) == ["pt-a", None, 42]
-    # _safe_chunk_ids recovers the same list (with int id coerced to str).
-    assert rr._safe_chunk_ids({"retrieved_chunk_ids": raw_cell}) == ["pt-a", None, "42"]
+def test_retrieved_chunk_ids_csv_round_trips_through_json_with_null_holes(fixtures_dir, tmp_path):
+    pytest.importorskip("datasets")
+
+    def retrieve(query, document_id, top_k):
+        return [
+            {"id": "pt-a", "content": "TEST FIXTURE first chunk"},
+            {"content": "TEST FIXTURE chunk without ID"},
+            {"id": 42, "content": "TEST FIXTURE third chunk"},
+        ]
+
+    df = rr.run_one("ddia_valid", limit=1, top_k=3,
+                    retrieve=retrieve, answer=_stub_answer, evaluator=_stub_evaluator,
+                    results_dir=tmp_path, no_langfuse=True, golden_dir=fixtures_dir)
+    written = pd.read_csv(next(tmp_path.glob("ddia_valid_*.csv")))
+
+    expected = ["pt-a", None, "42"]
+    assert df["retrieved_chunk_ids"].tolist() == [expected]
+    assert json.loads(written.loc[0, "retrieved_chunk_ids"]) == expected
+    assert rr._safe_chunk_ids(written.iloc[0]) == expected
 
 
 def test_warn_all_chunk_ids_missing_fires_when_every_id_is_null(caplog):

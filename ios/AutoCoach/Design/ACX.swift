@@ -17,6 +17,8 @@ enum ACXColor {
     static let ink = Color("Ink")
     static let muted = Color("Muted")
     static let accent = Color("Accent")
+    // Matches the web accent-text token; readable emerald text on cream.
+    static let accentText = Color("AccentText")
     static let error = Color("ErrorRed")
 }
 

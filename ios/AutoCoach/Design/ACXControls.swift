@@ -127,6 +127,7 @@ struct EmptyState: View {
     let message: String
     var actionLabel: String?
     var action: (() -> Void)?
+    var messageColor: Color = ACXColor.muted
     /// Decorative corner marks (upload empty state uses these).
     var showsCrosshair: Bool = false
 
@@ -136,7 +137,7 @@ struct EmptyState: View {
             Hairline()
             Text(message)
                 .font(ACXFont.body(15))
-                .foregroundStyle(ACXColor.muted)
+                .foregroundStyle(messageColor)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 2)
 

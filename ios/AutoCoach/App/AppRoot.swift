@@ -11,23 +11,20 @@ struct AppRoot: View {
 
     var body: some View {
         Group {
-            if !AppConfig.isConfigured {
-                ConfigMissingView()
-            } else if let auth, let api {
-                #if DEBUG
-                if ProcessInfo.processInfo.arguments.contains("-designHarness") {
-                    DesignHarness(auth: auth, api: api)
-                } else {
-                    RootView(auth: auth, api: api)
-                }
-                #else
-                RootView(auth: auth, api: api)
-                #endif
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-uploadHarness") {
+                UploadHarness()
             } else {
-                BootView()
+                configuredBody
             }
+            #else
+            configuredBody
+            #endif
         }
         .task {
+            #if DEBUG
+            guard !ProcessInfo.processInfo.arguments.contains("-uploadHarness") else { return }
+            #endif
             guard auth == nil, api == nil, AppConfig.isConfigured else { return }
             let supabase = SupabaseClient(
                 supabaseURL: AppConfig.supabaseURL!,
@@ -35,6 +32,25 @@ struct AppRoot: View {
             )
             auth = AuthStore(supabase: supabase)
             api = APIClient(supabase: supabase, baseURL: AppConfig.backendBaseURL)
+        }
+    }
+
+    @ViewBuilder
+    private var configuredBody: some View {
+        if !AppConfig.isConfigured {
+            ConfigMissingView()
+        } else if let auth, let api {
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-designHarness") {
+                DesignHarness(auth: auth, api: api)
+            } else {
+                RootView(auth: auth, api: api)
+            }
+            #else
+            RootView(auth: auth, api: api)
+            #endif
+        } else {
+            BootView()
         }
     }
 }

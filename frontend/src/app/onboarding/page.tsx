@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { BrandMark } from "@/components/primitives-acx/BrandMark";
 import { ToastProvider } from "@/components/ui/Toast";
 import { analytics } from "@/lib/analytics";
+import { submitOnboarding } from "@/lib/onboardingSubmit";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +35,7 @@ export default function OnboardingPage() {
   const [goal, setGoal] = useState("");
   const [level, setLevel] = useState<"beginner" | "intermediate" | "advanced" | "">("");
   const [minutes, setMinutes] = useState<15 | 30 | 60 | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isLoading && onboarding?.has_completed) {
@@ -46,27 +48,29 @@ export default function OnboardingPage() {
 
   const submit = async () => {
     if (!goal || !level || !minutes) return;
-    try {
-      await completeOnboarding({
-        goal,
-        study_frequency: `${minutes} minutes/day`,
-        experience_level: level,
-        learning_topics: { experience_level: level, weekly_target_minutes: minutes },
-      });
-      const supabase = createBrowserClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user) analytics.identify(user.id, { experience_level: level });
-      analytics.capture("onboarding_completed", {
-        goal,
-        experience_level: level,
-        weekly_target_minutes: minutes,
-      });
-      router.push("/upload");
-    } catch (err) {
-      console.error("Failed to save onboarding:", err);
-    }
+    await submitOnboarding({
+      setError: setSaveError,
+      save: () =>
+        completeOnboarding({
+          goal,
+          study_frequency: `${minutes} minutes/day`,
+          experience_level: level,
+          learning_topics: { experience_level: level, weekly_target_minutes: minutes },
+        }),
+      afterSave: async () => {
+        const supabase = createBrowserClient();
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (user) analytics.identify(user.id, { experience_level: level });
+        analytics.capture("onboarding_completed", {
+          goal,
+          experience_level: level,
+          weekly_target_minutes: minutes,
+        });
+      },
+      navigate: () => router.push("/upload"),
+    });
   };
 
   const canAdvance =
@@ -94,13 +98,13 @@ export default function OnboardingPage() {
           </div>
           <div className="ml-auto flex items-center gap-4">
             <span className={cn("kicker", step === 1 ? "text-[var(--ink)]" : "text-[var(--fg-tertiary)]")}>
-              01 / GOAL
+              Goal
             </span>
             <span className={cn("kicker", step === 2 ? "text-[var(--ink)]" : "text-[var(--fg-tertiary)]")}>
-              02 / LEVEL
+              Level
             </span>
             <span className={cn("kicker", step === 3 ? "text-[var(--ink)]" : "text-[var(--fg-tertiary)]")}>
-              03 / CADENCE
+              Cadence
             </span>
           </div>
         </header>
@@ -122,10 +126,7 @@ export default function OnboardingPage() {
               {step === 1 && (
                 <section className="space-y-6">
                   <header>
-                    <span className="kicker">
-                      01 / GOAL
-                    </span>
-                    <h1 className="mt-2 font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
+                    <h1 className="font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
                       What do you want to learn?
                     </h1>
                     <p className="mt-2 text-[15px] text-[var(--fg-secondary)]">
@@ -134,7 +135,7 @@ export default function OnboardingPage() {
                     </p>
                   </header>
                   <div className="space-y-2">
-                    <Label htmlFor="goal" variant="mono">
+                    <Label htmlFor="goal">
                       Goal
                     </Label>
                     <Textarea
@@ -162,10 +163,7 @@ export default function OnboardingPage() {
               {step === 2 && (
                 <section className="space-y-6">
                   <header>
-                    <span className="kicker">
-                      02 / LEVEL
-                    </span>
-                    <h1 className="mt-2 font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
+                    <h1 className="font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
                       What&apos;s your current level?
                     </h1>
                     <p className="mt-2 text-[15px] text-[var(--fg-secondary)]">
@@ -207,10 +205,7 @@ export default function OnboardingPage() {
               {step === 3 && (
                 <section className="space-y-6">
                   <header>
-                    <span className="kicker">
-                      03 / CADENCE
-                    </span>
-                    <h1 className="mt-2 font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
+                    <h1 className="font-display uppercase text-[28px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
                       How much time per day?
                     </h1>
                     <p className="mt-2 text-[15px] text-[var(--fg-secondary)]">
@@ -258,6 +253,11 @@ export default function OnboardingPage() {
         </main>
 
         <footer className="border-t border-[var(--line-subtle)] px-6 py-4">
+          {step === 3 && saveError && (
+            <p role="alert" className="max-w-[680px] mx-auto mb-3 text-right text-[15px] text-[var(--danger)]">
+              {saveError}
+            </p>
+          )}
           <div className="max-w-[680px] mx-auto flex items-center justify-between">
             <Button
               variant="ghost"

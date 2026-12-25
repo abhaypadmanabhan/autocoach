@@ -76,7 +76,6 @@ function DashboardContent() {
         <Section className="mt-2 my-4 sm:my-5 lg:my-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div>
-              <p className="kicker mb-1.5">01 / DASHBOARD</p>
               <LivePill>Welcome back</LivePill>
               <h1 className="mt-2 font-display uppercase text-[28px] sm:text-[34px] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
                 Ready to learn?
@@ -217,15 +216,11 @@ function DocCard({
   const statusVariant = status === "ready" ? "ready" : status === "failed" ? "failed" : "processing";
   return (
     <Link
-      href={status === "ready" ? `/dashboard/${id}` : "#"}
-      onClick={(e) => {
-        if (status !== "ready") e.preventDefault();
-      }}
+      href={`/dashboard/${id}`}
       className={cn(
         "group relative flex flex-col p-3 border border-[var(--line-subtle)] bg-[var(--bg-base)]",
         "transition-[border-color,background-color] duration-[180ms]",
         "hover:border-[var(--line-default)] hover:bg-[var(--bg-surface)]",
-        status !== "ready" && "cursor-default",
       )}
     >
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -238,7 +233,11 @@ function DocCard({
         {title}
       </p>
       <div className="mt-auto">
-        {mastery !== undefined ? (
+        {status === "failed" ? (
+          <span className="text-[13px] text-[var(--fg-secondary)]">
+            Couldn&apos;t process. See why
+          </span>
+        ) : mastery !== undefined ? (
           <div>
             <div className="flex items-baseline justify-between mb-1.5">
               <MilestoneBadge level={milestoneFromMastery(mastery)} mastery={mastery} />

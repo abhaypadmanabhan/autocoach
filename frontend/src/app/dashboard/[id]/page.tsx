@@ -142,7 +142,6 @@ export default function DocumentDetailPage({
             </div>
           ) : document ? (
             <div className="space-y-3">
-              <p className="kicker">02 / DOCUMENT</p>
               <div className="flex items-center gap-3 text-[12px] font-mono uppercase tracking-[0.08em] text-[var(--fg-tertiary)]">
                 <span>{document.file_type?.replace(/^application\//, "").toUpperCase() || "DOC"}</span>
                 <span className="text-[var(--fg-disabled)]">·</span>
@@ -178,7 +177,7 @@ export default function DocumentDetailPage({
                 size="xl"
                 onClick={() => handleStartQuiz()}
                 disabled={creating}
-                className="flex-1 justify-between"
+                className="sm:flex-1 justify-between"
               >
                 <span className="inline-flex items-center gap-2">
                   <PlayCircle className="h-4 w-4" />
@@ -193,7 +192,7 @@ export default function DocumentDetailPage({
                 onClick={() =>
                   handleStartQuiz(weakConcepts.slice(0, 5).map((c) => c.id))
                 }
-                className="flex-1 justify-between"
+                className="sm:flex-1 justify-between"
               >
                 <span className="inline-flex items-center gap-2">
                   <RefreshCw className="h-4 w-4" />
@@ -207,7 +206,7 @@ export default function DocumentDetailPage({
           </Section>
         )}
 
-        {document?.status === "processing" && (
+        {(document?.status === "pending" || document?.status === "processing") && (
           <Section>
             <div className="p-5 border border-[var(--line-default)] bg-transparent flex items-center gap-3">
               <Loader2 className="h-4 w-4 text-[var(--ink)] animate-spin" />

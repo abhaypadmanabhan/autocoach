@@ -14,6 +14,7 @@ struct MainTabView: View {
     let api: APIClient
 
     @State private var showUpload = false
+    @State private var libraryRevision = 0
     /// Owned here so Today's "study anyway" route can switch tabs.
     @State private var selection: Int = 0
 
@@ -27,6 +28,7 @@ struct MainTabView: View {
             Tab("Library", systemImage: "books.vertical", value: 1) {
                 NavigationStack {
                     DashboardView(auth: auth, api: api)
+                        .id(libraryRevision)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 Button {
@@ -39,14 +41,19 @@ struct MainTabView: View {
                             }
                         }
                 }
-                .sheet(isPresented: $showUpload) {
-                    // `AuthStore` already owns the configured client, so the sheet
-                    // does not need a second one threaded down from `AppRoot`.
-                    UploadSheet(api: api, supabase: auth.supabase) { _ in
-                        showUpload = false
-                        // The library reloads on appear, so a newly-ready document
-                        // shows up without a manual refresh.
+                .sheet(isPresented: $showUpload, onDismiss: {
+                    // Registration may have succeeded before a timeout or Close.
+                    libraryRevision += 1
+                }) {
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-uploadHarness") {
+                        UploadHarness(sheetOnly: true) { _ in uploadReady() }
+                    } else {
+                        uploadSheet
                     }
+                    #else
+                    uploadSheet
+                    #endif
                 }
             }
             Tab("Profile", systemImage: "person.crop.circle", value: 2) {
@@ -58,6 +65,16 @@ struct MainTabView: View {
         .tint(ACXColor.accent)
         .toolbarBackground(ACXColor.ground, for: .tabBar)
         .toolbarBackgroundVisibility(.visible, for: .tabBar)
+    }
+
+    private var uploadSheet: some View {
+        // `AuthStore` already owns the configured client, so the sheet
+        // does not need a second one threaded down from `AppRoot`.
+        UploadSheet(api: api, supabase: auth.supabase) { _ in uploadReady() }
+    }
+
+    private func uploadReady() {
+        showUpload = false
     }
 }
 

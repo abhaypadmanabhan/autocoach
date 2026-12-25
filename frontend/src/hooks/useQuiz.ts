@@ -1,10 +1,11 @@
 "use client";
 
 import useSWR from "swr";
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useSWRConfig } from "swr";
 import { apiFetch, normalizeAnswer, getErrorMessage } from "@/lib/api";
 import { analytics } from "@/lib/analytics";
+import { applyVerdict, isAwaitingGrade } from "@/lib/lateVerdict";
 import type {
   QuizSession,
   CurrentQuestion,
@@ -123,10 +124,10 @@ export function useCreateSession() {
 async function pollAnswerVerdict(
   sessionId: string,
   questionId: string,
-  { waitMs = 5000, maxAttempts = 6 }: { waitMs?: number; maxAttempts?: number } = {},
+  { waitMs = 5000, maxAttempts = 6, signal }: { waitMs?: number; maxAttempts?: number; signal?: AbortSignal } = {},
 ): Promise<AnswerResponse | null> {
   let last: AnswerResponse | null = null;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts && !signal?.aborted; attempt += 1) {
     let delayMs = 300;
     try {
       const verdict = await apiFetch<AnswerResponse>(
@@ -140,9 +141,45 @@ async function pollAnswerVerdict(
       // request failed fast (no server-side long-poll happened).
       delayMs = 1000;
     }
+    if (signal?.aborted) return last;
     await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
   return last;
+}
+
+// About two minutes. The backend re-runs a lost grade every 30s and settles it
+// after three tries, but only while this endpoint is being polled.
+const LATE_VERDICT_ATTEMPTS = 24;
+
+/** Results page: wait for a grade that was still pending when the session loaded. */
+export function useLateVerdict(
+  session: QuizSession | null,
+  mutate: ReturnType<typeof useQuizSession>["mutate"],
+): "none" | "grading" | "overdue" {
+  const sessionId = session?.session_id;
+  // At most one: the backend holds the next question until this grade lands.
+  const pendingId = session?.questions.find(isAwaitingGrade)?.question_id;
+  const [overdueId, setOverdueId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!sessionId || !pendingId) return;
+    const controller = new AbortController();
+    void pollAnswerVerdict(sessionId, pendingId, {
+      maxAttempts: LATE_VERDICT_ATTEMPTS,
+      signal: controller.signal,
+    }).then((verdict) => {
+      if (controller.signal.aborted) return;
+      if (!verdict || verdict.eval_status === "pending") {
+        setOverdueId(pendingId);
+        return;
+      }
+      void mutate((current) => current && applyVerdict(current, pendingId, verdict), { revalidate: false });
+    });
+    return () => controller.abort();
+  }, [sessionId, pendingId, mutate]);
+
+  if (!pendingId) return "none";
+  return overdueId === pendingId ? "overdue" : "grading";
 }
 
 export function useAnswerQuestion(sessionId: string | null) {

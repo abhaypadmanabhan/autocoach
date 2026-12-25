@@ -1,8 +1,13 @@
 name: CI
 
-# Minimal gate for the dev/main merge flow: backend pytest + frontend
-# type-check & lint. Required-check candidates for branch protection on dev.
+# Local gates for dev/main; deployed-stack smoke on dev pushes and manual runs.
 on:
+  workflow_dispatch:
+    inputs:
+      skip_commit_wait:
+        description: Smoke an older staging build without waiting for this commit
+        type: boolean
+        default: false
   pull_request:
     branches: [dev, main]
   push:
@@ -18,7 +23,7 @@ concurrency:
 jobs:
   backend:
     name: backend · pytest
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: backend
@@ -36,19 +41,22 @@ jobs:
       ENVIRONMENT: test
     steps:
       - uses: actions/checkout@v4
-      # NOTE: dev venv + tests run on 3.12; prod runtime.txt pins 3.11.9 (drift
-      # tracked in issue #34). Using 3.12 here to match where the suite is green.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11.9"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-dev.txt
+      - name: Check production Python version
+        run: python ../scripts/check_python_runtime.py
       - name: Install deps
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
       - name: pytest
         # `python -m pytest` (not bare `pytest`) so cwd (backend/) lands on
         # sys.path and `import app` resolves — there is no conftest/rootdir hook.
@@ -62,9 +70,28 @@ jobs:
         run: pip install "pandas>=2.2.0" "datasets>=3.0.0"
       - name: pytest (eval harness, hermetic — no network, no real keys)
         run: python -m pytest -q evals/tests tests/test_evals_review_fixes.py
+      - name: Staging command tests (local HTTP only)
+        run: python -m unittest discover -s ../scripts/tests
+
+  migrations:
+    name: migrations · empty database
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.9"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Install deps
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Build and compare empty database
+        run: scripts/verify db-empty
 
   frontend:
-    name: frontend · tsc + eslint
+    name: frontend · tsc + eslint  # the dev branch rule requires this exact name; tests run in this job too
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -73,7 +100,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: frontend/.nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install deps
@@ -82,3 +109,39 @@ jobs:
         run: npx tsc --noEmit
       - name: Lint
         run: npm run lint
+      - name: Tests
+        run: npm test
+
+  stage-smoke:
+    name: staging · two complete smokes
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SMOKE_BACKEND_URL: ${{ vars.STAGING_BACKEND_URL }}
+      SMOKE_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+      SMOKE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.STAGING_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.9"
+      - name: Check staging variables
+        id: staging
+        shell: bash
+        run: |
+          if [[ -z "${SMOKE_BACKEND_URL:-}" || -z "${SMOKE_SUPABASE_URL:-}" || -z "${SMOKE_SUPABASE_PUBLISHABLE_KEY:-}" ]]; then
+            echo "::warning::Staging smoke not run: set repository variables STAGING_BACKEND_URL, STAGING_SUPABASE_URL and STAGING_SUPABASE_PUBLISHABLE_KEY."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Wait for pushed commit
+        if: steps.staging.outputs.configured == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_commit_wait)
+        run: python scripts/wait_for_staging_commit.py
+      - name: Stage smoke 1 of 2
+        if: steps.staging.outputs.configured == 'true'
+        run: exec scripts/verify stage-smoke
+      - name: Stage smoke 2 of 2
+        if: steps.staging.outputs.configured == 'true'
+        run: exec scripts/verify stage-smoke
