@@ -206,7 +206,7 @@ export default function DocumentDetailPage({
           </Section>
         )}
 
-        {document?.status === "processing" && (
+        {(document?.status === "pending" || document?.status === "processing") && (
           <Section>
             <div className="p-5 border border-[var(--line-default)] bg-transparent flex items-center gap-3">
               <Loader2 className="h-4 w-4 text-[var(--ink)] animate-spin" />
