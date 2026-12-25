@@ -49,8 +49,10 @@ scripts/verify db-empty
 The environment report reads only `SUPABASE_URL`, `SUPABASE_POOLER_URL` (otherwise `DATABASE_URL`),
 `QDRANT_URL` and `QDRANT_COLLECTION` from `backend/.env`, plus `NEXT_PUBLIC_BACKEND_URL` and
 `NEXT_PUBLIC_SUPABASE_URL` from `frontend/.env.local`. It prints host names and the collection,
-never URL credentials, ports, paths or queries. Missing files/values say `unset`. Exit 1 means a
-production host or unsafe vector collection: set a staging collection instead of the default
+never URL credentials, ports, paths or queries. Production references are checked in both the host
+and decoded username, because Supabase poolers share hosts. A username match prints only
+`(production project)` beside the host. Missing files/values say `unset`. Exit 1 means a
+production host/project or unsafe vector collection: set a staging collection instead of the default
 `documents`. An invalid collection is also unsafe. `db-empty` needs Docker and the backend Python
 dependencies; success ends with `schema diff: no differences`.
 

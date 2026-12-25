@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID, uuid4
 
-from verify_hosts import ROOT, hostname, is_production, production_identifiers
+from verify_hosts import ROOT, hostname, production_identifiers, production_match
 
 
 class SmokeFailure(Exception):
@@ -86,13 +86,13 @@ class Smoke:
             raise SmokeFailure("SMOKE_SUPABASE_SECRET_KEY is required with --delete-user")
         identifiers = production_identifiers()
         for variable, url in (("SMOKE_BACKEND_URL", self.backend), ("SMOKE_SUPABASE_URL", self.supabase)):
+            if production_match(url, identifiers) and not self.args.allow_production:
+                raise SmokeFailure("production host refused; --allow-production and --delete-user are required")
             parsed = urlsplit(url)
             host = hostname(url)
             if (not host or parsed.scheme not in {"http", "https"} or parsed.username or parsed.password
                     or parsed.query or parsed.fragment or parsed.path not in {"", "/"}):
                 raise SmokeFailure(f"{variable} must be an HTTP origin without credentials, path or query")
-            if is_production(host, identifiers) and not self.args.allow_production:
-                raise SmokeFailure("production host refused; --allow-production and --delete-user are required")
         self.backend = self.backend.rstrip("/")
         self.supabase = self.supabase.rstrip("/")
         domain = os.environ.get("SMOKE_EMAIL_DOMAIN", "example.com")

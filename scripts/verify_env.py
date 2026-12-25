@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 import re
 
-from verify_hosts import ROOT, hostname, is_production, production_identifiers
+from verify_hosts import ROOT, hostname, production_identifiers, production_match
 
 
 BACKEND_NAMES = {"SUPABASE_URL", "SUPABASE_POOLER_URL", "DATABASE_URL", "QDRANT_URL", "QDRANT_COLLECTION"}
@@ -48,11 +48,14 @@ def main() -> int:
             ("NEXT_PUBLIC_BACKEND_URL", frontend), ("NEXT_PUBLIC_SUPABASE_URL", frontend)]
     unsafe = False
     for name, settings in rows:
-        host = hostname(settings.get(name, ""))
+        url = settings.get(name, "")
+        host = hostname(url)
         if not host:
             print(f"{name}: unset not production")
             continue
-        production = is_production(host, identifiers)
+        match = production_match(url, identifiers)
+        production = match is not None
+        project_text = " (production project)" if match == "username" else ""
         collection_text = ""
         if name == "QDRANT_URL":
             collection = settings.get("QDRANT_COLLECTION") or "documents"
@@ -60,7 +63,7 @@ def main() -> int:
             production = production or collection == "documents" or not valid_collection
             collection_text = f" (collection={collection if valid_collection else 'unset'})"
         unsafe = unsafe or production
-        print(f"{name}: {host}{collection_text} {'production' if production else 'not production'}")
+        print(f"{name}: {host}{collection_text}{project_text} {'production' if production else 'not production'}")
     return int(unsafe)
 
 

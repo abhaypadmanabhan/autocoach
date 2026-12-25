@@ -2,7 +2,8 @@
 import ipaddress
 from pathlib import Path
 import re
-from urllib.parse import urlsplit
+from typing import Literal
+from urllib.parse import unquote, urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +30,16 @@ def production_identifiers() -> list[str]:
             if (value := line.split("#", 1)[0].strip().lower())]
 
 
-def is_production(host: str, identifiers: list[str]) -> bool:
-    # The file includes Supabase's project id, which also appears in pooler hosts.
-    return any(identifier in host for identifier in identifiers)
+def production_match(value: str, identifiers: list[str]) -> Literal["host", "username"] | None:
+    """Identify production without returning any URL credentials or project reference."""
+    try:
+        username = unquote(urlsplit(value).username or "").lower()
+    except ValueError:
+        return None
+    host = hostname(value) or ""
+    if any(identifier in host for identifier in identifiers):
+        return "host"
+    # Supabase poolers share hosts; the project reference is in postgres.<ref>.
+    if any(identifier in username for identifier in identifiers):
+        return "username"
+    return None

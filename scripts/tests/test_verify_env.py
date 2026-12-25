@@ -63,6 +63,39 @@ class EnvironmentTests(unittest.TestCase):
         self.assertIn("SUPABASE_POOLER_URL: pool.stage.example not production", result.stdout)
         self.assertNotIn("mzvpuuadfyspnkospztm", result.stdout)
 
+    def test_production_pooler_username_fails_without_printing_project_or_credentials(self):
+        project = "mzvpuuadfyspnkospztm"
+        host = "aws-0-us-west-1.pooler.supabase.com"
+        for setting in ("SUPABASE_POOLER_URL", "DATABASE_URL"):
+            for username in (f"postgres.{project}", f"postgres.%6d{project[1:]}"):
+                with self.subTest(setting=setting, encoded="%" in username):
+                    result = self.check_environment(
+                        f"{setting}=postgresql://{username}:POOLER_PASSWORD@{host}:5432/postgres\n")
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn(f"{setting}: {host} (production project) production", result.stdout)
+                    for sensitive in (username, project, "POOLER_PASSWORD", "postgres.", "5432", "/postgres"):
+                        self.assertNotIn(sensitive, result.stdout + result.stderr)
+
+    def test_staging_pooler_on_the_same_host_passes_without_printing_credentials(self):
+        project = "staging-project-ref"
+        host = "aws-0-us-west-1.pooler.supabase.com"
+        result = self.check_environment(
+            f"SUPABASE_POOLER_URL=postgresql://postgres.{project}:POOLER_PASSWORD@{host}:5432/postgres\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"SUPABASE_POOLER_URL: {host} not production", result.stdout)
+        self.assertNotIn("(production project)", result.stdout)
+        for sensitive in (project, "POOLER_PASSWORD", "postgres.", "5432", "/postgres"):
+            self.assertNotIn(sensitive, result.stdout + result.stderr)
+
+    def test_production_identifier_in_password_path_or_query_does_not_match(self):
+        project = "mzvpuuadfyspnkospztm"
+        host = "aws-0-us-west-1.pooler.supabase.com"
+        result = self.check_environment(
+            f"DATABASE_URL=postgresql://postgres.staging-ref:{project}@{host}:5432/{project}?key={project}\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"DATABASE_URL: {host} not production", result.stdout)
+        self.assertNotIn(project, result.stdout + result.stderr)
+
     def test_missing_files_print_unset(self):
         result = self.check_environment()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

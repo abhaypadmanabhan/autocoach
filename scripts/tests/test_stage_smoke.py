@@ -248,6 +248,21 @@ class SmokeTests(unittest.TestCase):
                 self.assertIn("production host refused", output)
                 self.assertEqual(stack.requests, [])
 
+    def test_production_project_username_is_refused_before_any_request(self):
+        project = "mzvpuuadfyspnkospztm"
+        password = "POOLER_PASSWORD"
+        with Stack() as stack:
+            for variable in ("SMOKE_BACKEND_URL", "SMOKE_SUPABASE_URL"):
+                for username in (f"postgres.{project}", f"postgres.%6d{project[1:]}"):
+                    with self.subTest(variable=variable, encoded="%" in username):
+                        url = stack.url.replace("http://", f"http://{username}:{password}@")
+                        result, output = self.run_smoke(stack, overrides={variable: url})
+                        self.assertEqual(result.returncode, 1, output)
+                        self.assertIn("production host refused", output)
+                        self.assertEqual(stack.requests, [])
+                        for sensitive in (username, project, password):
+                            self.assertNotIn(sensitive, output)
+
     def test_allow_production_always_requires_delete_user_and_admin_key(self):
         with Stack() as stack:
             for flags in (("--allow-production",), ("--allow-production", "--delete-user")):
