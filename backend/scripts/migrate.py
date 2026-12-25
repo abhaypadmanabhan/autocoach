@@ -10,8 +10,25 @@ import sys
 
 from alembic import command
 from alembic.config import Config
+from sqlalchemy.engine import make_url
 
 BACKEND = Path(__file__).resolve().parents[1]
+
+
+def production_target(url: str) -> tuple[str, str | None]:
+    """Return the host and production match source, never a username or password."""
+    target = make_url(url)
+    host = (target.host or "").lower()
+    username = (target.username or "").lower()
+    identifiers = [line.strip().lower() for line in
+                   (BACKEND / "production_hosts.txt").read_text().splitlines()
+                   if line.strip() and not line.lstrip().startswith("#")]
+    # Supabase poolers share a host; their username identifies the project.
+    if any(identifier in username for identifier in identifiers):
+        return host, "username"
+    if any(identifier in host for identifier in identifiers):
+        return host, "host"
+    return host, None
 
 
 def timeout(name, default):
