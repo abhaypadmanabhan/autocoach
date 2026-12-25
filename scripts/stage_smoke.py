@@ -6,13 +6,14 @@ import math
 import os
 import re
 import secrets
+import signal
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID, uuid4
 
-from verify_hosts import ROOT, hostname, is_production, production_identifiers
+from verify_hosts import ROOT, hostname, production_identifiers, production_match
 
 
 class SmokeFailure(Exception):
@@ -86,13 +87,16 @@ class Smoke:
             raise SmokeFailure("SMOKE_SUPABASE_SECRET_KEY is required with --delete-user")
         identifiers = production_identifiers()
         for variable, url in (("SMOKE_BACKEND_URL", self.backend), ("SMOKE_SUPABASE_URL", self.supabase)):
+            match = production_match(url, identifiers)
+            if match == "unreadable":
+                raise SmokeFailure("configured URL unreadable; production safety cannot be established")
+            if match and not self.args.allow_production:
+                raise SmokeFailure("production host refused; --allow-production and --delete-user are required")
             parsed = urlsplit(url)
             host = hostname(url)
             if (not host or parsed.scheme not in {"http", "https"} or parsed.username or parsed.password
                     or parsed.query or parsed.fragment or parsed.path not in {"", "/"}):
                 raise SmokeFailure(f"{variable} must be an HTTP origin without credentials, path or query")
-            if is_production(host, identifiers) and not self.args.allow_production:
-                raise SmokeFailure("production host refused; --allow-production and --delete-user are required")
         self.backend = self.backend.rstrip("/")
         self.supabase = self.supabase.rstrip("/")
         domain = os.environ.get("SMOKE_EMAIL_DOMAIN", "example.com")
@@ -228,7 +232,7 @@ class Smoke:
                               f"/quiz/sessions/{self.session_id}/answer?question_id={question_id}",
                               body={"answer": answer, "input_method": "typed"})[1]
         self.answers[question_id] = answer
-        if result.get("result", {}).get("total_answered") != len(self.answers):
+        if result.get("eval_status") != "pending" and result.get("result", {}).get("total_answered") != len(self.answers):
             raise SmokeFailure("answer was not recorded in the session count")
 
     def next_question(self):
@@ -330,7 +334,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--delete-user", action="store_true", help="delete this run's account and verify sign-in is refused")
     parser.add_argument("--allow-production", action="store_true", help="allow production hosts (requires --delete-user)")
-    return Smoke(parser.parse_args()).run()
+    args = parser.parse_args()
+
+    def interrupted(_signum, _frame):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, interrupted)
+    try:
+        return Smoke(args).run()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

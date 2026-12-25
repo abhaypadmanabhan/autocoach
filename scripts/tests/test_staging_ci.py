@@ -36,7 +36,7 @@ class StagingCITests(unittest.TestCase):
             "SMOKE_BACKEND_URL": "${{ vars.STAGING_BACKEND_URL }}",
             "SMOKE_SUPABASE_URL": "${{ vars.STAGING_SUPABASE_URL }}",
             "SMOKE_SUPABASE_PUBLISHABLE_KEY": "${{ vars.STAGING_SUPABASE_PUBLISHABLE_KEY }}"})
-        runs = [step for step in smoke["steps"] if step.get("run") == "scripts/verify stage-smoke"]
+        runs = [step for step in smoke["steps"] if step.get("run") == "exec scripts/verify stage-smoke"]
         self.assertEqual(len(runs), 2)
         self.assertTrue(all(step["if"] == "steps.staging.outputs.configured == 'true'" for step in runs))
         existing_actions = {"actions/checkout@v4", "actions/setup-python@v5", "actions/setup-node@v4"}
@@ -60,6 +60,31 @@ class StagingCITests(unittest.TestCase):
                 self.assertNotIn("fixture-key-never-echoed", result.stdout + result.stderr)
                 if not configured:
                     self.assertIn("::warning::Staging smoke not run", result.stdout)
+
+    def test_python_jobs_use_a_runner_with_a_3119_build(self):
+        for name in ("backend", "migrations", "stage-smoke"):
+            with self.subTest(job=name):
+                self.assertEqual(self.workflow["jobs"][name]["runs-on"], "ubuntu-24.04")
+
+    def test_smoke_steps_exec_for_cancellation_cleanup(self):
+        steps = [step for step in self.workflow["jobs"]["stage-smoke"]["steps"]
+                 if step.get("name", "").startswith("Stage smoke ")]
+        self.assertEqual(len(steps), 2)
+        for step in steps:
+            self.assertEqual(step["run"], "exec scripts/verify stage-smoke")
+
+    def test_commit_wait_precedes_smokes_and_skip_is_manual_only(self):
+        dispatch = self.workflow["on"]["workflow_dispatch"]
+        self.assertIsInstance(dispatch, dict)
+        inputs = dispatch["inputs"]
+        self.assertEqual(inputs["skip_commit_wait"]["type"], "boolean")
+        self.assertEqual(inputs["skip_commit_wait"]["default"], "false")
+        steps = self.workflow["jobs"]["stage-smoke"]["steps"]
+        index = next(index for index, step in enumerate(steps)
+                     if step.get("run") == "python scripts/wait_for_staging_commit.py")
+        self.assertEqual(steps[index]["if"], "steps.staging.outputs.configured == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.skip_commit_wait)")
+        self.assertTrue(all(index < position for position, step in enumerate(steps)
+                            if step.get("run") == "exec scripts/verify stage-smoke"))
 
     def test_runtime_guard_passes_matching_version_and_fails_drift(self):
         with tempfile.TemporaryDirectory() as directory:
