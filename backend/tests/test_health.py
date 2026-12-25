@@ -19,12 +19,32 @@ def client():
     return TestClient(app)
 
 
-def test_health_shallow_always_200(client):
+def test_health_shallow_always_200(client, monkeypatch):
     """Default /health is shallow — must stay 200 even if a dep is down."""
+    monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA", raising=False)
     with patch("app.api.routes.health.qdrant_client.get_collections", side_effect=RuntimeError("down")):
         r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "healthy", "service": "autocoach-api"}
+    assert r.json() == {"status": "healthy", "service": "autocoach-api", "commit": None}
+
+
+@pytest.mark.parametrize("path, status, collection", [
+    ("/health", 200, DEFAULT_COLLECTION_NAME),
+    ("/health?deep=true", 200, DEFAULT_COLLECTION_NAME),
+    ("/health?deep=true", 503, "another_env"),
+])
+@pytest.mark.parametrize("sha", ["0123456789abcdef0123456789abcdef01234567", None])
+def test_health_names_the_commit_it_serves(client, monkeypatch, path, status, collection, sha):
+    """The CI smoke waits for the pushed commit here before it tests staging."""
+    if sha is None:
+        monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA", raising=False)
+    else:
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", sha)
+    with patch("app.api.routes.health.qdrant_client.get_collections", return_value=_collections(collection)), \
+         patch("app.api.routes.health.supabase_admin"):
+        r = client.get(path)
+    assert r.status_code == status
+    assert "commit" in r.json() and r.json()["commit"] == sha
 
 
 def test_health_deep_all_ok(client):
