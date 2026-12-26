@@ -161,6 +161,16 @@ def test_one_account_holds_two_open_quiz_reservations_at_most(clean):
     assert query(clean, "SELECT spent FROM public.spend_reservations WHERE id=%s", (ids[1],)) == [(Decimal("0.1"),)]
 
 
+def test_starts_made_together_hold_five_quiz_reservations_at_most(clean):
+    uid = user(clean)
+    query(clean, "UPDATE public.plan_limits SET value=100 WHERE plan='service' AND key='model_budget_usd_month'")
+    for n in range(8):
+        assert reserve(clean, uid, f"quiz-{n}", "3", ttl=3600 + n)["allowed"]
+    open_refs = "SELECT ref FROM public.spend_reservations WHERE user_id=%s AND status='open' ORDER BY ref"
+    assert query(clean, open_refs, (uid,)) == [(f"quiz-{n}",) for n in range(3, 8)]
+    assert query(clean, "SELECT reserved FROM public.model_months") == [(15,)]
+
+
 def test_reserve_row_lock_keeps_contention_a_refusal_not_an_error(clean):
     query(clean, "UPDATE public.plan_limits SET value=0.01 WHERE plan='service' AND key='model_budget_usd_month'")
     uid = user(clean)
