@@ -30,13 +30,14 @@ struct UploadHarness: View {
                 global: .init(session: session)
             )
         )
-        let api = APIClient(supabase: supabase, baseURL: baseURL, session: session)
+        let auth = AuthStore(supabase: supabase)
+        let api = APIClient(supabase: supabase, baseURL: baseURL, session: session, auth: auth)
         let defaults = UserDefaults(suiteName: "uploadHarness")!
         defaults.removePersistentDomain(forName: "uploadHarness")
         let consent = UploadConsent(defaults: defaults)
         if ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_CONSENT"] != "required" { consent.agree(for: "11111111-1111-1111-1111-111111111111") }
         self.api = api
-        auth = AuthStore(supabase: supabase)
+        self.auth = auth
         _controller = State(initialValue: DocumentUploadController(
             api: api, supabase: supabase, consent: consent,
             uploader: .init(configuration: configuration),
@@ -124,6 +125,7 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
         var polls = 0
         var registered: RegisterDocumentRequest?
         var requiredConsent = false
+        var registerAttempts = 0
     }
     private static let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -224,7 +226,11 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
             case "register-rejected": rejection = "Registration rejected"
             default: rejection = nil
             }
-            if !isPoll, let rejection {
+            let registrationAttempt = isPoll ? 0 : Self.state.withLock { $0.registerAttempts += 1; return $0.registerAttempts }
+            if !isPoll, result == "register-503", registrationAttempt == 1 {
+                statusCode = 503
+                body = Data("{}".utf8)
+            } else if !isPoll, let rejection {
                 statusCode = 400
                 body = try! JSONEncoder().encode(["detail": rejection])
             } else {

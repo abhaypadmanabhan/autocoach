@@ -70,6 +70,7 @@ enum UploadFailure: Equatable, Sendable {
     case fileUnavailable
     case interrupted
     case registrationUncertain
+    case registrationRetryable
     case generic
     case server(String)
 
@@ -91,6 +92,7 @@ enum UploadFailure: Equatable, Sendable {
         case .fileUnavailable: return "Could not open file"
         case .interrupted: return "Upload interrupted"
         case .registrationUncertain: return "Check Library"
+        case .registrationRetryable: return "Registration paused"
         case .generic: return "Upload failed"
         case .server: return "Upload paused"
         }
@@ -120,6 +122,8 @@ enum UploadFailure: Equatable, Sendable {
             return "The connection was interrupted. Choose a file to start a new upload."
         case .registrationUncertain:
             return "We got no answer about registration. Your document may already be in Library. Check there before uploading again."
+        case .registrationRetryable:
+            return "Registration is unavailable right now. Try again to register the file you already uploaded."
         case .generic:
             return "Something went wrong. Choose a file to start a new upload."
         case .server(let message): return message
@@ -147,6 +151,9 @@ final class DocumentUploadController {
     private var flowTask: Task<Void, Never>?
     private var flowID = UUID()
     private var registeredDocumentID: String?
+    private var registration: RegisterDocumentRequest?
+    private var registrationUserID: String?
+    private var registrationAttempts = 0
     private var wasBackgroundedDuringTransfer = false
 
     struct Timing: Sendable {
@@ -216,11 +223,29 @@ final class DocumentUploadController {
         pickedFilename = nil
         oversizedDisplayBytes = nil
         registeredDocumentID = nil
+        registration = nil
+        registrationUserID = nil
+        registrationAttempts = 0
         wasBackgroundedDuringTransfer = false
     }
 
     func retry() {
-        if failure == .processingTimedOut, let documentID = registeredDocumentID {
+        if failure == .registrationRetryable, let registration, registrationAttempts < 3 {
+            guard userID == registrationUserID else { resetToPicking(); return }
+            cancelInFlight()
+            let id = flowID
+            failure = nil
+            phase = .registering
+            flowTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let document = try await self.register(registration)
+                    try self.checkCurrentRun(id)
+                    self.registeredDocumentID = document.id
+                    await self.finishProcessing(documentID: document.id, runID: id)
+                } catch { await self.fail(error, runID: id) }
+            }
+        } else if failure == .processingTimedOut, let documentID = registeredDocumentID {
             cancelInFlight()
             let id = flowID
             failure = nil
@@ -307,15 +332,16 @@ final class DocumentUploadController {
             try checkCurrentRun(runID)
 
             phase = .registering
-            let registered = try await register(
-                RegisterDocumentRequest(
+            let body = RegisterDocumentRequest(
                     upload_id: grant.upload_id,
                     filename: filename,
                     file_path: grant.file_path,
                     file_type: fileType,
                     file_size: data.count
-                )
             )
+            registration = body
+            registrationUserID = userID
+            let registered = try await register(body)
             try checkCurrentRun(runID)
             registeredDocumentID = registered.id
             await finishProcessing(documentID: registered.id, runID: runID)
@@ -324,13 +350,15 @@ final class DocumentUploadController {
         }
     }
 
-    /// Only a per-minute refusal guarantees registration was not processed.
+    /// Per-minute refusals retry automatically; a 503 waits for the student's tap.
+    /// All attempts share the same body and the same three-request budget.
     private func register(_ body: RegisterDocumentRequest) async throws -> Document {
         var backoff = timing.retryDelay
-        for attempt in 1...3 {
+        while registrationAttempts < 3 {
+            registrationAttempts += 1
             do { return try await api.post("/documents/register", body: body) }
             catch let error as APIError {
-                guard case .rateLimited = error, attempt < 3 else { throw error }
+                guard case .rateLimited = error, registrationAttempts < 3 else { throw error }
                 try await Task.sleep(for: backoff)
                 backoff *= 2
             }
@@ -367,6 +395,10 @@ final class DocumentUploadController {
         phase = .failed
         if wasRegistering, let apiError = error as? APIError {
             switch apiError {
+            case .http(503, _), .spendStopped:
+                failure = registrationAttempts < 3 ? .registrationRetryable
+                    : .server("Registration is still unavailable. Please try uploading later.")
+                return
             case .network, .decoding:
                 failure = .registrationUncertain
                 return

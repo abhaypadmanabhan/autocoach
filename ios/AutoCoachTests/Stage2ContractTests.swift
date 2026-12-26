@@ -79,7 +79,7 @@ final class Stage2ContractTests: XCTestCase {
         let text = PrivacyCopy.sections.flatMap { $0.blocks }.flatMap { block -> [String] in
             switch block { case .paragraph(let text): return [text]; case .bullets(let items): return items }
         }.joined(separator: " ")
-        for recipient in ["Supabase", "Qdrant Cloud", "OpenRouter", "Langfuse", "Sentry", "Vercel", "Railway"] {
+        for recipient in ["Supabase", "Qdrant Cloud", "OpenRouter", "Langfuse", "Sentry", "Vercel", "Railway", "Apple"] {
             XCTAssertTrue(text.contains(recipient), recipient)
         }
         for removed in ["Moonshot", "OpenAI", "PostHog", "under 13"] { XCTAssertFalse(text.contains(removed), removed) }
@@ -89,6 +89,10 @@ final class Stage2ContractTests: XCTestCase {
         XCTAssertTrue(text.contains("when you agreed to AI processing"))
         XCTAssertTrue(text.contains("search indexing"))
         XCTAssertTrue(text.contains("Error reports already sent to Sentry are not removed"))
+        XCTAssertTrue(text.contains("voice answers"))
+        XCTAssertTrue(text.contains("on-device speech recognition"))
+        XCTAssertTrue(text.contains("account id and the time of deletion"))
+        XCTAssertTrue(text.contains("old sign-ins stay refused"))
     }
 
 }

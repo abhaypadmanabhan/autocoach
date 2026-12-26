@@ -1,6 +1,8 @@
 import Foundation
 import os
 import Supabase
+import SwiftUI
+import UIKit
 import XCTest
 @testable import AutoCoach
 
@@ -57,6 +59,32 @@ private final class Fix1SessionStorage: AuthLocalStorage, Sendable {
     func store(key: String, value: Data) throws { values.withLock { $0[key] = value } }
     func retrieve(key: String) throws -> Data? { values.withLock { $0[key] } }
     func remove(key: String) throws { values.withLock { _ = $0.removeValue(forKey: key) } }
+}
+
+@MainActor @Observable
+private final class ExportRedrawState { var revision = 0 }
+
+/// Uses the same @State initializer as SettingsView, under an observed parent.
+private struct ExportSettingsValue: View {
+    @State private var account: AccountDataController
+    let revision: Int
+    init(auth: AuthStore, api: APIClient, revision: Int, created: (AccountDataController) -> Void) {
+        let account = AccountDataController(api: api, auth: auth)
+        _account = State(initialValue: account)
+        self.revision = revision
+        created(account)
+    }
+    var body: some View { Text("Settings \(revision)") }
+}
+
+private struct ExportRedrawParent: View {
+    let state: ExportRedrawState
+    let auth: AuthStore
+    let api: APIClient
+    let created: (AccountDataController) -> Void
+    var body: some View {
+        ExportSettingsValue(auth: auth, api: api, revision: state.revision, created: created)
+    }
 }
 
 @MainActor
@@ -233,16 +261,31 @@ final class Fix1RegressionTests: XCTestCase {
     }
 
 
-    func testNewControllerRemovesAnExportLeftByAnInterruptedShare() async throws {
+    func testParentRedrawCreatingANewControllerKeepsTheSharedExport() async throws {
         let data = try Stage2ContractTests.fixture("me-export.response")
         Fix1URLProtocol.state.withLock { $0.respond = { _ in .init(body: data) } }
-        let (first, _, _) = try await accountModel()
+        let (supabase, api, _) = try clients()
+        let auth = AuthStore(supabase: supabase)
+        let state = ExportRedrawState()
+        var shown: AccountDataController?
+        var creations = 0
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        window.rootViewController = UIHostingController(rootView: ExportRedrawParent(state: state, auth: auth, api: api) {
+            if shown == nil { shown = $0 }
+            creations += 1
+        })
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await TestNetwork.wait { shown != nil }
+        let first = try XCTUnwrap(shown)
         await first.exportData()
         let file = try XCTUnwrap(first.exportURL)
         defer { first.clearExport() }
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
-        _ = try await accountModel()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let before = creations
+        state.revision += 1
+        try await TestNetwork.wait { creations > before }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "Settings value creation during a parent redraw must keep the active share")
     }
 
     func testClosingAnExportReallyRemovesTheFile() async throws {

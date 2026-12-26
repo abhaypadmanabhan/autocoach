@@ -240,7 +240,7 @@ struct UploadSheet: View {
                 Button("Open Library") { dismiss() }
                     .buttonStyle(PrimaryButtonStyle())
             } else {
-                Button(failure == .processingTimedOut ? "Check status" : "Choose another file") {
+                Button(failure == .registrationRetryable ? "Try again" : failure == .processingTimedOut ? "Check status" : "Choose another file") {
                     controller.retry()
                 }
                 .buttonStyle(PrimaryButtonStyle())

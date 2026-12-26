@@ -182,6 +182,7 @@ enum PrivacyCopy {
                 "OpenRouter — routes document text and answers for quizzes, answer grading and search indexing to AI model hosts that keep nothing and may not train on it.",
                 "Langfuse — timings and costs of AI calls; no document or answer text from the live app.",
                 "Sentry — error reports.",
+                "Apple — voice answers are transcribed with on-device speech recognition where supported. On other phones, audio is sent to Apple for speech recognition.",
                 "Vercel and Railway — application hosting."
             ])
         ]),
@@ -189,6 +190,7 @@ enum PrivacyCopy {
             .bullets([
                 "Deleting a document in the app removes the file, its extracted text chunks, and its vector embeddings.",
                 "Account and study data are kept while your account is active. Delete account in Settings removes your rows, files, search index and sign-in record. If some files cannot be removed immediately, sign-in is turned off and removal keeps retrying.",
+                "We keep the account id and the time of deletion so old sign-ins stay refused.",
                 "Error reports already sent to Sentry are not removed when you delete your account."
             ])
         ]),

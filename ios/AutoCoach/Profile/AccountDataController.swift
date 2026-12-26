@@ -43,7 +43,11 @@ final class AccountDataController {
     init(api: APIClient, auth: AuthStore) {
         self.api = api
         self.auth = auth
-        clearExport()
+    }
+
+    /// Called once at launch, before any export can be offered for sharing.
+    static func purgeAbandonedExports() {
+        try? FileManager.default.removeItem(at: exportDirectory)
     }
 
     func beginDeletion() {
@@ -78,24 +82,29 @@ final class AccountDataController {
     }
 
     func deleteAccount() async {
-        guard canDelete else { return }
+        guard canDelete, let userID = auth.userID else { return }
         busy = true
         errorMessage = nil
         defer { busy = false }
         do {
             let response: DeleteAccountResponse = try await api.delete("/me", body: DeleteAccountRequest(confirm: confirmation))
+            guard !auth.discardDeletionIfAccountChanged(userID: userID) else { return }
             clearExport()
-            await auth.accountDeleted(notice: response.notice)
+            await auth.accountDeleted(userID: userID, notice: response.notice)
         } catch APIError.unauthorized {
+            guard !auth.discardDeletionIfAccountChanged(userID: userID) else { return }
             clearExport()
-            await auth.accountDeleted(notice: Self.unknownDeletionOutcome)
+            await auth.accountDeleted(userID: userID, notice: Self.unknownDeletionOutcome)
         } catch {
+            guard !auth.discardDeletionIfAccountChanged(userID: userID) else { return }
             if let apiError = error as? APIError {
                 switch apiError {
                 case .network, .decoding:
+                    auth.deletionOutcomeUnknown(userID: userID)
                     errorMessage = Self.unknownDeletionOutcome
                     return
                 case .http(let status, _) where status == 502 || status == 504:
+                    auth.deletionOutcomeUnknown(userID: userID)
                     errorMessage = Self.unknownDeletionOutcome
                     return
                 default: break

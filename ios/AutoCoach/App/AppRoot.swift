@@ -8,6 +8,7 @@ import Supabase
 struct AppRoot: View {
     @State private var auth: AuthStore?
     @State private var api: APIClient?
+    @State private var didPurgeExports = false
 
     var body: some View {
         Group {
@@ -22,6 +23,10 @@ struct AppRoot: View {
             #endif
         }
         .task {
+            if !didPurgeExports {
+                AccountDataController.purgeAbandonedExports()
+                didPurgeExports = true
+            }
             #if DEBUG
             guard !ProcessInfo.processInfo.arguments.contains("-uploadHarness") else { return }
             #endif
@@ -30,8 +35,9 @@ struct AppRoot: View {
                 supabaseURL: AppConfig.supabaseURL!,
                 supabaseKey: AppConfig.supabaseKey!
             )
-            auth = AuthStore(supabase: supabase)
-            api = APIClient(supabase: supabase, baseURL: AppConfig.backendBaseURL)
+            let auth = AuthStore(supabase: supabase)
+            self.auth = auth
+            api = APIClient(supabase: supabase, baseURL: AppConfig.backendBaseURL, auth: auth)
         }
     }
 

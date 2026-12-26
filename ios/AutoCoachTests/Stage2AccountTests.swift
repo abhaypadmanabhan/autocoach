@@ -132,12 +132,17 @@ final class Stage2AccountTests: XCTestCase {
             }
             for name in [TodayModel.snapshotFileName, StreakStore.fileName, CreditsStore.fileName] { store.write(["private": "study"], to: name) }
             for key in ["autocoach.xp.total", "autocoach.credits.used", "autocoach.credits.extra", "autocoach.credits.dayUTC", "autocoach.reminder.enabled"] { defaults.set(1, forKey: key) }
+            defaults.set("2026-12-25", forKey: LibraryDefaults.quotaExhaustedDay)
+            defaults.set(5, forKey: LibraryDefaults.quotaLimit)
+            defaults.set(Data("private topics".utf8), forKey: "onboarding.draft.v1")
             consent.agree(for: TestNetwork.userID)
             consent.agree(for: otherUser)
             let (model, auth, _) = try await model(localData: localData)
             await auth.signOut()
             XCTAssertEqual(cancelled, 0)
             XCTAssertTrue(consent.accepted(for: TestNetwork.userID))
+            XCTAssertNotNil(defaults.object(forKey: LibraryDefaults.quotaLimit))
+            XCTAssertNotNil(defaults.object(forKey: "onboarding.draft.v1"))
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 3)
             // Use a fresh synthetic sign-in to exercise the deletion path.
             let (deletion, _, _) = try await self.model(localData: localData)
@@ -148,6 +153,9 @@ final class Stage2AccountTests: XCTestCase {
             XCTAssertTrue(consent.accepted(for: otherUser))
             XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
             XCTAssertEqual(defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("autocoach.") }.count, 0)
+            for key in [LibraryDefaults.quotaExhaustedDay, LibraryDefaults.quotaLimit, "onboarding.draft.v1"] {
+                XCTAssertNil(defaults.object(forKey: key), key)
+            }
             _ = model
         }
     }

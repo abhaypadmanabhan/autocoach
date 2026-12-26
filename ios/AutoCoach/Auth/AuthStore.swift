@@ -39,8 +39,8 @@ enum AuthEmailOutcome: Equatable, Sendable {
 ///
 /// `@MainActor` so all mutations happen on the main actor (required for
 /// `@Observable` + SwiftUI under Swift 6 strict concurrency). The
-/// `APIClient` actor does **not** touch this class — it calls `signOut()` on the
-/// Supabase client directly, and the `authStateChanges` stream flips state here.
+/// `APIClient` reports refused and successful requests here to resolve a lost
+/// deletion reply; ordinary sign-out still arrives through `authStateChanges`.
 @MainActor
 @Observable
 final class AuthStore {
@@ -208,8 +208,38 @@ final class AuthStore {
         needsAppleAgeConfirmation = false
     }
 
+    var userID: String? { supabase.auth.currentUser?.id.uuidString.lowercased() }
+
+    func discardDeletionIfAccountChanged(userID: String) -> Bool {
+        guard let current = self.userID, current != userID.lowercased() else { return false }
+        localData.clearAccountMarks(userID: userID)
+        return true
+    }
+
+    func deletionOutcomeUnknown(userID: String) {
+        guard !discardDeletionIfAccountChanged(userID: userID) else { return }
+        localData.markUnknownDeletion(userID: userID)
+    }
+
+    func accountRequestSucceeded(userID: String) {
+        localData.clearDeletionMark(userID: userID)
+    }
+
+    /// A refusal resolves a previous lost deletion reply, even after Cancel or relaunch.
+    func accountRequestRefused(userID: String) async -> Bool {
+        guard localData.hasUnknownDeletion(userID: userID) else { return false }
+        await accountDeleted(userID: userID, notice: AccountDataController.unknownDeletionOutcome)
+        return true
+    }
+
     func accountDeleted(notice: String) async {
-        localData.clearCaches(userID: supabase.auth.currentUser?.id.uuidString)
+        guard let userID else { return }
+        await accountDeleted(userID: userID, notice: notice)
+    }
+
+    func accountDeleted(userID: String, notice: String) async {
+        guard !discardDeletionIfAccountChanged(userID: userID) else { return }
+        localData.clearCaches(userID: userID)
         accountNotice = notice
         signInErrorMessage = nil
         needsAppleAgeConfirmation = false

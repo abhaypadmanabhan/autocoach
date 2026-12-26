@@ -82,6 +82,7 @@ final class SpeechRecognizer {
         let engine = AVAudioEngine()
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = recognizer?.supportsOnDeviceRecognition == true
 
         // Stop any prior task before starting a new one (one active task at a time).
         do {

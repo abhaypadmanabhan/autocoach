@@ -32,6 +32,20 @@ final class Stage2FlowUITests: XCTestCase {
         app.terminate()
     }
 
+    func testRegister503OffersTryAgainAndFinishesTheExistingUpload() {
+        let app = launch(result: "register-503")
+        app.buttons["Upload sample PDF"].tap()
+        let retry = app.buttons["Try again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.buttons["Open Library"].exists)
+        capture("register-503-try-again", app)
+        retry.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Registering"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 30), app.debugDescription)
+        capture("register-503-ready", app)
+        app.terminate()
+    }
+
     func testUnfinishedResultsOnlyShowsFirstRowsKey() {
         let app = launch(screen: "results")
         let first = app.descendants(matching: .any)["results-question-1"].firstMatch
@@ -125,10 +139,13 @@ final class Stage2FlowUITests: XCTestCase {
         XCTAssertTrue(file.waitForExistence(timeout: 15), app.debugDescription)
         capture("export-share-sheet", app)
         app.buttons["Close"].tap()
+        XCTAssertTrue(file.waitForNonExistence(timeout: 5), "The share sheet must finish dismissing before checking its file")
         let check = app.buttons["Check export cleanup"]
         XCTAssertTrue(check.waitForExistence(timeout: 5))
+        reveal(check, in: app)
+        XCTAssertTrue(check.isHittable, app.debugDescription)
         check.tap()
-        XCTAssertTrue(app.staticTexts["Export folder is empty"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Export folder is empty"].waitForExistence(timeout: 5), app.debugDescription)
         capture("export-removed-after-share", app)
         app.terminate()
     }
