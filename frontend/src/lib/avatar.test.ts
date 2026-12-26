@@ -102,3 +102,11 @@ test("the avatar picker offers exactly the types the check accepts", () => {
   assert.match(page, /accept=\{AVATAR_TYPES\.join\(","\)\}/);
   assert.doesNotMatch(page, /image\/\*/);
 });
+
+// Next's image optimiser answers 400 for hosts that next.config.ts does not list, so the picture never shows.
+test("the avatar picture loads straight from storage", () => {
+  const source = readFileSync(new URL("../app/settings/page.tsx", import.meta.url), "utf8");
+  const images = source.match(/<Image\b[\s\S]*?\/>/g) ?? [];
+  assert.equal(images.length, 1);
+  assert.match(images[0], /^\s+unoptimized$/m);
+});
