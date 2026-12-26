@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+import psycopg2
 import jwt
 import pytest
 from supabase_auth import SyncGoTrueClient
@@ -17,6 +18,17 @@ from test_doors_account_data import PgClient, world
 from test_stage2_database import database, query
 
 SECRET='doors-local-gotrue-fixture-secret-32-characters'
+
+
+def _wait_for_database(url):
+    """Attaching or detaching a Docker network can restart the published port for a moment (seen on CI)."""
+    deadline=time.monotonic()+30
+    while True:
+        try:
+            return query(url,'SELECT 1')
+        except psycopg2.OperationalError:
+            if time.monotonic() > deadline: raise
+            time.sleep(.2)
 
 
 @pytest.fixture(scope='module')
@@ -36,6 +48,7 @@ def gotrue(database):
     subprocess.run(['docker','network','create',network],capture_output=True,check=True)
     try:
         subprocess.run(['docker','network','connect',network,owner],capture_output=True,check=True)
+        _wait_for_database(database)
         admin=database.replace('postgres:db-check-local@','supabase_admin:db-check-local@')
         query(admin,"ALTER USER supabase_auth_admin WITH PASSWORD 'doors-local-auth'")
         environment={
@@ -62,6 +75,7 @@ def gotrue(database):
     finally:
         subprocess.run(['docker','rm','--force','--volumes',name],capture_output=True)
         subprocess.run(['docker','network','disconnect',network,owner],capture_output=True)
+        _wait_for_database(database)
         subprocess.run(['docker','network','rm',network],capture_output=True,check=True)
 
 
