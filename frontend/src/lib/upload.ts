@@ -1,7 +1,6 @@
 import { apiFetch, ApiError } from "@/lib/api";
+import { MAX_FILE_MB } from "@/lib/freePlan";
 import type { Document } from "@/lib/types";
-
-export const MAX_FILE_MB = 20;
 
 export interface UploadGrant {
   upload_id: string;

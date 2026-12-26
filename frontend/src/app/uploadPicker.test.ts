@@ -6,6 +6,7 @@ import vm from "node:vm";
 import ts from "typescript";
 
 import { ApiError } from "../lib/api";
+import * as freePlan from "../lib/freePlan";
 import * as uploadModule from "../lib/upload";
 
 // Run the real Upload page with React state and service boundaries replaced. No DOM or new dependency.
@@ -49,6 +50,7 @@ const stubs: Record<string, unknown> = {
   "@/hooks/useDocuments": { usePollDocumentStatus: () => ({ document: polledDocument }) },
   "@/lib/supabase/client": {},
   "@/lib/analytics": {},
+  "@/lib/freePlan": freePlan,
   "@/lib/upload": uploadModule,
   "@/lib/uploadConsent": {
     hasUploadConsent: () => agreed,

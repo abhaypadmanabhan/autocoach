@@ -9,6 +9,7 @@ import type { User } from "@supabase/supabase-js";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { recoveryRedirectUrl } from "@/lib/passwordRecovery";
 import { analytics } from "@/lib/analytics";
+import { FREE_PLAN, PASSES_NOTE } from "@/lib/freePlan";
 import { AVATAR_TYPES, useAvatar } from "@/hooks/useAvatar";
 import { useToast } from "@/hooks/useToast";
 import { cn } from "@/lib/utils";
@@ -224,24 +225,15 @@ export default function SettingsPage() {
             </SettingsRow>
 
             <SettingsRow label="Subscription">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <p className="text-[14px] font-medium text-[var(--fg-primary)]">
-                      Free plan
-                    </p>
-                    <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] px-1.5 py-px rounded-sm border border-[var(--line-default)] text-[var(--fg-tertiary)]">
-                      Current
-                    </span>
-                  </div>
-                  <p className="text-[13px] text-[var(--fg-secondary)] mt-0.5">
-                    Unlimited uploads, adaptive sessions, smart review.
-                  </p>
-                </div>
-                <Button variant="secondary" disabled aria-disabled="true">
-                  Coming soon
-                </Button>
-              </div>
+              <p className="text-[14px] font-medium text-[var(--fg-primary)]">
+                You are on the free plan
+              </p>
+              <ul className="mt-2 grid list-none gap-x-6 gap-y-1 p-0 text-[14px] text-[var(--fg-secondary)] sm:grid-cols-2">
+                {FREE_PLAN.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+              <p className="mt-4 text-[14px] text-[var(--fg-secondary)]">{PASSES_NOTE}</p>
             </SettingsRow>
 
             <SettingsRow label="Privacy">

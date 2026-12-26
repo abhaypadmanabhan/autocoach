@@ -14,7 +14,8 @@ import { useUploadDocument } from "@/hooks/useUploadDocument";
 import { usePollDocumentStatus } from "@/hooks/useDocuments";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { analytics } from "@/lib/analytics";
-import { fileProblem, isConsentRequired, MAX_FILE_MB } from "@/lib/upload";
+import { MAX_FILE_MB } from "@/lib/freePlan";
+import { fileProblem, isConsentRequired } from "@/lib/upload";
 import { hasUploadConsent, setUploadConsent } from "@/lib/uploadConsent";
 import { cn } from "@/lib/utils";
 
