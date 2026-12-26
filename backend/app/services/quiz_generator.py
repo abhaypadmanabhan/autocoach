@@ -151,7 +151,7 @@ def _parse_llm_questions(
                 ).model_dump(mode="json", exclude_none=True)
             )
     except ValidationError as e:
-        logger.warning("LLM quiz output failed validation: %s", e)
+        logger.warning("LLM quiz output failed validation: %s", type(e).__name__)
         return []
 
     return valid_questions
@@ -169,7 +169,7 @@ def _call_quiz_llm(system_prompt: str, user_prompt: str) -> str:
         raise
     except Exception as e:
         propagate_stop(e)
-        logger.warning("Kimi quiz generation failed, trying OpenAI fallback: %s", e)
+        logger.warning("Kimi quiz generation failed, trying OpenAI fallback: %s", type(e).__name__)
         response = ""
 
     if response:
@@ -220,7 +220,7 @@ def _distractor_concepts(document_id: str, concept_id: str) -> list[dict]:
         )
     except Exception as e:
         propagate_stop(e)
-        logger.warning("Could not load neighbouring concepts for %s: %s", concept_id, e)
+        logger.warning("Could not load neighbouring concepts for %s: %s", concept_id, type(e).__name__)
         return []
     concepts = res.data or []
     target = next((c for c in concepts if c.get("id") == concept_id), None)
@@ -287,7 +287,7 @@ def _verification_failure(question: dict, passages: list[dict], solver: bool) ->
         raise
     except Exception as e:
         propagate_stop(e)
-        logger.warning("[verify] solver call raised, delivering on the free checks: %s", e)
+        logger.warning("[verify] solver call raised, delivering on the free checks: %s", type(e).__name__)
         return None
     if reply is None or not reply["answer"]:
         logger.warning("[verify] solver gave no usable reply, delivering on the free checks")
@@ -344,14 +344,14 @@ def _verified_question(
     failure = _verification_failure(question, passages, solver)
     if failure is None:
         return _with_citation(question, passages)
-    logger.info("[verify] question rejected (%s); regenerating once", failure)
+    logger.info("Question rejected; regenerating once")
 
     retry = _regenerate(user_prompt + _REJECTED_SUFFIX.format(reason=material("rejection_reason", failure)), focus_concept_ids, passages)
     if retry is not None:
         failure = _verification_failure(retry, passages, solver)
         if failure is None:
             return _with_citation(retry, passages)
-    logger.info("[verify] retry rejected (%s); falling back to true/false", failure)
+    logger.info("Question retry rejected; falling back to true/false")
 
     fallback = _regenerate(
         user_prompt + _TRUE_FALSE_FALLBACK_SUFFIX.format(reason=material("rejection_reason", failure)), focus_concept_ids, passages
@@ -360,7 +360,7 @@ def _verified_question(
         failure = _verification_failure(fallback, passages, solver)
         if failure is None:
             return _with_citation(fallback, passages)
-    logger.warning("[verify] true/false fallback rejected (%s); no question", failure)
+    logger.warning("True/false fallback rejected; no question")
     return None
 
 
@@ -578,15 +578,15 @@ Return ONLY the JSON object {{"questions": [...]}} with no markdown formatting."
             return valid_questions[:num_questions]
 
         except json.JSONDecodeError as e:
-            logger.error(f"Failed to parse JSON response: {e}")
-            logger.debug(f"Raw response: {response}")
+            logger.error(f"Failed to parse JSON response: {type(e).__name__}")
+            logger.debug("Quiz response received")
             return []
 
     except SpendCapReached:
         raise
     except Exception as e:
         propagate_stop(e)
-        logger.error(f"Failed to generate quiz questions: {e}")
+        logger.error(f"Failed to generate quiz questions: {type(e).__name__}")
         return []
 
 
@@ -741,6 +741,6 @@ def generate_single_question(
         except Exception as e:
             propagate_stop(e)
             # Dedup is best-effort — a failure here must not drop the question.
-            logger.warning(f"[dedup] semantic dedup check failed, using question as-is: {e}")
+            logger.warning(f"[dedup] semantic dedup check failed, using question as-is: {type(e).__name__}")
 
     return q

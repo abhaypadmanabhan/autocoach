@@ -54,13 +54,17 @@ logger = logging.getLogger(__name__)
 langfuse: Optional[Langfuse] = None
 
 
+def _capture_text_allowed() -> bool:
+    return "RAILWAY_ENVIRONMENT_NAME" not in os.environ and get_settings().environment in {"development", "test", "staging"}
+
+
 def observe(*args, **kwargs):
     """Choose capture at invocation too, so a later environment change is safe."""
     def decorate(fn):
         @wraps(fn)
         def wrapped(*a, **kw):
             options = dict(kwargs)
-            if get_settings().environment.strip().lower() == "production":
+            if not _capture_text_allowed():
                 options.update(capture_input=False, capture_output=False)
                 # The SDK records str(exception) even with capture disabled.
                 # Keep the original exception outside its decorator boundary.
@@ -85,7 +89,7 @@ def observe(*args, **kwargs):
 
 
 def safe_status_message(error: object) -> str:
-    if get_settings().environment.strip().lower() == "production":
+    if not _capture_text_allowed():
         return type(error).__name__ if isinstance(error, BaseException) else "ObservationError"
     return str(error)
 
@@ -220,9 +224,8 @@ def flush() -> None:
         return
     try:
         langfuse.flush()
-    except Exception:  # pragma: no cover — SDK swallows internally
-        # Failure mode: Langfuse must not break the app.
-        logger.exception("Langfuse flush failed; continuing shutdown")
+    except Exception as error:  # pragma: no cover — SDK swallows internally
+        logger.warning("Langfuse flush failed (%s)", type(error).__name__)
 
 
 def _reset_for_tests() -> None:

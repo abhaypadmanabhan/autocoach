@@ -23,22 +23,29 @@ class PgQuery:
     def __init__(self, db, table):
         self.db, self.table = db, table
         self.op, self.filters, self.bounds, self.data = 'select', {}, None, None
+        self.predicates, self.ordering = [], []
     def select(self, *_a, **_kw): return self
     def eq(self, key, value):
         self.filters[key] = value
         return self
+    def gt(self, key, value):
+        self.predicates.append((key, '>', value)); return self
+    def neq(self, key, value):
+        self.predicates.append((key, '<>', value)); return self
+    def order(self, key, desc=False):
+        self.ordering.append((key, desc)); return self
+    def limit(self, n): return self.range(0, n-1)
+    def or_(self, expression):
+        assert expression == 'error_message.is.null,error_message.neq.deletion_pending'
+        self.predicates.append(('error_message', 'safe_error', 'deletion_pending')); return self
     def range(self, lo, hi):
-        self.bounds = lo, hi
-        return self
+        self.bounds = lo, hi; return self
     def insert(self, data):
-        self.op, self.data = 'insert', data
-        return self
+        self.op, self.data = 'insert', data; return self
     def update(self, data):
-        self.op, self.data = 'update', data
-        return self
+        self.op, self.data = 'update', data; return self
     def delete(self):
-        self.op = 'delete'
-        return self
+        self.op = 'delete'; return self
     def execute(self):
         if self.op == 'delete' and self.table == 'user_concept_mastery': self.db.fail('rows')
         table = sql.Identifier('public', self.table)
@@ -47,20 +54,28 @@ class PgQuery:
             statement = sql.SQL('SELECT row_to_json(t) FROM {} t').format(table)
         elif self.op == 'insert':
             keys = list(self.data)
-            statement = sql.SQL('INSERT INTO {} ({}) VALUES ({}) RETURNING row_to_json({}.*)').format(
-                table, sql.SQL(',').join(map(sql.Identifier, keys)), sql.SQL(',').join(sql.Placeholder() for _ in keys), sql.Identifier(self.table))
+            statement = sql.SQL('INSERT INTO {} ({}) VALUES ({})').format(table,
+                sql.SQL(',').join(map(sql.Identifier, keys)), sql.SQL(',').join(sql.Placeholder() for _ in keys))
             values = [Json(self.data[k]) if isinstance(self.data[k], (dict, list)) else self.data[k] for k in keys]
         elif self.op == 'update':
             statement = sql.SQL('UPDATE {} SET {}').format(table, sql.SQL(',').join(sql.SQL('{}=%s').format(sql.Identifier(k)) for k in self.data))
             values = [Json(v) if isinstance(v, (dict, list)) else v for v in self.data.values()]
         else: statement = sql.SQL('DELETE FROM {}').format(table)
-        if self.filters:
-            statement += sql.SQL(' WHERE ') + sql.SQL(' AND ').join(sql.SQL('{}=%s').format(sql.Identifier(k)) for k in self.filters)
-            values.extend(self.filters.values())
+        clauses = [sql.SQL('{}=%s').format(sql.Identifier(k)) for k in self.filters]
+        values.extend(self.filters.values())
+        for key, operator, value in self.predicates:
+            column = sql.Identifier(key)
+            clauses.append(sql.SQL('({} IS NULL OR {} <> %s)').format(column,column)
+                if operator == 'safe_error' else sql.SQL('{} {} %s').format(column,sql.SQL(operator)))
+            values.append(value)
+        if clauses: statement += sql.SQL(' WHERE ') + sql.SQL(' AND ').join(clauses)
+        if self.ordering:
+            statement += sql.SQL(' ORDER BY ') + sql.SQL(',').join(sql.SQL('{} {}').format(
+                sql.Identifier(k),sql.SQL('DESC' if desc else 'ASC')) for k,desc in self.ordering)
         if self.bounds:
             lo, hi = self.bounds
-            statement += sql.SQL(' LIMIT %s OFFSET %s')
-            values.extend([hi - lo + 1, lo])
+            statement += sql.SQL(' LIMIT %s OFFSET %s'); values.extend([hi-lo+1,lo])
+        if self.op != 'select': statement += sql.SQL(' RETURNING row_to_json({}.*)').format(sql.Identifier(self.table))
         with psycopg2.connect(self.db.url) as conn, conn.cursor() as cur:
             cur.execute(statement, values)
             data = [r[0] for r in cur.fetchall()] if cur.description else []
@@ -72,6 +87,7 @@ class PgClient:
         self.url, self.fault = url, None
         self.objects = {'documents': {}, 'avatars': {}}
         self.vectors = set()
+        self.banned = False
         self.auth = SimpleNamespace(admin=SimpleNamespace(update_user_by_id=Mock(side_effect=self.ban),
             sign_out=Mock(side_effect=self.signout), delete_user=Mock(side_effect=self.auth_delete)))
         self.storage = SimpleNamespace(from_=lambda bucket: Storage(self, bucket))
@@ -86,8 +102,14 @@ class PgClient:
         if self.fault == point:
             self.fault = None
             raise RuntimeError('private ' + point)
-    def ban(self, *_a, **_kw): self.fail('sign_in')
-    def signout(self, *_a, **_kw): self.fail('sign_out')
+    def ban(self, *_a, **_kw):
+        self.fail('sign_in')
+        self.banned = True
+    def signout(self, *_a, **_kw):
+        from supabase_auth.errors import AuthApiError
+        if self.banned:
+            raise AuthApiError('User is banned',403,'user_banned')
+        self.fail('sign_out')
     def auth_delete(self, uid):
         self.fail('auth')
         query(self.url, 'DELETE FROM auth.users WHERE id=%s', (uid,))
@@ -226,6 +248,7 @@ def test_storage_deletion_paginates_without_offset_shift(world, monkeypatch):
 
 def test_two_daily_instances_claim_each_piece_once(database, monkeypatch):
     db = PgClient(database)
+    monkeypatch.setattr(accounts, 'supabase_admin', db)
     monkeypatch.setattr(shared_rate_limit, '_rpc', lambda name, params: db.rpc(name, params).execute().data)
     counts = defaultdict(int)
     from threading import Lock

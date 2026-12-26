@@ -48,7 +48,7 @@ def chunk_text(text: str, chunk_size: int = 1000, chunk_overlap: int = 200) -> l
         logger.info(f"Split text into {len(valid_chunks)} chunks")
         return valid_chunks
     except Exception as e:
-        logger.error(f"Failed to chunk text: {e}")
+        logger.error("Failed to chunk text (%s)", type(e).__name__)
         return []
 
 

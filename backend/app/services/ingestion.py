@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 # Hard caps to prevent file-bomb / extracted-text-bomb DoS and runaway LLM
 # spend. Client-supplied file_size in /documents/register is untrusted —
 # enforce the real byte count after download.
-MAX_EXTRACTED_CHARS = 2_000_000
+MAX_EMBEDDED_CHARACTERS = 2_000_000
 MAX_CHUNKS = 2500
 
 
@@ -87,7 +87,9 @@ def _upsert_vectors(
 INGESTION_COST_USD = "0.20"
 BUDGET_MESSAGE = "AutoCoach has paused new processing for now. Everything already added still works."
 CHUNKS_MESSAGE = "There is no room to process this file. Everything already added still works."
+REGISTRATION_FAILURE_MESSAGE = "This upload could not be registered. Please upload the file again."
 PUBLIC_FAILURES = {
+    REGISTRATION_FAILURE_MESSAGE,
     BUDGET_MESSAGE, CHUNKS_MESSAGE, "No text could be extracted from the document",
     "This file could not be read.", "This PDF could not be read.",
     "This presentation could not be read.", "This file exceeds the size limit.",
@@ -120,22 +122,31 @@ def process_document(document_id: str) -> None:
         user_id = str(document["user_id"])
         if supabase_admin.table("account_deletions").select("user_id").eq("user_id", user_id).execute().data:
             return
-        supabase_admin.table("documents").update({"status": "processing"}).eq("id", document_id).eq("user_id", user_id).execute()
+        if not _update_live_document(document_id, {"status": "processing"}, user_id):
+            return
         with stored_file(document["file_path"], document["file_size"]) as (path, _):
             validate_content(path, document["file_type"])
             units, page_count = _extract_document_text(document["file_type"], path)
         if not units:
             raise FileRejected("No text could be extracted from the document")
         extracted_chars = sum(len(unit["text"]) for unit in units)
-        units = _cap_units(units, MAX_EXTRACTED_CHARS)
+        units = _cap_units(units, MAX_EMBEDDED_CHARACTERS)
         chunks = _chunk_document_text(units)
         chunk_total = len(chunks)
         chunks = chunks[:MAX_CHUNKS]
+        kept = []
+        embedded_characters = 0
+        for chunk in chunks:
+            if embedded_characters + len(chunk["content"]) > MAX_EMBEDDED_CHARACTERS:
+                break
+            kept.append(chunk)
+            embedded_characters += len(chunk["content"])
+        chunks = kept
         if not chunks:
             raise FileRejected("No text could be extracted from the document")
-        if extracted_chars > MAX_EXTRACTED_CHARS or chunk_total > MAX_CHUNKS:
+        if extracted_chars > MAX_EMBEDDED_CHARACTERS or chunk_total > len(chunks):
             _log_truncation(document_id, extracted_chars=extracted_chars, chunk_total=chunk_total,
-                            last_unit=chunks[-1]["metadata"])
+                            last_unit=chunks[-1]["metadata"], kept_chunks=len(chunks))
         try:
             uploads.chunks_room(user_id, len(chunks))
         except HTTPException as error:
@@ -157,8 +168,11 @@ def process_document(document_id: str) -> None:
                 supabase_admin.table("chunks").insert(records[start:start+100]).execute()
             from app.services.concepts import extract_concepts
             extract_concepts(document_id, chunks)
-        supabase_admin.table("documents").update({"status": "ready", "chunk_count": len(chunks),
-            "page_count": page_count, "error_message": None}).eq("id", document_id).eq("user_id", user_id).execute()
+        updated = _update_live_document(document_id, {"status": "ready", "chunk_count": len(chunks),
+            "page_count": page_count, "error_message": None}, user_id)
+        if not updated:
+            delete_document_vectors(document_id, user_id=user_id)
+            supabase_admin.table("chunks").delete().eq("document_id", document_id).execute()
     except Exception as error:
         if vectors_started and user_id:
             try:
@@ -181,6 +195,7 @@ def _log_truncation(
     extracted_chars: int,
     chunk_total: int,
     last_unit: dict,
+    kept_chunks: int,
 ) -> None:
     """
     Record that a ready document was only partly ingested.
@@ -195,29 +210,27 @@ def _log_truncation(
         json.dumps({
             "document_id": document_id,
             "extracted_chars": extracted_chars,
-            "max_extracted_chars": MAX_EXTRACTED_CHARS,
+            "max_extracted_chars": MAX_EMBEDDED_CHARACTERS,
             "chunks_total": chunk_total,
-            "chunks_kept": min(chunk_total, MAX_CHUNKS),
+            "chunks_kept": kept_chunks,
+            "max_embedded_characters": MAX_EMBEDDED_CHARACTERS,
             "max_chunks": MAX_CHUNKS,
             "last_kept_unit": last_unit,
         }),
     )
 
 
-def _mark_document_failed(document_id: str, error_message: str) -> None:
-    """
-    Mark a document as failed with an error message.
+def _update_live_document(document_id: str, data: dict, user_id: str | None = None) -> list[dict]:
+    query = supabase_admin.table("documents").update(data).eq("id", document_id)
+    if user_id:
+        query = query.eq("user_id", user_id)
+    return query.or_("error_message.is.null,error_message.neq.deletion_pending").execute().data or []
 
-    Args:
-        document_id: The ID of the document to mark as failed.
-        error_message: The error message to store.
-    """
+
+def _mark_document_failed(document_id: str, error_message: str) -> None:
     try:
-        supabase_admin.table("documents").update({
-            "status": "failed",
-            "error_message": error_message
-        }).eq("id", document_id).execute()
-        logger.info(f"Marked document {document_id} as failed: {error_message}")
-    except Exception as e:
-        propagate_stop(e)
-        logger.error(f"Failed to mark document {document_id} as failed: {e}")
+        _update_live_document(document_id, {"status": "failed", "error_message": error_message})
+        logger.info("Document processing failed: document_id=%s", document_id)
+    except Exception as error:
+        propagate_stop(error)
+        logger.error("Failed to mark document: document_id=%s error=%s", document_id, type(error).__name__)

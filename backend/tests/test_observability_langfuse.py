@@ -111,8 +111,6 @@ def _observe_kwargs(module_path: str, function_name: str) -> dict[str, object]:
         ("app/services/concepts.py", "extract_concepts"),
         ("app/services/embeddings.py", "get_embeddings"),
         ("app/services/retrieval.py", "retrieve_relevant_chunks"),
-        ("app/services/text_extraction.py", "extract_text_from_pdf"),
-        ("app/services/text_extraction.py", "extract_text_from_pptx"),
         ("app/services/ingestion.py", "_extract_document_text"),
         ("app/services/ingestion.py", "_chunk_document_text"),
         ("app/services/ingestion.py", "_embed_chunks"),
@@ -317,3 +315,12 @@ def test_init_diagnostics_do_not_print_raw_host_or_exception(caplog):
     assert "secret constructor payload" not in printed
     assert "private.langfuse.example" not in logs
     assert "secret constructor payload" not in logs
+
+
+@pytest.mark.parametrize("function_name", ["extract_pdf_pages", "extract_pptx_slides"])
+def test_isolated_parsers_have_no_tracing_or_client_dependencies(function_name):
+    tree = ast.parse((BACKEND_DIR / "app/services/text_extraction.py").read_text())
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == function_name)
+    assert not function.decorator_list
+    assert not any(isinstance(node, ast.ImportFrom) and node.module in
+                   {"app.observability.langfuse", "app.core.supabase", "app.config"} for node in ast.walk(tree))

@@ -194,6 +194,14 @@ def test_over_ceiling_settlement_logs_once_and_clears_draw(database, caplog):
     assert caplog.text.count("exceeded its draw ceiling") == 1
 
 
+def test_reject_wrapper_reports_whether_a_grant_was_released(database):
+    database.rpc_handlers["stage2_upload_reject"] = lambda body: {"allowed": True}
+    assert uploads.reject(UID, "44444444-4444-4444-8444-444444444444") is True
+    assert json.loads(database.requests[-1].content) == {"p_user": UID, "p_id": "44444444-4444-4444-8444-444444444444"}
+    database.rpc_handlers["stage2_upload_reject"] = lambda body: {"allowed": False}
+    assert uploads.reject(UID, "44444444-4444-4444-8444-444444444444") is False
+
+
 def test_upload_cost_and_cancel_wrappers(database):
     database.rpc_handlers["stage2_upload_authorize"] = lambda body: {"allowed": False, "error": "spend_cap_reached"}
     with pytest.raises(SpendCapReached):

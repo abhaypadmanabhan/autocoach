@@ -45,6 +45,12 @@ def api(monkeypatch, tmp_path):
     monkeypatch.setattr(uploads, "authorize", Mock(return_value=grant))
     monkeypatch.setattr(uploads, "complete", Mock(return_value=grant))
     monkeypatch.setattr(uploads, "cancel", Mock())
+    monkeypatch.setattr(uploads, "reject", Mock(return_value=True))
+    def pending(user, upload, path):
+        if str(user) != UID or str(upload) != GID or path != PATH:
+            raise uploads._not_authorised()
+        return grant
+    monkeypatch.setattr(documents, "_pending_upload", pending, raising=False)
     source = tmp_path / "file"
     source.write_bytes(b"%PDF-1.7")
     @contextmanager

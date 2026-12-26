@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from app.core import shared_rate_limit, spend, uploads
 from app.core.supabase import supabase_admin
-from app.services.account_data import rows, storage_files, remove_objects, resume_deletion, delete_document_data, forget_write_window
+from app.services.account_data import rows, storage_files, remove_objects, resume_deletion, delete_document_data, forget_write_window, cleanup_user_external
 
 logger = logging.getLogger(__name__)
 
@@ -29,13 +29,25 @@ def sweep_orphans():
         created = datetime.fromisoformat(created.replace("Z", "+00:00"))
         if created < cutoff and obj["path"] not in documents | grants:
             paths.append(obj["path"])
-    remove_objects("documents", paths)
+    for path in paths:
+        # A document can finish registration after the initial scan.
+        if supabase_admin.table("documents").select("id").eq("file_path", path).limit(1).execute().data:
+            continue
+        grants = supabase_admin.table("upload_grants").select("status,expires_at").eq("file_path", path).execute().data or []
+        now = datetime.now(timezone.utc)
+        if any(g["status"] != "expired" and datetime.fromisoformat(g["expires_at"].replace("Z", "+00:00")) > now for g in grants):
+            continue
+        remove_objects("documents", [path])
 
 
-def retry_deletions():
+def retry_deletions(*, include_completed: bool = True):
     for row in rows("account_deletions"):
         try:
-            if not row.get("completed_at"):
+            if row.get("completed_at"):
+                if not include_completed:
+                    continue
+                cleanup_user_external(row["user_id"])
+            else:
                 resume_deletion(row["user_id"])
             # Completed tombstones also catch a late pre-deletion transaction.
             spend.forget(row["user_id"])
@@ -54,8 +66,15 @@ PIECES = {"uploads": expire_uploads, "orphans": sweep_orphans, "deletions": retr
 
 
 def run_once() -> dict[str, str]:
-    day = datetime.now(timezone.utc).date().isoformat()
+    # Deletion recovery is hourly and is also available on every CLI invocation.
     outcomes = {}
+    try:
+        retry_deletions(include_completed=False)
+        outcomes["unfinished_deletions"] = "ok"
+    except Exception as error:
+        outcomes["unfinished_deletions"] = "failed"
+        logger.error("Hourly deletion retry failed (%s)", type(error).__name__)
+    day = datetime.now(timezone.utc).date().isoformat()
     for name, operation in PIECES.items():
         try:
             # Same atomic database counter used by all API workers. A dated key

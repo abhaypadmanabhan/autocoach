@@ -1,24 +1,26 @@
 """Private parser entry point, invoked with a timeout by safe_files."""
 import json
-import os
+import logging
 import resource
 import sys
 
 
 def main():
-    memory, kind, path, caps_json = sys.argv[1:]
+    memory, kind, path, caps_json, mode = sys.argv[1:]
+    logging.disable(logging.CRITICAL)
+    warning = False
     try:
         resource.setrlimit(resource.RLIMIT_AS, (int(memory), int(memory)))
     except (ValueError, OSError):
-        if os.environ.get("ENVIRONMENT", "production").strip().lower() not in {"development", "test"}:
+        if mode != "local":
             raise
-        print("extraction.memory_limit_unavailable_development", file=sys.stderr)
+        warning = True
     caps = json.loads(caps_json)
     try:
         if kind == "pptx-check":
-            from app.services.safe_files import check_zip
+            from app.services.file_validation import check_zip
             check_zip(path, caps["unzipped_bytes"])
-            print(json.dumps({"valid": True}))
+            print(json.dumps({"valid": True, "memory_limit_warning": warning}))
             return
         from app.services.text_extraction import extract_pdf_pages, extract_pptx_slides
         if kind == "pdf":
@@ -27,12 +29,12 @@ def main():
             units, count = extract_pptx_slides(path, max_slides=caps["pptx_slides"], max_unzipped=caps["unzipped_bytes"])
         else:
             raise ValueError("This file could not be read.")
-        print(json.dumps({"units": units, "count": count}))
+        print(json.dumps({"units": units, "count": count, "memory_limit_warning": warning}))
     except Exception as error:
         # Parser exception messages may contain document text or enormous data.
-        from app.services.safe_files import FileRejected
+        from app.services.file_validation import FileRejected
         message = str(error) if isinstance(error, FileRejected) else "This file could not be read."
-        print(json.dumps({"error": message}))
+        print(json.dumps({"error": message, "memory_limit_warning": warning}))
 
 
 if __name__ == "__main__":

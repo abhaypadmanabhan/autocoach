@@ -182,7 +182,7 @@ def _chunk_ids_by_index(document_id: str, indices: set[int]) -> dict[int, str]:
         )
     except Exception as e:
         propagate_stop(e)
-        logger.error(f"[concepts] evidence lookup failed for document {document_id}: {e}")
+        logger.error(f"[concepts] evidence lookup failed for document {document_id}: {type(e).__name__}")
         return {}
     return {row["chunk_index"]: row["id"] for row in (res.data or [])}
 
@@ -276,7 +276,7 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
             data = json.loads(cleaned_text)
             extraction = ExtractionResponse(**data)
         except (json.JSONDecodeError, ValidationError) as e:
-            logger.error(f"Failed to parse LLM response: {e}\nResponse: {response_text}")
+            logger.error("Failed to parse LLM response: %s", type(e).__name__)
             return
 
         raw_concepts = extraction.concepts
@@ -312,7 +312,7 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
                     name_to_id[concept["concept_name"]] = created_id
             except Exception as e:
                 propagate_stop(e)
-                logger.error(f"Failed to insert concept '{concept['concept_name']}': {e}")
+                logger.error("Failed to insert concept for document %s: %s", document_id, type(e).__name__)
 
         logger.info("Linking prerequisite concepts...")
         for concept in concepts:
@@ -336,7 +336,7 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
                     }).eq("id", current_id).execute()
                 except Exception as e:
                     propagate_stop(e)
-                    logger.error(f"Failed to link parent for concept '{concept['concept_name']}': {e}")
+                    logger.error("Failed to link parent for document %s: %s", document_id, type(e).__name__)
 
         logger.info(f"Concept extraction completed for document {document_id}")
 
@@ -394,7 +394,7 @@ def generate_ai_title(document_id: str, concepts: List[dict], chunks: List[dict]
             if len(new_title) > 60:
                 new_title = new_title[:57] + "..."
 
-            logger.info(f"Setting AI title for document {document_id}: {new_title}")
+            logger.info("Setting AI title for document %s", document_id)
             supabase_admin.table("documents").update({"ai_title": new_title}).eq("id", document_id).execute()
         else:
             logger.warning("Failed to generate AI title.")
@@ -439,7 +439,7 @@ def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
     except Exception as e:
         propagate_stop(e)
         logger.error(
-            f"[concepts] Supabase query failed for concepts table: {type(e).__name__}: {e}"
+            "[concepts] Supabase query failed for concepts table: %s", type(e).__name__
         )
         raise HTTPException(
             status_code=500, detail=f"Failed to query concepts table: {str(e)}"
@@ -509,7 +509,7 @@ def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
         propagate_stop(e)
         # Log but don't fail - we can return concepts without mastery
         logger.warning(
-            f"[concepts] Mastery query failed (proceeding without mastery): {type(e).__name__}: {e}"
+            "[concepts] Mastery query failed (proceeding without mastery): %s", type(e).__name__
         )
         mastery_map = {}
 
@@ -606,7 +606,7 @@ def get_due_concepts(user_id: str, limit: int = 20) -> list[dict]:
                     "[concepts] Due concept query failed using %s for user %s: %s",
                     practice_col,
                     user_id,
-                    col_err,
+                    type(col_err).__name__,
                 )
 
         # Final fallback: return weak concepts only if both practice columns are unavailable
@@ -687,5 +687,5 @@ def get_due_concepts(user_id: str, limit: int = 20) -> list[dict]:
     except Exception as e:
 
         propagate_stop(e)
-        logger.error(f"[concepts] Failed to fetch due concepts: {e}")
+        logger.error(f"[concepts] Failed to fetch due concepts: {type(e).__name__}")
         return []

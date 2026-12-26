@@ -38,6 +38,10 @@ class _Query:
         self.filters.append(lambda r: r.get(column) in values)
         return self
 
+    def gt(self, column, value):
+        self.filters.append(lambda r: r.get(column) > value)
+        return self
+
     def order(self, column):
         self.order_by = column
         return self

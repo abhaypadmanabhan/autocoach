@@ -129,17 +129,21 @@ def test_real_child_reads_pdf_and_parent_survives(tmp_path):
 
 def test_real_sleeping_child_is_killed_at_timeout(monkeypatch):
     original = subprocess.run
+    popen = subprocess.Popen
     def sleeper(_command, **kwargs):
-        return original([sys.executable, '-c', 'import time; time.sleep(30)'], **kwargs)
-    monkeypatch.setattr(safe_files.subprocess, 'run', sleeper)
+        return popen([sys.executable, '-c', 'import time; time.sleep(30)'], **kwargs)
+    monkeypatch.setattr(safe_files.subprocess, 'Popen', sleeper)
     with pytest.raises(safe_files.FileRejected, match='too long'):
         safe_files.run_child([], seconds=0.1, memory_bytes=805306368)
     # A second real process still starts after the timeout.
+    monkeypatch.setattr(safe_files.subprocess, 'Popen', popen)
     assert original([sys.executable, '-c', 'print("alive")'], capture_output=True).stdout == b'alive\n'
 
 
 def test_real_child_memory_ceiling_fails_cleanly(tmp_path, monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
+    from types import SimpleNamespace
+    monkeypatch.setattr(safe_files, "get_settings", lambda: SimpleNamespace(environment="production"))
     # On Linux RLIMIT_AS prevents even the parser imports at this ceiling.
     # macOS may reject the ceiling; that also fails closed, but Linux is the
     # required proof that memory allocation is actually constrained.
@@ -155,13 +159,17 @@ def test_failed_limit_is_development_only(monkeypatch, tmp_path):
     path = tmp_path / "source.pdf"
     path.write_bytes(_pdf_with_pages(["normal text"]))
     monkeypatch.setattr(extraction_child.resource, "setrlimit", Mock(side_effect=ValueError("unsupported")))
-    monkeypatch.setattr(sys, "argv", ["child", "805306368", "pdf", str(path), json.dumps({"pdf_pages": 10})])
-    for environment in ("production", "staging"):
-        monkeypatch.setenv("ENVIRONMENT", environment)
-        with pytest.raises(ValueError, match="unsupported"):
-            extraction_child.main()
-    monkeypatch.setenv("ENVIRONMENT", "test")
-    extraction_child.main()
+    import logging
+    previous = logging.root.manager.disable
+    try:
+        for mode in ("hosted", "unexpected"):
+            monkeypatch.setattr(sys, "argv", ["child", "805306368", "pdf", str(path), json.dumps({"pdf_pages": 10}), mode])
+            with pytest.raises(ValueError, match="unsupported"):
+                extraction_child.main()
+        monkeypatch.setattr(sys, "argv", ["child", "805306368", "pdf", str(path), json.dumps({"pdf_pages": 10}), "local"])
+        extraction_child.main()
+    finally:
+        logging.disable(previous)
 
 
 def test_pptx_registration_metadata_parsing_is_isolated(monkeypatch, tmp_path):
