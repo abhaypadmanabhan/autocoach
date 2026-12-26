@@ -204,3 +204,9 @@ must be available before or with that release. The migration closes direct uploa
 runs: older clients cannot upload into the bucket directly. Redeploying the previous backend does
 not reopen those grants or restore the old upload flow. Keep the compatible backend/clients
 available for rollback, then run the staging gates and hosted log checks before production.
+
+The weekly live Ragas workflow is an operator eval in `development` mode, preserving its
+independent default OpenAI judge and judge embeddings. It now requires the OpenRouter repository
+secret for app retrieval embeddings and synthetic answers through the current primary; trusted
+document ownership and retrieval reservations are enforced by the adapter. The workflow wiring
+is checked locally; it is unproven until the next scheduled run.

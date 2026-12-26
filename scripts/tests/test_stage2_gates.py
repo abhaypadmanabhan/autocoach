@@ -544,6 +544,19 @@ class GatesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--only", result.stdout)
 
+class LiveEvalWorkflowTests(unittest.TestCase):
+    def test_eval_mode_and_openrouter_credentials_cover_the_live_retrieval_path(self):
+        import yaml
+        workflow = yaml.load((ROOT / ".github/workflows/eval-live.yml").read_text(), Loader=yaml.BaseLoader)
+        step = next(step for step in workflow["jobs"]["ragas-live"]["steps"] if step.get("name") == "Run live Ragas eval")
+        self.assertEqual(step["env"]["ENVIRONMENT"], "development")
+        self.assertEqual(step["env"]["OPENROUTER_API_KEY"], "${{ secrets.OPENROUTER_API_KEY }}")
+        self.assertEqual(step["env"]["OPENAI_API_KEY"], "${{ secrets.OPENAI_API_KEY }}")
+        self.assertIn("-m evals.run_ragas --doc all", step["run"])
+        guard = workflow["jobs"]["secrets-guard"]["steps"][0]["run"]
+        self.assertIn('[[ -z "${{ secrets.OPENROUTER_API_KEY }}" ]] && missing+=("OPENROUTER_API_KEY")', guard)
+
+
 class JobBoundaryTests(unittest.TestCase):
     def test_daily_marker_is_looked_up_on_the_day_the_job_runs(self):
         from contextlib import nullcontext

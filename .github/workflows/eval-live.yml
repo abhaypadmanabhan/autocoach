@@ -5,6 +5,7 @@
 #   QDRANT_API_KEY
 #   KIMI_API_KEY
 #   OPENAI_API_KEY
+#   OPENROUTER_API_KEY
 #   SUPABASE_URL
 #   SUPABASE_SECRET_KEY
 #   SUPABASE_PUBLISHABLE_KEY
@@ -56,6 +57,7 @@ jobs:
           [[ -z "${{ secrets.QDRANT_API_KEY }}" ]] && missing+=("QDRANT_API_KEY")
           [[ -z "${{ secrets.KIMI_API_KEY }}" ]] && missing+=("KIMI_API_KEY")
           [[ -z "${{ secrets.OPENAI_API_KEY }}" ]] && missing+=("OPENAI_API_KEY")
+          [[ -z "${{ secrets.OPENROUTER_API_KEY }}" ]] && missing+=("OPENROUTER_API_KEY")
           [[ -z "${{ secrets.SUPABASE_URL }}" ]] && missing+=("SUPABASE_URL")
           [[ -z "${{ secrets.SUPABASE_SECRET_KEY }}" ]] && missing+=("SUPABASE_SECRET_KEY")
           [[ -z "${{ secrets.SUPABASE_PUBLISHABLE_KEY }}" ]] && missing+=("SUPABASE_PUBLISHABLE_KEY")
@@ -100,10 +102,14 @@ jobs:
           QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-          ENVIRONMENT: production
+          # Operator eval: keep the independent judge and its direct embedding
+          # client; app retrieval uses owner-bound, reserved OpenRouter embeddings.
+          # Synthetic answers exercise the current app primary, not a judge swap.
+          ENVIRONMENT: development
         run: |
           LANGFUSE_ARGS=""
           if [[ -n "${{ secrets.LANGFUSE_PUBLIC_KEY }}" && -n "${{ secrets.LANGFUSE_SECRET_KEY }}" && -n "${{ secrets.LANGFUSE_HOST }}" ]]; then
