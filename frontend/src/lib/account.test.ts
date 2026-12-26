@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import AccountDeletedPage from "../app/account-deleted/page";
 import { apiExample } from "./apiExamples";
 import type * as Account from "./account";
+import { ApiError } from "./types";
 import type * as Api from "./api";
 
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.autocoach.test";
@@ -34,6 +35,8 @@ async function withBackend<T>(reply: { status: number; body: unknown } | Error, 
 const client = (log: string[], signOut = async () => {}) => ({
   auth: { signOut: async () => { log.push("sign out"); await signOut(); } },
 });
+/** Let everything that can finish without a timer finish. */
+const settle = async () => { for (let turn = 0; turn < 50; turn += 1) await new Promise((next) => setImmediate(next)); };
 const confirmBody = JSON.stringify(apiExample("me-delete.request"));
 
 for (const [example, page] of [
@@ -65,6 +68,44 @@ test("with no answer from AutoCoach the app does not claim nothing was removed",
     assert.equal(log.length, 1);
     assert.match(deleteFailureMessage(error), /can't tell whether your account was deleted/);
   }
+});
+
+// These two keep their checks outside `withBackend`, which would swallow a failed one.
+test("a deletion that never answers stops waiting and says the app can't tell", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent = t.mock.method(globalThis, "fetch", () => new Promise<Response>(() => {}));
+  const log: string[] = [];
+  let outcome: unknown = "still waiting";
+  void deleteAccount(client(log)).then((page) => { outcome = page; }, (error) => { outcome = error; });
+  await settle();
+  assert.equal(sent.mock.callCount(), 1);
+  t.mock.timers.tick(29_000);
+  await settle();
+  assert.equal(outcome, "still waiting", "a slow deletion gets time to finish");
+  t.mock.timers.tick(1_000);
+  await settle();
+  assert.notEqual(outcome, "still waiting", "the wait never ends");
+  assert.match(deleteFailureMessage(outcome), /can't tell whether your account was deleted/);
+  assert.equal(sent.mock.callCount(), 1, "it is not sent again by itself");
+  assert.deepEqual(log, [], "no sign-out: the account may still exist");
+});
+
+test("a sign-out that never answers cannot hold back the page after a deletion", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ status: "deleted" })));
+  const log: string[] = [];
+  let page = "still waiting";
+  void deleteAccount(client(log, () => new Promise(() => {}))).then((next) => { page = next; });
+  await settle();
+  assert.deepEqual(log, ["sign out"]);
+  t.mock.timers.tick(5_000);
+  await settle();
+  assert.equal(page, "/account-deleted");
+});
+
+// The old token is refused after a deletion, so a retry can get a 401 because the first try worked.
+test("a refused sign-in is not taken as proof that nothing was removed", () => {
+  assert.match(deleteFailureMessage(new ApiError("Unauthorized", 401)), /can't tell whether your account was deleted/);
 });
 
 test("the page after a deletion shows the right sentence", async () => {

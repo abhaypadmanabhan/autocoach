@@ -92,10 +92,11 @@ interface FetchOptions {
   isFormData?: boolean;
   cache?: RequestCache;
   next?: NextFetchRequestConfig;
+  signal?: AbortSignal;
 }
 
 export async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T> {
-  const { method = "GET", body, headers = {}, isFormData = false, cache, next } = options;
+  const { method = "GET", body, headers = {}, isFormData = false, cache, next, signal } = options;
 
   const authHeaders = await getAuthHeaders();
   const fetchHeaders: Record<string, string> = { ...authHeaders, ...headers };
@@ -110,6 +111,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
     body: isFormData ? (body as FormData) : body ? JSON.stringify(body) : undefined,
     cache,
     next,
+    signal,
   });
 
   if (response.status === 401) {
