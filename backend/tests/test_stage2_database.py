@@ -155,7 +155,7 @@ def test_counter_last_unit_is_atomic(database, key, extra, expected):
 def test_money_parallel_reserves_draws_settles_and_alerts(database):
     uid = user(database)
     query(database, "UPDATE public.plan_limits SET value=0.01 WHERE plan='service' AND key='model_budget_usd_month'")
-    results = parallel(lambda n: rpc(database, "stage2_spend_reserve", uid, "quiz", str(n), "0.004", 7200))
+    results = parallel(lambda n: rpc(database, "stage2_spend_reserve", uid, "test", str(n), "0.004", 7200))
     accepted = [r for r in results if r["allowed"]]
     assert len(accepted) == 2
     assert sum(r.get("alert50", False) for r in results) == 1
@@ -170,7 +170,7 @@ def test_money_parallel_reserves_draws_settles_and_alerts(database):
     assert sum(r["allowed"] for r in settlements) == 4
     assert rpc(database, "stage2_spend_settle", rid, next(d["draw_id"] for d in draws if d["allowed"]), "0.001")["allowed"] is False
     rpc(database, "stage2_spend_close", rid)
-    assert rpc(database, "stage2_spend_reserve", uid, "quiz", "after-close", "0.002", 7200)["allowed"]
+    assert rpc(database, "stage2_spend_reserve", uid, "test", "after-close", "0.002", 7200)["allowed"]
     assert query(database, "SELECT spent <= reserved AND reserved <= budget FROM public.model_months") == [(True,)]
     query(database, "UPDATE public.plan_limits SET value=15 WHERE plan='service' AND key='model_budget_usd_month'")
 

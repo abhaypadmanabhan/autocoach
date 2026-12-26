@@ -157,6 +157,17 @@ BEGIN
  UPDATE public.model_months SET budget=greatest(cap,reserved) WHERE month=mon;
  SELECT * INTO r FROM public.spend_reservations WHERE user_id=p_user AND feature=p_feature AND ref=p_ref AND status='open';
  IF FOUND THEN RETURN jsonb_build_object('allowed',r.status='open' AND r.expires_at>now(),'id',r.id,'reserved',r.reserved); END IF;
+ IF p_feature='quiz' THEN
+   -- One account holds two open quiz reservations at most: the new one and its most recently used other.
+   -- Older idle ones are closed at what they spent; a resumed quiz reserves again. The month row is locked above.
+   -- A reservation with a call in flight (drawn>0) is counted but never closed under that call.
+   FOR r IN SELECT * FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place
+       FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open' AND o.month=mon) ranked
+     WHERE place>1 AND drawn=0 LOOP
+     PERFORM public.stage2_spend_close(r.id);
+   END LOOP;
+   SELECT * INTO m FROM public.model_months WHERE month=mon;
+ END IF;
  IF m.reserved+p_amount > cap THEN
    UPDATE public.model_months SET stopped_at=coalesce(stopped_at,now()) WHERE month=mon;
    RETURN jsonb_build_object('allowed',false);
