@@ -8,7 +8,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from zipfile import ZipFile, BadZipFile
+import selectors
+import signal
+from threading import BoundedSemaphore
+
+from app.config import get_settings
+from app.services.file_validation import FileRejected, check_zip
 
 import httpx
 
@@ -18,8 +23,22 @@ from app.core.supabase import supabase_admin
 logger = logging.getLogger(__name__)
 
 
-class FileRejected(ValueError):
-    pass
+# 2M characters may need 24M bytes with JSON surrogate escaping, plus
+# per-unit metadata. 32 MiB fits the maximum extraction without unbounded pipes.
+MAX_CHILD_OUTPUT_BYTES = 32 * 1024 * 1024
+_CHILD_SLOTS = BoundedSemaphore(get_settings().extraction_children_limit)
+_BACKEND = Path(__file__).resolve().parents[2]
+
+
+def _is_hosted() -> bool:
+    return "RAILWAY_ENVIRONMENT_NAME" in os.environ or get_settings().environment not in {"development", "test"}
+
+
+def _child_environment() -> dict[str, str]:
+    allowed = {key: os.environ[key] for key in
+        ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP") if key in os.environ}
+    allowed.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    return allowed
 
 
 def copy_stream(chunks, target, cap: int) -> int:
@@ -62,25 +81,6 @@ def stored_file(file_path: str, expected_bytes: int | None = None):
         yield path, actual
 
 
-def check_zip(source, max_unzipped: int, max_entries: int = 10000) -> None:
-    try:
-        with ZipFile(source) as archive:
-            entries = archive.infolist()
-            names = {entry.filename for entry in entries}
-            if "[Content_Types].xml" not in names or not any(n.startswith("ppt/") for n in names):
-                raise FileRejected("This file could not be read as a PPTX document.")
-            if len(entries) > max_entries or sum(e.file_size for e in entries) > max_unzipped:
-                raise FileRejected("This presentation expands beyond the file safety limit.")
-            actual = 0
-            for entry in entries:
-                with archive.open(entry) as stream:
-                    while chunk := stream.read(64 * 1024):
-                        actual += len(chunk)
-                        if actual > max_unzipped:
-                            raise FileRejected("This presentation expands beyond the file safety limit.")
-    except (BadZipFile, RuntimeError, OSError) as error:
-        raise FileRejected("This file could not be read as a PPTX document.") from error
-
 
 def validate_content(path: Path, file_type: str) -> None:
     with path.open("rb") as source:
@@ -98,24 +98,53 @@ def validate_content(path: Path, file_type: str) -> None:
 
 
 def run_child(command: list[str], *, seconds: float, memory_bytes: int) -> dict:
-    # The child sets the address-space ceiling before importing either parser.
-    environment = dict(os.environ, LANGFUSE_PUBLIC_KEY="", LANGFUSE_SECRET_KEY="", LANGFUSE_HOST="")
-    try:
-        result = subprocess.run([sys.executable, "-m", "app.services.extraction_child",
-            str(memory_bytes), *command], timeout=seconds, capture_output=True, text=True, env=environment)
-    except subprocess.TimeoutExpired:
-        raise FileRejected("This file took too long to read. Try a smaller file.") from None
-    if "extraction.memory_limit_unavailable_development" in result.stderr:
-        logger.warning("Extraction memory limit is unavailable in development; the timeout remains active")
-    if result.returncode:
-        raise FileRejected("This file could not be read within the file safety limits.")
-    try:
-        data = json.loads(result.stdout)
-    except (ValueError, UnicodeError):
-        raise FileRejected("This file could not be read.") from None
-    if data.get("error"):
-        raise FileRejected(data["error"])
-    return data
+    with _CHILD_SLOTS:
+        arguments = [sys.executable, "-m", "app.services.extraction_child", str(memory_bytes),
+                     *command, "hosted" if _is_hosted() else "local"]
+        process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, env=_child_environment(), cwd=_BACKEND, start_new_session=True)
+        output = bytearray()
+        deadline = time.monotonic() + seconds
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise FileRejected("This file took too long to read. Try a smaller file.")
+                    if not selector.select(remaining):
+                        raise FileRejected("This file took too long to read. Try a smaller file.")
+                    room = MAX_CHILD_OUTPUT_BYTES - len(output)
+                    if room <= 0:
+                        raise FileRejected("This file produced too much extraction output.")
+                    chunk = os.read(process.stdout.fileno(), min(64 * 1024, room))
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                process.wait(timeout=max(0.001, deadline-time.monotonic()))
+            if process.returncode:
+                raise FileRejected("This file could not be read within the file safety limits.")
+            try:
+                data = json.loads(output)
+            except (ValueError, UnicodeError):
+                raise FileRejected("This file could not be read.") from None
+            if not isinstance(data, dict):
+                raise FileRejected("This file could not be read.")
+            if data.get("memory_limit_warning"):
+                logger.warning("Extraction memory limit is unavailable in development; the timeout remains active")
+            if data.get("error"):
+                raise FileRejected(data["error"])
+            return data
+        except subprocess.TimeoutExpired:
+            raise FileRejected("This file took too long to read. Try a smaller file.") from None
+        finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            process.wait()
+            process.stdout.close()
 
 
 def extract_isolated(file_type: str, path: Path) -> tuple[list[dict], int]:

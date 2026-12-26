@@ -140,19 +140,18 @@ def _load_chunks(document_id: str) -> list[dict]:
     """Every chunk row of a document in order, paging past Supabase's
     1000-row response limit."""
     rows: list[dict] = []
+    last = None
     while True:
-        res = (
-            supabase_admin.table("chunks")
-            .select("id, content, chunk_index, metadata")
-            .eq("document_id", document_id)
-            .order("chunk_index")
-            .range(len(rows), len(rows) + _PAGE_ROWS - 1)
-            .execute()
-        )
+        query = (supabase_admin.table("chunks").select("id, content, chunk_index, metadata")
+                 .eq("document_id", document_id).order("id").limit(_PAGE_ROWS))
+        if last is not None:
+            query = query.gt("id", last)
+        res = query.execute()
         page = res.data or []
         rows.extend(page)
         if len(page) < _PAGE_ROWS:
-            return rows
+            return sorted(rows, key=lambda row: row["chunk_index"])
+        last = page[-1]["id"]
 
 
 def _document_index(document_id: str, user_id: str) -> _Bm25Index:
@@ -187,7 +186,7 @@ def _dense_ranking(query: str, document_id: str, limit: int, user_id: str) -> li
         raise
     except Exception as e:
         propagate_stop(e)
-        logger.warning("Dense search failed for document %s, using BM25 only: %s", document_id, e)
+        logger.warning("Dense search failed for document %s, using BM25 only: %s", document_id, type(e).__name__)
         return []
 
 
@@ -224,7 +223,7 @@ def retrieve_for_concept(document_id: str, concept: dict, top_k: int = 6, *, use
         propagate_stop(e)
         # No chunk rows to rank lexically; the vector search holds its own
         # copy of each passage, so serve those rather than no question.
-        logger.warning("Lexical index failed for document %s, using dense search only: %s", document_id, e)
+        logger.warning("Lexical index failed for document %s, using dense search only: %s", document_id, type(e).__name__)
         return retrieve_relevant_chunks(query=query, document_id=document_id, top_k=top_k, user_id=user_id)
     if not index.chunks:
         return []

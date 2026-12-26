@@ -14,15 +14,25 @@ PENDING = {"status": "pending", "message": "Your account is closed and sign-in i
 
 
 def rows(table: str, **filters) -> list[dict]:
+    # Most tables have id; the singleton account tables use user_id instead.
+    key = {"account_deletions": "user_id", "user_onboarding": "user_id",
+           "upload_consents": "user_id", "user_daily_usage": "date"}.get(table, "id")
+    if table == "user_daily_usage" and "user_id" not in filters:
+        raise ValueError("Daily usage paging requires an owner")
     result = []
+    last = None
     while True:
         query = supabase_admin.table(table).select("*")
-        for key, value in filters.items():
-            query = query.eq(key, str(value))
-        page = query.range(len(result), len(result) + PAGE - 1).execute().data or []
+        for column, value in filters.items():
+            query = query.eq(column, str(value))
+        query = query.order(key).limit(PAGE)
+        if last is not None:
+            query = query.gt(key, last)
+        page = query.execute().data or []
         result.extend(page)
         if len(page) < PAGE:
             return result
+        last = page[-1][key]
 
 
 def storage_files(bucket: str, prefix: str = "") -> list[dict]:
@@ -65,6 +75,13 @@ def delete_document_data(user_id: str, document: dict) -> None:
     supabase_admin.table("quiz_sessions").delete().eq("user_id", user_id).eq("document_id", did).execute()
     supabase_admin.table("documents").delete().eq("user_id", user_id).eq("id", did).execute()
     drop_document_cache(did, user_id)
+
+
+def cleanup_user_external(user_id: str) -> None:
+    """Re-sweep late workers even after the account's tombstone completed."""
+    delete_user_vectors(user_id)
+    for bucket in ("documents", "avatars"):
+        remove_objects(bucket, [obj["path"] for obj in storage_files(bucket, user_id)])
 
 
 def _pick(row: dict, fields: str) -> dict:
@@ -135,11 +152,12 @@ def request_deletion(user_id: str, token: str | None = None) -> dict:
 
 
 def resume_deletion(user_id: str, token: str | None = None) -> dict:
-    record = rows("account_deletions", user_id=user_id)[0]
-    if record.get("completed_at"):
-        return {"status": "deleted"}
-    done = dict(record.get("parts_done") or {})
+    record = {}
     try:
+        record = rows("account_deletions", user_id=user_id)[0]
+        if record.get("completed_at"):
+            return {"status": "deleted"}
+        done = dict(record.get("parts_done") or {})
         # Preserve document ids before any operation can cascade the rows. The
         # journal contains ids and paths, never email, token or document text.
         if "documents" not in done:
@@ -154,17 +172,18 @@ def resume_deletion(user_id: str, token: str | None = None) -> dict:
             _save(user_id, {"parts_done": done, "last_error": None})
 
         def stop_sign_in():
-            try:
-                supabase_admin.auth.admin.update_user_by_id(user_id, {"ban_duration": "876000h"})
-            except Exception as error:
-                if getattr(error, "code", None) != "user_not_found":
-                    raise
+            # GoTrue refuses logout after a ban, so remove sessions first.
             if token:
                 try:
                     supabase_admin.auth.admin.sign_out(token, scope="global")
                 except Exception as error:
                     if getattr(error, "code", None) not in {"session_not_found", "user_not_found"}:
                         raise
+            try:
+                supabase_admin.auth.admin.update_user_by_id(user_id, {"ban_duration": "876000h"})
+            except Exception as error:
+                if getattr(error, "code", None) != "user_not_found":
+                    raise
         part("sign_in_off", stop_sign_in)
 
         def forget_spend():
@@ -214,7 +233,12 @@ def resume_deletion(user_id: str, token: str | None = None) -> dict:
                        "parts_done": {}, "last_error": None})
         return {"status": "deleted"}
     except Exception as error:
-        _save(user_id, {"attempts": record.get("attempts", 0) + 1,
-                       "last_error": type(error).__name__})
+        # The durable request already closes this account. Status bookkeeping
+        # is best effort and must never replace the pending answer on an outage.
+        try:
+            _save(user_id, {"attempts": record.get("attempts", 0) + 1,
+                           "last_error": type(error).__name__})
+        except Exception as bookkeeping_error:
+            logger.error("Account cleanup status unavailable (%s)", type(bookkeeping_error).__name__)
         logger.error("Account cleanup pending (%s)", type(error).__name__)
         return dict(PENDING)

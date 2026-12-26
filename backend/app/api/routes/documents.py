@@ -31,7 +31,9 @@ from app.models.documents import (
 )
 from app.core import uploads, limits, shared_rate_limit, spend
 from app.services.safe_files import stored_file, validate_content, FileRejected
-from app.services.ingestion import process_document, INGESTION_COST_USD, PUBLIC_FAILURES
+from app.services.ingestion import process_document, INGESTION_COST_USD, PUBLIC_FAILURES, REGISTRATION_FAILURE_MESSAGE
+from app.services.work_stops import propagate_stop
+from datetime import datetime, timezone
 from app.services.retrieval import retrieve_relevant_chunks
 from app.services.concepts import get_document_concepts
 
@@ -120,22 +122,24 @@ def upload_url(request: UploadURLRequest, user_id: UUID = Depends(require_write_
 @router.post("/register", response_model=DocumentResponse)
 def register_document(request: RegisterDocumentRequest, background_tasks: BackgroundTasks,
                       user_id: UUID = Depends(require_write_limit)):
-    # Consume the exact owner/path grant before touching storage. A replay never
-    # removes a previously registered file.
-    grant = uploads.complete(user_id, request.upload_id, request.file_path)
+    grant = _pending_upload(user_id, request.upload_id, request.file_path)
     ext = get_file_extension(request.file_path)
     if (ext not in ALLOWED_EXTENSIONS or request.file_type != ext[1:]
             or request.file_size != grant.declared_bytes):
-        _reject_uploaded_object(grant.file_path)
         raise uploads._not_authorised()
     try:
         with stored_file(grant.file_path, grant.declared_bytes) as (path, actual_size):
             validate_content(path, request.file_type)
     except FileRejected as error:
         _reject_uploaded_object(grant.file_path)
+        uploads.reject(user_id, grant.upload_id)
         raise HTTPException(400, detail=str(error)) from None
-    except Exception:
+    except Exception as error:
+        propagate_stop(error)
         raise HTTPException(503, detail="The uploaded file could not be checked. Please try again.") from None
+    # Only the atomic winner can insert a row. A storage failure above leaves
+    # the pending grant available for the exact same registration retry.
+    grant = uploads.complete(user_id, request.upload_id, request.file_path)
     document_id = str(uuid4())
     data = {"id": document_id, "user_id": str(user_id), "filename": request.filename,
         "file_path": grant.file_path, "file_type": request.file_type, "file_size": actual_size, "status": "pending"}
@@ -144,12 +148,23 @@ def register_document(request: RegisterDocumentRequest, background_tasks: Backgr
         if not rows:
             raise ValueError("No inserted document")
         uploads.complete(user_id, grant.upload_id, grant.file_path, document_id=document_id)
-    except Exception:
-        # Keep the document/grant so expiry cannot delete a live document. A
-        # failed response never starts an untracked ingestion.
+    except Exception as error:
+        supabase_admin.table("documents").update({"status": "failed", "error_message": REGISTRATION_FAILURE_MESSAGE}).eq("id", document_id).eq("user_id", str(user_id)).execute()
+        propagate_stop(error)
         raise HTTPException(503, detail="Could not register the upload. Please try again.") from None
     background_tasks.add_task(process_document, document_id)
     return DocumentResponse(**rows[0], session_id=None)
+
+
+def _pending_upload(user_id: UUID, upload_id: UUID, file_path: str):
+    if not file_path.startswith(f"{user_id}/{upload_id}/"):
+        raise uploads._not_authorised()
+    rows = (supabase_admin.table("upload_grants").select("*").eq("user_id", str(user_id))
+        .eq("id", str(upload_id)).eq("file_path", file_path).eq("status", "pending")
+        .gt("expires_at", datetime.now(timezone.utc).isoformat()).limit(1).execute().data)
+    if not rows:
+        raise uploads._not_authorised()
+    return uploads._grant(rows[0])
 
 
 def _reject_uploaded_object(path: str) -> None:
@@ -377,7 +392,7 @@ def get_document_concepts_endpoint(
         # Re-raise HTTP exceptions (404, 500 from service, etc.)
         raise
     except Exception as e:
-        logger.error(f"[documents/concepts] Unexpected error: {type(e).__name__}: {e}")
+        logger.error("[documents/concepts] Unexpected error: %s", type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to get document concepts"
         )
@@ -628,7 +643,7 @@ def get_progress_summary(user_id: UUID = Depends(get_user_id_from_token)):
         return DocumentProgressSummaryResponse(documents=progress_list)
 
     except Exception as e:
-        logger.error(f"[documents/progress] Failed to get summary: {e}")
+        logger.error(f"[documents/progress] Failed to get summary: {type(e).__name__}")
         raise HTTPException(
             status_code=500, detail="Failed to get progress summary"
         )
@@ -688,7 +703,7 @@ def get_document_progress(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"[documents/progress] Failed to get progress: {e}")
+        logger.error(f"[documents/progress] Failed to get progress: {type(e).__name__}")
         raise HTTPException(
             status_code=500, detail="Failed to get document progress"
         )

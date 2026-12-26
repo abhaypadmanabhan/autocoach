@@ -8,8 +8,7 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 # Parsers run only inside a bounded child in the ingestion path.
-from app.services.safe_files import FileRejected, check_zip
-from app.observability.langfuse import observe
+from app.services.file_validation import FileRejected, check_zip
 
 
 logger = logging.getLogger(__name__)
@@ -45,7 +44,6 @@ def sanitize_text(text: str) -> str:
     return ''.join(cleaned_chars)
 
 
-@observe(name="text_extraction.extract_pdf_pages", as_type="span", capture_input=False, capture_output=False)
 def extract_pdf_pages(file_bytes: bytes | str, *, max_pages: int = 1500) -> tuple[list[dict], int]:
     """
     Extract text from a PDF, one unit per page.
@@ -77,7 +75,6 @@ def extract_pdf_pages(file_bytes: bytes | str, *, max_pages: int = 1500) -> tupl
         raise FileRejected("This PDF could not be read.") from e
 
 
-@observe(name="text_extraction.extract_text_from_pdf", as_type="span", capture_input=False, capture_output=False)
 def extract_text_from_pdf(file_bytes: bytes) -> tuple[str, int]:
     """
     Extract text from a PDF file.
@@ -122,7 +119,6 @@ def _shape_lines(shape, depth: int = 0) -> list[str]:
     return []
 
 
-@observe(name="text_extraction.extract_pptx_slides", as_type="span", capture_input=False, capture_output=False)
 def extract_pptx_slides(file_bytes: bytes | str, *, max_slides: int = 500, max_unzipped: int = 209715200) -> tuple[list[dict], int]:
     """
     Extract text from a PowerPoint file, one unit per slide.
@@ -171,7 +167,6 @@ def extract_pptx_slides(file_bytes: bytes | str, *, max_slides: int = 500, max_u
         raise FileRejected("This presentation could not be read.") from e
 
 
-@observe(name="text_extraction.extract_text_from_pptx", as_type="span", capture_input=False, capture_output=False)
 def extract_text_from_pptx(file_bytes: bytes) -> tuple[str, int]:
     """
     Extract text from a PowerPoint file.

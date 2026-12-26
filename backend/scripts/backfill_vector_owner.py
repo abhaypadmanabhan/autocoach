@@ -10,12 +10,16 @@ if __package__ in {None, ""}:
 def document_owners() -> list[dict]:
     from app.core.supabase import supabase_admin
     documents = []
+    last = None
     while True:
-        page = supabase_admin.table('documents').select('id,user_id').range(
-            len(documents), len(documents) + 499).execute().data or []
+        query = supabase_admin.table("documents").select("id,user_id").order("id").limit(500)
+        if last is not None:
+            query = query.gt("id", last)
+        page = query.execute().data or []
         documents.extend(page)
         if len(page) < 500:
             return documents
+        last = page[-1]["id"]
 
 
 def backfill(*, client, documents: list[dict], collection: str, dry_run: bool = True) -> dict:

@@ -1,5 +1,6 @@
 from datetime import datetime
 from uuid import UUID
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -31,13 +32,13 @@ class RegisterDocumentRequest(BaseModel):
     upload_id: UUID
     filename: str = Field(min_length=1, max_length=512)
     file_path: str = Field(min_length=1, max_length=1024)
-    file_type: str
+    file_type: Literal["pdf", "pptx"]
     file_size: int = Field(gt=0)
 
 
 class UploadURLRequest(BaseModel):
     filename: str = Field(min_length=1, max_length=512)
-    file_type: str
+    file_type: Literal["pdf", "pptx"]
     file_size: int = Field(gt=0)
     consent: bool = False
 

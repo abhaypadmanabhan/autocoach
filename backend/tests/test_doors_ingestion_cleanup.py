@@ -106,6 +106,11 @@ def test_orphan_sweep_preserves_live_documents_pending_grants_and_young_objects(
     def rows(table, **_filters):
         return [{'file_path':'live'}] if table == 'documents' else [{'file_path':'pending'}]
     monkeypatch.setattr(daily_cleanup,'rows',rows)
+    from unittest.mock import MagicMock
+    db = MagicMock()
+    db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
+    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = []
+    monkeypatch.setattr(daily_cleanup,'supabase_admin',db)
     monkeypatch.setattr(daily_cleanup,'storage_files',lambda _bucket: [
         {'path':path,'created_at':older if path != 'young' else younger}
         for path in ['live','pending','orphan','young']])
@@ -119,7 +124,8 @@ def test_failed_daily_piece_does_not_stop_the_others(monkeypatch):
     monkeypatch.setattr(shared_rate_limit,'check',lambda *_a: None)
     failed, healthy = Mock(side_effect=OSError()), Mock()
     monkeypatch.setattr(daily_cleanup,'PIECES',{'bad':failed,'good':healthy})
-    assert daily_cleanup.run_once() == {'bad':'failed','good':'ok'}
+    monkeypatch.setattr(daily_cleanup,'retry_deletions',lambda **_kw: None)
+    assert daily_cleanup.run_once() == {'unfinished_deletions':'ok','bad':'failed','good':'ok'}
     healthy.assert_called_once()
 
 
@@ -130,10 +136,13 @@ def test_completed_deletions_still_reconcile_late_spend(monkeypatch):
     resume = Mock()
     monkeypatch.setattr(spend,'forget',forget)
     monkeypatch.setattr(daily_cleanup,'resume_deletion',resume)
+    external = Mock()
+    monkeypatch.setattr(daily_cleanup,'cleanup_user_external',external)
     rate_cleanup = Mock()
     monkeypatch.setattr(daily_cleanup,'forget_write_window',rate_cleanup)
     daily_cleanup.retry_deletions()
     rate_cleanup.assert_called_once_with('gone')
+    external.assert_called_once_with('gone')
     forget.assert_called_once_with('gone')
     resume.assert_not_called()
 

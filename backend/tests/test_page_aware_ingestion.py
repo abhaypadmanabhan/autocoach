@@ -187,6 +187,7 @@ class _Table:
 
     def update(self, data):
         self.db.updates.append((self.name, data))
+        self._op, self._data = "update", data
         return self
 
     def select(self, *_a, **_k):
@@ -201,6 +202,9 @@ class _Table:
     def eq(self, *_a, **_k):
         return self
 
+    def or_(self, *_a, **_k):
+        return self
+
     def gte(self, *_a, **_k):
         return self
 
@@ -208,6 +212,9 @@ class _Table:
         return self
 
     def execute(self):
+        if self.name == "documents" and self._op == "update":
+            self.db.document["row"].update(self._data)
+            return SimpleNamespace(data=[dict(self.db.document["row"])])
         if self.name == "documents" and self._op == "select":
             return SimpleNamespace(data=[self.db.document["row"]])
         return SimpleNamespace(data=[])

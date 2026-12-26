@@ -260,7 +260,7 @@ def _grading_passages(
         )
     except Exception as e:
         propagate_stop(e)
-        logger.warning(f"Grading passages unavailable, grading without them: {e}")
+        logger.warning(f"Grading passages unavailable, grading without them: {type(e).__name__}")
         return []
     passages = []
     for chunk in chunks or []:
@@ -327,7 +327,7 @@ def _parse_grade(response: str, correct_answer: str) -> dict:
     feedback = str(result.get("feedback") or "Answer evaluated.")[:1000]
     score = result.get("score")
     if isinstance(score, bool) or not isinstance(score, (int, float)) or score not in (0, 1, 2):
-        logger.warning(f"Grader returned no usable score ({score!r}); binary fallback")
+        logger.warning("Grader returned no usable score; binary fallback")
         return _free_text_result(result.get("is_correct") is True, feedback, correct_answer)
 
     score = int(score)
@@ -414,7 +414,7 @@ def evaluate_free_text(
             try:
                 result = _parse_grade(response, correct_answer)
             except (json.JSONDecodeError, TypeError, ValueError) as e:
-                logger.error(f"Failed to parse evaluation JSON: {e}")
+                logger.error(f"Failed to parse evaluation JSON: {type(e).__name__}")
                 mark_current_observation_error(f"Unparseable evaluation JSON: {e}")
                 return _free_text_result(
                     False, "Could not evaluate. Please retry.", correct_answer
@@ -431,7 +431,7 @@ def evaluate_free_text(
             raise
         except Exception as e:
             propagate_stop(e)
-            logger.error(f"Error evaluating free text answer: {e}")
+            logger.error(f"Error evaluating free text answer: {type(e).__name__}")
             mark_current_observation_error(f"Free-text evaluation raised: {e}")
             return _free_text_result(
                 False, "Could not evaluate. Please try again.", correct_answer
@@ -471,7 +471,7 @@ def evaluate_answer(
             session_id=session_id, user_id=user_id, document_id=document_id,
         )
 
-    logger.warning(f"Unknown question type: {question_type}")
+    logger.warning("Unknown question type")
     is_correct = normalize_answer(user_answer) == normalize_answer(correct_answer)
     return {
         "is_correct": is_correct,

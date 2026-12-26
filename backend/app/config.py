@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import List
 
-from pydantic import model_validator
+from pydantic import model_validator, PositiveInt
 from pydantic_settings import BaseSettings
 
 PRODUCTION_QDRANT_COLLECTION = "documents"
@@ -107,6 +107,9 @@ class Settings(BaseSettings):
 
     # Sentry
     sentry_dsn: str | None = None
+
+    # Parser memory is budgeted per child; excess callers wait for a slot.
+    extraction_children_limit: PositiveInt = 2
 
     @model_validator(mode="after")
     def _staging_has_its_own_collection(self):

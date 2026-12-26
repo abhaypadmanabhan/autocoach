@@ -118,7 +118,7 @@ def store_vectors(
         logger.info(f"Stored {len(points)} vectors in collection '{collection_name}'")
         return point_ids
     except Exception as e:
-        logger.error(f"Failed to store vectors: {e}")
+        logger.error(f"Failed to store vectors: {type(e).__name__}")
         # A document whose upload stops part-way is marked failed; do not
         # leave its earlier batches behind as orphan points.
         delete_document_vectors(document_id, collection_name, user_id=user_id)
@@ -197,7 +197,7 @@ def search_vectors(
         logger.info(f"Search found {len(results)} results for document {document_id}")
         return results
     except Exception as e:
-        logger.error(f"Failed to search vectors: {e}")
+        logger.error(f"Failed to search vectors: {type(e).__name__}")
         raise
 
 
@@ -205,7 +205,7 @@ def search_vectors(
 try:
     ensure_collection_exists()
 except Exception as e:
-    logger.error(f"Failed to initialize Qdrant collection: {e}")
+    logger.error(f"Failed to initialize Qdrant collection: {type(e).__name__}")
 
 
 async def keepalive_loop(interval_s: int) -> None:
@@ -228,7 +228,7 @@ async def keepalive_loop(interval_s: int) -> None:
                 await asyncio.to_thread(qdrant_client.get_collections)
                 logger.debug("Qdrant keep-alive ping ok")
             except Exception as e:
-                logger.warning("Qdrant keep-alive ping failed: %s", e)
+                logger.warning("Qdrant keep-alive ping failed: %s", type(e).__name__)
     except asyncio.CancelledError:
         logger.info("Qdrant keep-alive stopped")
         raise
