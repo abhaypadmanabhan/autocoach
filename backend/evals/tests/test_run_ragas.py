@@ -178,12 +178,34 @@ def test_live_retrieve_maps_point_ids_and_content_only(monkeypatch):
     import sys
     import types
 
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+
+    from app.core import spend
+    import app.core.supabase as database
+
+    seen = {}
     fake = types.ModuleType("app.services.retrieval")
-    fake.retrieve_relevant_chunks = lambda **_kwargs: [
-        {"id": "pt-1", "content": "TEST FIXTURE c1", "chunk_index": 0, "score": 0.9},
-        {"content": "TEST FIXTURE c2", "chunk_index": 1, "score": 0.8},
-    ]
+
+    def retrieve(**kwargs):
+        seen["retrieve"] = kwargs
+        return [
+            {"id": "pt-1", "content": "TEST FIXTURE c1", "chunk_index": 0, "score": 0.9},
+            {"content": "TEST FIXTURE c2", "chunk_index": 1, "score": 0.8},
+        ]
+    fake.retrieve_relevant_chunks = retrieve
     monkeypatch.setitem(sys.modules, "app.services.retrieval", fake)
+    # The adapter looks the document's owner up itself and holds money for the one embedding call.
+    admin = MagicMock()
+    owners = admin.table.return_value.select.return_value.eq.return_value.execute.return_value
+    owners.data = [{"user_id": "owner-1"}]
+    monkeypatch.setattr(database, "supabase_admin", admin)
+
+    @contextmanager
+    def reservation(user_id, feature, ref, amount):
+        seen["reservation"] = (user_id, feature, amount)
+        yield
+    monkeypatch.setattr(spend, "reservation", reservation)
 
     out = rr.live_retrieve(query="q", document_id="d", top_k=2)
 
@@ -191,6 +213,13 @@ def test_live_retrieve_maps_point_ids_and_content_only(monkeypatch):
         {"id": "pt-1", "content": "TEST FIXTURE c1"},
         {"id": None, "content": "TEST FIXTURE c2"},
     ]
+    admin.table.return_value.select.return_value.eq.assert_called_once_with("id", "d")
+    assert seen["reservation"] == ("owner-1", "eval_retrieval", "0.01")
+    assert seen["retrieve"] == {"query": "q", "document_id": "d", "top_k": 2, "user_id": "owner-1"}
+
+    owners.data = []
+    with pytest.raises(ValueError, match="no trusted owner"):
+        rr.live_retrieve(query="q", document_id="unknown", top_k=2)
 
 
 def test_safe_chunk_ids_keeps_order_and_null_gaps():
