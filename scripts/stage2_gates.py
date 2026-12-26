@@ -1132,6 +1132,8 @@ class Gates:
         require(any(row.get("id") == did for row in exported["documents"]) and any(row.get("id") == started["session_id"] for row in exported["sessions"]), "export omitted this account's work")
         require(bool(re.fullmatch(r'attachment; filename="autocoach-export-\d{4}-\d{2}-\d{2}\.json"', headers.get("Content-Disposition", ""))), "export has no download filename")
         require(isinstance(exported.get("onboarding"), dict) and exported["onboarding"].get("goal") == "exam", "export omitted saved onboarding")
+        # A test account has no profile row, like most real accounts: the details come from the sign-in record.
+        require(exported["user"].get("email") == user["email"] and bool(exported["user"].get("created_at")), "export omitted the account's email or join date")
         self.no_key(exported)
         catalogue = self.catalogue()
         # Capture indirect keys before cascades, so orphan chunks/questions cannot disappear from the check.

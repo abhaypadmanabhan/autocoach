@@ -533,6 +533,8 @@ class Stack:
         if path == "/me/export":
             template = json.loads((ROOT / "ios/AutoCoachTests/Fixtures/api-stage2/me-export.response.json").read_text())
             own = next((row for row in self.tables["users"] if row["id"] == uid), {"id": uid})
+            if self.broken != "export-no-email":
+                own = {"email": self.accounts[uid]["email"], "created_at": now(), **{k: v for k, v in own.items() if v is not None}}
             exported = {"format": "autocoach-export-v1", "exported_at": now(), "onboarding": None,
                         "user": {key: own.get(key) for key in template["user"]}, "documents": [], "sessions": [], "daily_usage": []}
             onboarding = next((row for row in self.tables["user_onboarding"] if row["user_id"] == uid), None)
@@ -906,6 +908,9 @@ class GatesTests(unittest.TestCase):
 
     def test_break_private_key_under_alias_in_session(self):
         self.assert_broken_property(7, "alias-session", "private text")
+
+    def test_break_export_without_the_account_email(self):
+        self.assert_broken_property(6, "export-no-email", "email or join date")
 
     def test_break_private_key_under_alias_in_export(self):
         self.assert_broken_property(7, "alias-export", "private text")

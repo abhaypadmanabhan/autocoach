@@ -1,5 +1,6 @@
 """Deletion/export over real disposable Postgres and fake storage/auth/vectors."""
 from collections import defaultdict
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -94,8 +95,13 @@ class PgClient:
         self.vectors = set()
         self.banned = False
         self.auth = SimpleNamespace(admin=SimpleNamespace(update_user_by_id=Mock(side_effect=self.ban),
-            sign_out=Mock(side_effect=self.signout), delete_user=Mock(side_effect=self.auth_delete)))
+            sign_out=Mock(side_effect=self.signout), delete_user=Mock(side_effect=self.auth_delete),
+            get_user_by_id=Mock(side_effect=self.auth_user)))
         self.storage = SimpleNamespace(from_=lambda bucket: Storage(self, bucket))
+    def auth_user(self, uid):
+        email = query(self.url, 'SELECT email FROM auth.users WHERE id=%s', (uid,))[0][0]
+        return SimpleNamespace(user=SimpleNamespace(id=uid, email=email, created_at=datetime(2026, 11, 2, 9, tzinfo=timezone.utc),
+            user_metadata={'full_name': 'Ada Student'}))
     def table(self, name): return PgQuery(self, name)
     def rpc(self, name, params):
         def execute():
@@ -282,3 +288,29 @@ def test_daily_retry_erases_a_late_write_window_for_completed_deletion(world):
     query(db.url, "INSERT INTO public.shared_rate_windows(key,started_at,hits,window_seconds) VALUES (%s,now(),1,60)", (f'write:{uid}',))
     daily_cleanup.retry_deletions()
     assert query(db.url, 'SELECT count(*) FROM public.shared_rate_windows WHERE key=%s', (f'write:{uid}',)) == [(0,)]
+
+
+def test_export_takes_email_name_and_join_date_from_the_sign_in_record_when_there_is_no_profile_row(world):
+    db, uid, *_ = world
+    query(db.url, 'DELETE FROM public.users WHERE id=%s', (uid,))
+    user = accounts.export_account(uid)['user']
+    assert user == {'id': uid, 'email': f'{uid}@example.com', 'full_name': 'Ada Student', 'plan_type': 'free',
+                    'total_xp': 0, 'created_at': '2026-11-02T09:00:00+00:00'}
+    db.auth.admin.get_user_by_id.assert_called_once_with(uid)
+
+
+def test_export_fills_only_the_missing_profile_fields_and_survives_a_sign_in_service_outage(world):
+    db, uid, *_ = world
+    query(db.url, 'UPDATE public.users SET email=NULL, full_name=NULL WHERE id=%s', (uid,))
+    user = accounts.export_account(uid)['user']
+    assert (user['email'], user['full_name']) == (f'{uid}@example.com', 'Ada Student')
+    assert user['created_at'] != '2026-11-02T09:00:00+00:00' and user['plan_type'] == 'free'
+    db.auth.admin.get_user_by_id.side_effect = RuntimeError('sign-in service down')
+    assert accounts.export_account(uid)['user']['email'] is None
+
+
+def test_export_of_a_complete_profile_does_not_read_the_sign_in_record(world):
+    db, uid, *_ = world
+    query(db.url, "UPDATE public.users SET full_name='Ada' WHERE id=%s", (uid,))
+    accounts.export_account(uid)
+    db.auth.admin.get_user_by_id.assert_not_called()

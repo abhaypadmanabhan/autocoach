@@ -111,9 +111,30 @@ def _pick(row: dict, fields: str) -> dict:
     return {key: row.get(key) for key in fields.split()}
 
 
+def _account_details(user_id: str) -> dict:
+    """The profile row, completed from the sign-in record: most accounts have no profile row."""
+    found = rows("users", id=user_id)
+    user = _pick(found[0] if found else {"id": user_id}, "id email full_name plan_type total_xp created_at")
+    if any(user[key] is None for key in ("email", "full_name", "created_at")):
+        try:
+            record = supabase_admin.auth.admin.get_user_by_id(user_id).user
+        except Exception as error:  # the export of everything else is still worth having
+            logger.warning("export.sign_in_record_unavailable %s", type(error).__name__)
+            record = None
+        if record is not None:
+            joined = record.created_at
+            known = {"email": record.email, "full_name": (record.user_metadata or {}).get("full_name"),
+                     "created_at": joined.isoformat() if hasattr(joined, "isoformat") else joined}
+            user.update({key: value for key, value in known.items() if user[key] is None})
+    if user["plan_type"] is None:
+        user["plan_type"] = "free"
+    if user["total_xp"] is None:
+        user["total_xp"] = 0
+    return user
+
+
 def export_account(user_id: str) -> dict:
     user_id = str(UUID(str(user_id)))
-    user = rows("users", id=user_id)
     onboarding = rows("user_onboarding", user_id=user_id)
     mastery = {r["concept_id"]: r for r in rows("user_concept_mastery", user_id=user_id)}
     documents = []
@@ -141,7 +162,7 @@ def export_account(user_id: str) -> dict:
             data["questions"].append(q)
         sessions.append(data)
     return {"format": "autocoach-export-v1", "exported_at": datetime.now(timezone.utc).isoformat(),
-        "user": _pick(user[0] if user else {"id": user_id}, "id email full_name plan_type total_xp created_at"),
+        "user": _account_details(user_id),
         "onboarding": _pick(onboarding[0], "goal experience_level study_frequency learning_topics") if onboarding else None,
         "documents": documents, "sessions": sessions,
         "daily_usage": [_pick(row, "date quizzes_used extra_quizzes") for row in rows("user_daily_usage", user_id=user_id)]}
