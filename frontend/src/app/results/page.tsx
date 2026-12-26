@@ -19,6 +19,7 @@ import { createBrowserClient } from "@/lib/supabase/client";
 import { getErrorMessage } from "@/lib/api";
 import { analytics } from "@/lib/analytics";
 import { isAwaitingGrade } from "@/lib/lateVerdict";
+import type { SessionQuestionDetail } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 import {
@@ -279,17 +280,7 @@ function Stat({
   );
 }
 
-type ReviewItem = {
-  question_id: string;
-  question_number: number;
-  question_text: string;
-  user_answer: string | null;
-  correct_answer: string;
-  is_correct: boolean | null;
-  explanation?: string | null;
-};
-
-function ReviewList({ items }: { items: ReviewItem[] }) {
+function ReviewList({ items }: { items: SessionQuestionDetail[] }) {
   if (items.length === 0) {
     return (
       <div className="p-8 rounded-md border border-dashed border-[var(--line-default)] text-center text-[13px] text-[var(--fg-tertiary)]">
@@ -306,7 +297,7 @@ function ReviewList({ items }: { items: ReviewItem[] }) {
   );
 }
 
-function ReviewRow({ q }: { q: ReviewItem }) {
+function ReviewRow({ q }: { q: SessionQuestionDetail }) {
   const [open, setOpen] = useState(false);
   return (
     <div>
@@ -375,15 +366,24 @@ function ReviewRow({ q }: { q: ReviewItem }) {
               </p>
             </div>
           )}
-          <div>
-            <span className="block font-mono text-[10.5px] uppercase tracking-[0.12em] text-[var(--fg-tertiary)] mb-1">
-              Correct answer
-            </span>
-            <p className="text-[13px] font-medium text-[var(--fg-primary)]">
-              {q.correct_answer}
+          {q.is_correct === null && (
+            <p className="text-[14px] text-[var(--fg-secondary)]">
+              {isAwaitingGrade(q)
+                ? "The correct answer shows here once your answer is graded."
+                : "You didn't answer this question, so its answer stays hidden."}
             </p>
-          </div>
-          {q.explanation && <Explanation text={q.explanation} />}
+          )}
+          {q.is_correct !== null && q.correct_answer && (
+            <div>
+              <span className="block font-mono text-[10.5px] uppercase tracking-[0.12em] text-[var(--fg-tertiary)] mb-1">
+                Correct answer
+              </span>
+              <p className="text-[13px] font-medium text-[var(--fg-primary)]">
+                {q.correct_answer}
+              </p>
+            </div>
+          )}
+          {q.is_correct !== null && q.explanation && <Explanation text={q.explanation} />}
         </div>
       )}
     </div>

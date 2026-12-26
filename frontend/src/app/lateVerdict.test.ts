@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 
+import { apiExample } from "../lib/apiExamples";
 import type { QuizSession, SessionQuestionDetail } from "../lib/types";
 
 // Run the real Results page and the real useQuiz hooks. React state, SWR's cache and the API are replaced. No DOM or new dependency.
@@ -55,6 +56,7 @@ const stubs: Record<string, unknown> = {
   "@/lib/analytics": { analytics: { capture: (name: string, props: Record<string, unknown>) => events.push({ name, props }) } },
   "@/lib/api": { getErrorMessage: String, apiFetch: (path: string) => { calls.push(path); return answer(); } },
   "@/components/primitives-acx/ScoreGauge": { ScoreGauge: ({ score }: { score: number }) => `${score}%` },
+  "@/components/primitives-acx/WhyInset": { Explanation: ({ text }: { text: string }) => text },
   "@/components/primitives-acx/Confetti": { Confetti: () => "CONFETTI" },
 };
 const real: Record<string, string> = { "@/hooks/useQuiz": "../hooks/useQuiz.ts", "@/lib/lateVerdict": "../lib/lateVerdict.ts" };
@@ -85,6 +87,19 @@ function text(node: unknown): string {
   if (!node || typeof node !== "object" || !("props" in node)) return "";
   const { type, props } = node as Element;
   return text(typeof type === "function" ? (type as Fn)(props) : props.children);
+}
+/** Click every review row of a fresh render, so each one shows its details. */
+function expandRows() {
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!node || typeof node !== "object" || !("props" in node)) return;
+    const { type, props } = node as Element;
+    if (type === "button") return void (props.onClick as Fn)();
+    walk(typeof type === "function" ? (type as Fn)(props) : props.children);
+  };
+  next = 0;
+  walk(Page({}));
+  effects = [];
 }
 /** Render, run effects and let promises settle until nothing changes. */
 async function settle(): Promise<string> {
@@ -187,4 +202,37 @@ test("leaving Results stops polling and ignores an in-flight grade", async () =>
     assert.equal(dirty, false, "no cache or state update after leaving");
     assert.deepEqual(events, []);
   }
+});
+
+/** The text of each row in the All tab, by question number. */
+function rows(html: string, questions: SessionQuestionDetail[]): string[] {
+  const starts = questions.map((question) => html.indexOf(question.question_text));
+  return starts.map((start, i) => html.slice(start, starts[i + 1] ?? html.length));
+}
+
+test("an unfinished session shows a key and explanation only for its graded question", async () => {
+  const example = apiExample<QuizSession>("session.unfinished").questions;
+  // A server that still sent the keys must not get them onto the page either.
+  const leaky = example.map((question) => ({
+    ...question, correct_answer: question.correct_answer ?? "LEAKED KEY", explanation: question.explanation ?? "LEAKED WHY",
+  }));
+  for (const questions of [example, leaky]) {
+    await open(questions, "active", never);
+    expandRows();
+    const [graded, ungraded, unanswered] = rows(await settle(), questions);
+    assert.match(graded, /Correct answer B .*oxidative phosphorylation/);
+    assert.match(ungraded, /Not graded yet .*You said More surface\. .*once your answer is graded/);
+    assert.match(unanswered.slice(0, 200), /Not answered .*You didn't answer this question/);
+    for (const row of [ungraded, unanswered.split("Which organelle")[0]]) assert.doesNotMatch(row, /Correct answer|LEAKED/);
+  }
+});
+
+test("a late grade brings its answer and explanation with it", async () => {
+  const questions = [q(1, true), { ...q(2, null), correct_answer: null, explanation: null }];
+  await open(questions, "active", async () => ({
+    eval_status: "complete", session_complete: true,
+    result: { is_correct: false, correct_answer: "The late key", explanation: "The late reason" },
+  }));
+  expandRows();
+  assert.match(rows(await settle(), questions)[1], /Correct answer The late key The late reason/);
 });
