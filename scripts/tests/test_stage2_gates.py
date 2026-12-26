@@ -991,9 +991,30 @@ class LiveEvalWorkflowTests(unittest.TestCase):
         self.assertEqual(step["env"]["ENVIRONMENT"], "development")
         self.assertEqual(step["env"]["OPENROUTER_API_KEY"], "${{ secrets.OPENROUTER_API_KEY }}")
         self.assertEqual(step["env"]["OPENAI_API_KEY"], "${{ secrets.OPENAI_API_KEY }}")
-        self.assertIn("-m evals.run_ragas --doc all", step["run"])
+        self.assertEqual(step["run"].strip(), ".venv-evals/bin/python -m evals.run_ragas --doc all --no-langfuse")
+        self.assertEqual(step["env"]["LANGFUSE_TRACING_ENABLED"], "false")
+        encoded = json.dumps(workflow)
+        for name in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST"):
+            self.assertNotIn("secrets." + name, encoded)
+        text = (ROOT / ".github/workflows/eval-live.yml").read_text()
+        self.assertIn("staging or a dedicated eval project", text)
+        self.assertIn("never production", text)
         guard = workflow["jobs"]["secrets-guard"]["steps"][0]["run"]
         self.assertIn('[[ -z "${{ secrets.OPENROUTER_API_KEY }}" ]] && missing+=("OPENROUTER_API_KEY")', guard)
+
+
+class ReleaseOrderTests(unittest.TestCase):
+    def test_backfill_runs_on_both_sides_of_deploy_after_staging_gates(self):
+        section = (ROOT / "docs/release/staging.md").read_text().split("## Stage 2 release order", 1)[1]
+        before = section.index("python scripts/backfill_vector_owner.py --apply")
+        after = section.index("python scripts/backfill_vector_owner.py --apply", before + 1)
+        self.assertLess(section.index("scripts/verify stage2-gates"), before)
+        self.assertLess(before, section.index("Deploy the backend"))
+        self.assertLess(section.index("Deploy the backend"), after)
+        self.assertLess(after, section.index("client.scroll"))
+        self.assertIn('point.payload', section)
+        self.assertIn('UUID(', section)
+        self.assertIn('raise SystemExit', section)
 
 
 class JobBoundaryTests(unittest.TestCase):
