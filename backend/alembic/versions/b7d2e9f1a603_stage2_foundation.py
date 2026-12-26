@@ -157,6 +157,17 @@ BEGIN
  UPDATE public.model_months SET budget=greatest(cap,reserved) WHERE month=mon;
  SELECT * INTO r FROM public.spend_reservations WHERE user_id=p_user AND feature=p_feature AND ref=p_ref AND status='open';
  IF FOUND THEN RETURN jsonb_build_object('allowed',r.status='open' AND r.expires_at>now(),'id',r.id,'reserved',r.reserved); END IF;
+ IF p_feature='quiz' THEN
+   -- One account holds two open quiz reservations at most: the new one and its most recently used other.
+   -- Older idle ones are closed at what they spent; a resumed quiz reserves again. The month row is locked above.
+   -- A reservation with a call in flight (drawn>0) is counted but never closed under that call.
+   FOR r IN SELECT * FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place
+       FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open' AND o.month=mon) ranked
+     WHERE place>1 AND drawn=0 LOOP
+     PERFORM public.stage2_spend_close(r.id);
+   END LOOP;
+   SELECT * INTO m FROM public.model_months WHERE month=mon;
+ END IF;
  IF m.reserved+p_amount > cap THEN
    UPDATE public.model_months SET stopped_at=coalesce(stopped_at,now()) WHERE month=mon;
    RETURN jsonb_build_object('allowed',false);
@@ -303,6 +314,7 @@ BEGIN
  IF docs>=cap THEN RETURN jsonb_build_object('allowed',false,'error','documents','limit',cap); END IF;
  -- Count only after consent and document count, refund all later refusals.
  result := public.stage2_count(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date,p_admin);
+ IF result ? 'error' THEN RETURN result; END IF;
  IF NOT (result->>'allowed')::boolean THEN RETURN result || jsonb_build_object('error','upload'); END IF;
  SELECT value INTO STRICT cap FROM public.plan_limits l WHERE l.plan=v_plan AND key='stored_bytes';
  IF ubytes+p_bytes>cap THEN
@@ -346,6 +358,16 @@ BEGIN
  IF NOT FOUND THEN RETURN jsonb_build_object('allowed',false); END IF;
  PERFORM public.stage2_give_back(p_user,'upload',1,(g.created_at AT TIME ZONE 'UTC')::date);
  RETURN jsonb_build_object('allowed',true);
+END $$;
+CREATE OR REPLACE FUNCTION public.stage2_upload_reject(p_user uuid,p_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+ -- The backend refused and removed the file. The document slot and its bytes are free at once;
+ -- the daily upload stays counted, so refused files cannot be repeated without end.
+ PERFORM pg_advisory_xact_lock(20261225,2);
+ UPDATE public.upload_grants SET status='expired' WHERE id=p_id AND user_id=p_user
+ AND (status='pending' OR (status='used' AND document_id IS NULL));
+ RETURN jsonb_build_object('allowed',FOUND);
 END $$;
 CREATE OR REPLACE FUNCTION public.stage2_upload_document_deleted()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
@@ -420,7 +442,9 @@ UPDATE storage.buckets SET file_size_limit=20971520,allowed_mime_types=ARRAY['ap
 INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 VALUES('avatars','avatars',true,2097152,ARRAY['image/png','image/jpeg','image/webp']::text[])
 ON CONFLICT(id) DO UPDATE SET public=true,file_size_limit=excluded.file_size_limit,allowed_mime_types=excluded.allowed_mime_types;
-CREATE POLICY public_read ON storage.objects FOR SELECT TO PUBLIC USING(bucket_id='avatars');
+-- The bucket is public, so a picture is served by its public address without this table.
+-- Reading rows here is listing: each account may list only its own folder.
+CREATE POLICY read_own_avatar ON storage.objects FOR SELECT TO authenticated USING(bucket_id='avatars' AND (storage.foldername(name))[1]=(SELECT auth.uid())::text);
 CREATE POLICY upload_own_avatar ON storage.objects FOR INSERT TO authenticated WITH CHECK(bucket_id='avatars' AND name=(SELECT auth.uid())::text || '/avatar.png');
 CREATE POLICY update_own_avatar ON storage.objects FOR UPDATE TO authenticated USING(bucket_id='avatars' AND name=(SELECT auth.uid())::text || '/avatar.png') WITH CHECK(bucket_id='avatars' AND name=(SELECT auth.uid())::text || '/avatar.png');
 CREATE POLICY delete_own_avatar ON storage.objects FOR DELETE TO authenticated USING(bucket_id='avatars' AND (storage.foldername(name))[1]=(SELECT auth.uid())::text);

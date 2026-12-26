@@ -115,3 +115,13 @@ def cancel(user_id: str | UUID, upload_id: str | UUID) -> None:
     result = _rpc("stage2_upload_cancel", {"p_user": str(user_id), "p_id": str(upload_id)})
     if not isinstance(result, dict) or not result.get("allowed"):
         raise _not_authorised()
+
+
+def reject(user_id: str | UUID, upload_id: str | UUID) -> bool:
+    """Release a grant whose file the backend refused and has already removed.
+
+    The document slot and its bytes are free at once. The daily upload stays
+    counted. Returns False when there was nothing to release.
+    """
+    result = _rpc("stage2_upload_reject", {"p_user": str(user_id), "p_id": str(upload_id)})
+    return isinstance(result, dict) and bool(result.get("allowed"))

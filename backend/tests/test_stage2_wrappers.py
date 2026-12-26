@@ -56,6 +56,14 @@ def test_limit_examples_and_rpc(database, key, cap, filename):
     assert json.loads(request.content)["p_admin"] is None
 
 
+def test_consume_counts_against_the_callers_day(database):
+    database.rpc_handlers["stage2_count"] = lambda body: {"allowed": True, "count": 1, "limit": 5}
+    assert limits.consume(UID, "quiz", day="2026-12-24") == 1
+    assert json.loads(database.requests[-1].content)["p_day"] == "2026-12-24"
+    limits.consume(UID, "quiz")
+    assert json.loads(database.requests[-1].content)["p_day"] == limits._day()
+
+
 @pytest.mark.parametrize("response,filename", [
     ({"error": "consent_required"}, "error.consent-required.json"),
     ({"error": "storage_full", "scope": "user", "limit": 262144000}, "error.storage-full.user.json"),
@@ -184,6 +192,14 @@ def test_over_ceiling_settlement_logs_once_and_clears_draw(database, caplog):
         spend.settle("0.0101")
         spend.draw("0.01")
     assert caplog.text.count("exceeded its draw ceiling") == 1
+
+
+def test_reject_wrapper_reports_whether_a_grant_was_released(database):
+    database.rpc_handlers["stage2_upload_reject"] = lambda body: {"allowed": True}
+    assert uploads.reject(UID, "44444444-4444-4444-8444-444444444444") is True
+    assert json.loads(database.requests[-1].content) == {"p_user": UID, "p_id": "44444444-4444-4444-8444-444444444444"}
+    database.rpc_handlers["stage2_upload_reject"] = lambda body: {"allowed": False}
+    assert uploads.reject(UID, "44444444-4444-4444-8444-444444444444") is False
 
 
 def test_upload_cost_and_cancel_wrappers(database):

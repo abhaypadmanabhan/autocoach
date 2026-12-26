@@ -41,12 +41,12 @@
    },
    {
     "cmd": "SELECT",
-    "name": "public_read",
+    "name": "read_own_avatar",
     "roles": [
-     "public"
+     "authenticated"
     ],
     "table": "objects",
-    "using": "(bucket_id = 'avatars'::text)",
+    "using": "((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (( SELECT auth.uid() AS uid))::text))",
     "permissive": "PERMISSIVE",
     "with_check": null
    },

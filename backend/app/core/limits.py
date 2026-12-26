@@ -78,9 +78,10 @@ class LimitReached(HTTPException):
         super().__init__(429, detail=detail)
 
 
-def consume(user_id: str | UUID, key: str, amount: int = 1) -> int:
+def consume(user_id: str | UUID, key: str, amount: int = 1, day: str | None = None) -> int:
+    """Count against `day` (UTC, ISO date) when given, so a later give_back refunds the same day."""
     result = _rpc("stage2_count", {"p_user": str(user_id), "p_key": key, "p_amount": amount,
-                                  "p_day": _day(), "p_admin": "admin" if plan_of(user_id) == "admin" else None})
+                                  "p_day": day or _day(), "p_admin": "admin" if plan_of(user_id) == "admin" else None})
     if not isinstance(result, dict) or "allowed" not in result:
         raise _unavailable()
     if not result["allowed"]:
