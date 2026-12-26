@@ -8,6 +8,7 @@ import SwiftUI
 /// There is no stored login, and every session uses this protocol exclusively.
 struct UploadHarness: View {
     @State private var controller: DocumentUploadController
+    @State private var exportCleanupStatus = ""
     private let auth: AuthStore
     private let api: APIClient
     private let sampleURL: URL
@@ -33,7 +34,7 @@ struct UploadHarness: View {
         let defaults = UserDefaults(suiteName: "uploadHarness")!
         defaults.removePersistentDomain(forName: "uploadHarness")
         let consent = UploadConsent(defaults: defaults)
-        if ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_CONSENT"] != "required" { consent.agree() }
+        if ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_CONSENT"] != "required" { consent.agree(for: "11111111-1111-1111-1111-111111111111") }
         self.api = api
         auth = AuthStore(supabase: supabase)
         _controller = State(initialValue: DocumentUploadController(
@@ -56,7 +57,19 @@ struct UploadHarness: View {
             } else {
                 NavigationStack {
                     switch screen {
-                    case "settings": SettingsView(auth: auth, api: api)
+                    case "settings", "export-cleanup":
+                        SettingsView(auth: auth, api: api)
+                            .safeAreaInset(edge: .bottom) {
+                                if screen == "export-cleanup" {
+                                    VStack {
+                                        Button("Check export cleanup") {
+                                            let files = try? FileManager.default.contentsOfDirectory(at: AccountDataController.exportDirectory, includingPropertiesForKeys: nil)
+                                            exportCleanupStatus = (files?.isEmpty ?? !FileManager.default.fileExists(atPath: AccountDataController.exportDirectory.path)) ? "Export folder is empty" : "Export file remains"
+                                        }
+                                        Text(exportCleanupStatus)
+                                    }.padding().background(ACXColor.surface)
+                                }
+                            }
                     case "results": ResultsView(sessionId: "unfinished", api: api, onDone: {})
                     case "signup": SignupView(auth: auth)
                     case "apple-age": AppleAgeConfirmationView(auth: auth)
@@ -147,14 +160,30 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
             body = Self.fixture("me-export.response")
             delay = 0
         } else if path == "/me", request.httpMethod == "DELETE" {
-            statusCode = result == "delete-failed" ? 500 : 200
-            body = statusCode == 500 ? Data("{}".utf8) : Self.fixture(result == "delete-pending" ? "me-delete.pending.response" : "me-delete.response")
+            switch result {
+            case "delete-failed": statusCode = 500
+            case "delete-unknown": statusCode = 502
+            case "delete-unauthorized": statusCode = 401
+            default: statusCode = 200
+            }
+            body = statusCode != 200 ? Data("{}".utf8) : Self.fixture(result == "delete-pending" ? "me-delete.pending.response" : "me-delete.response")
             delay = 0
         } else if path == "/auth/v1/logout" {
             body = Data("{}".utf8)
             delay = 0
         } else if path == "/quiz/sessions/unfinished" {
-            body = Self.fixture("session.unfinished")
+            var session = try! JSONDecoder().decode([String: JSONValue].self, from: Self.fixture("session.unfinished"))
+            if case .array(var questions) = session["questions"] {
+                for index in [1, 2] {
+                    if case .object(var row) = questions[index] {
+                        row["correct_answer"] = .string("UNGRaded KEY MUST STAY HIDDEN")
+                        row["explanation"] = .string("UNGRaded EXPLANATION MUST STAY HIDDEN")
+                        questions[index] = .object(row)
+                    }
+                }
+                session["questions"] = .array(questions)
+            }
+            body = try! JSONEncoder().encode(session)
             delay = 0
         } else if path == "/documents" {
             let registered = Self.state.withLock { $0.registered }
@@ -241,7 +270,7 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
     private struct FixtureError: Decodable { let body: JSONValue }
 
     private static func fixture(_ name: String) -> Data {
-        let url = Bundle.main.url(forResource: name, withExtension: "json")!
+        let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "api-stage2")!
         return try! Data(contentsOf: url)
     }
 

@@ -29,15 +29,24 @@ struct RegisterDocumentRequest: Codable, Sendable {
     let file_size: Int
 }
 
-/// Device consent is checked again by the backend for each account.
+/// An agreement belongs to one account on this device.
 @MainActor
 final class UploadConsent {
     private let defaults: UserDefaults
-    private let key = "aiUploadConsent"
+    private let prefix = "aiUploadConsent."
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
-    var accepted: Bool { defaults.bool(forKey: key) }
-    func agree() { defaults.set(true, forKey: key) }
-    func requireAgain() { defaults.set(false, forKey: key) }
+    func accepted(for userID: String?) -> Bool {
+        guard let userID else { return false }
+        return defaults.bool(forKey: prefix + userID.lowercased())
+    }
+    func agree(for userID: String?) {
+        guard let userID else { return }
+        defaults.set(true, forKey: prefix + userID.lowercased())
+    }
+    func requireAgain(for userID: String?) {
+        guard let userID else { return }
+        defaults.removeObject(forKey: prefix + userID.lowercased())
+    }
 }
 
 /// Upload flow phases (PRD §5.7).
@@ -60,6 +69,7 @@ enum UploadFailure: Equatable, Sendable {
     case processingTimedOut
     case fileUnavailable
     case interrupted
+    case registrationUncertain
     case generic
     case server(String)
 
@@ -80,6 +90,7 @@ enum UploadFailure: Equatable, Sendable {
         case .processingTimedOut: return "Still processing"
         case .fileUnavailable: return "Could not open file"
         case .interrupted: return "Upload interrupted"
+        case .registrationUncertain: return "Check Library"
         case .generic: return "Upload failed"
         case .server: return "Upload paused"
         }
@@ -107,6 +118,8 @@ enum UploadFailure: Equatable, Sendable {
             return "Download the file to your device, then choose it again."
         case .interrupted:
             return "The connection was interrupted. Choose a file to start a new upload."
+        case .registrationUncertain:
+            return "We got no answer about registration. Your document may already be in Library. Check there before uploading again."
         case .generic:
             return "Something went wrong. Choose a file to start a new upload."
         case .server(let message): return message
@@ -126,6 +139,8 @@ final class DocumentUploadController {
     private(set) var oversizedDisplayBytes: Int?
 
     private let api: APIClient
+    private let supabase: SupabaseClient
+    private var userID: String? { supabase.auth.currentUser?.id.uuidString.lowercased() }
     private let consent: UploadConsent
     private let uploader: StorageProgressUploader
     private let timing: Timing
@@ -162,8 +177,9 @@ final class DocumentUploadController {
         timing: Timing = .init()
     ) {
         self.api = api
+        self.supabase = supabase
         self.consent = consent
-        self.phase = consent.accepted ? .picking : .consent
+        self.phase = consent.accepted(for: supabase.auth.currentUser?.id.uuidString) ? .picking : .consent
         self.uploader = uploader
         self.timing = timing
     }
@@ -193,7 +209,7 @@ final class DocumentUploadController {
 
     func resetToPicking() {
         cancelInFlight()
-        phase = consent.accepted ? .picking : .consent
+        phase = consent.accepted(for: supabase.auth.currentUser?.id.uuidString) ? .picking : .consent
         uploadProgress = 0
         failure = nil
         readyDocumentID = nil
@@ -224,14 +240,14 @@ final class DocumentUploadController {
     }
 
     func agreeToUpload() {
-        consent.agree()
+        consent.agree(for: userID)
         resetToPicking()
     }
 
     /// Start the full pipeline for a security-scoped file URL from `.fileImporter`.
     func start(with url: URL) {
         resetToPicking()
-        guard consent.accepted else { return }
+        guard consent.accepted(for: userID) else { return }
         let id = flowID
         flowTask = Task { [weak self] in
             await self?.run(url: url, runID: id)
@@ -273,10 +289,11 @@ final class DocumentUploadController {
                 return
             }
 
+            guard consent.accepted(for: userID) else { phase = .consent; return }
             phase = .uploading
             uploadProgress = 0
             let grant: UploadGrant = try await api.post("/documents/upload-url", body: UploadURLRequest(
-                filename: filename, file_type: fileType, file_size: data.count, consent: true
+                filename: filename, file_type: fileType, file_size: data.count, consent: consent.accepted(for: userID)
             ))
             try checkCurrentRun(runID)
             try await uploader.upload(
@@ -290,7 +307,7 @@ final class DocumentUploadController {
             try checkCurrentRun(runID)
 
             phase = .registering
-            let registered: Document = try await api.post("/documents/register", body:
+            let registered = try await register(
                 RegisterDocumentRequest(
                     upload_id: grant.upload_id,
                     filename: filename,
@@ -305,6 +322,20 @@ final class DocumentUploadController {
         } catch {
             await fail(error, runID: runID)
         }
+    }
+
+    /// Only a per-minute refusal guarantees registration was not processed.
+    private func register(_ body: RegisterDocumentRequest) async throws -> Document {
+        var backoff = timing.retryDelay
+        for attempt in 1...3 {
+            do { return try await api.post("/documents/register", body: body) }
+            catch let error as APIError {
+                guard case .rateLimited = error, attempt < 3 else { throw error }
+                try await Task.sleep(for: backoff)
+                backoff *= 2
+            }
+        }
+        preconditionFailure("All registration attempts return or throw")
     }
 
     private func checkCurrentRun(_ id: UUID) throws {
@@ -332,7 +363,19 @@ final class DocumentUploadController {
 
     private func fail(_ error: Error, runID: UUID) async {
         guard flowID == runID, !Task.isCancelled else { return }
+        let wasRegistering = phase == .registering
         phase = .failed
+        if wasRegistering, let apiError = error as? APIError {
+            switch apiError {
+            case .network, .decoding:
+                failure = .registrationUncertain
+                return
+            case .http(let status, _) where status >= 500:
+                failure = .registrationUncertain
+                return
+            default: break
+            }
+        }
         if error is PipelineError {
             failure = .processingTimedOut
             return
@@ -348,7 +391,7 @@ final class DocumentUploadController {
             oversizedDisplayBytes = bytes
             _ = detail // never surface raw detail
         case .consentRequired:
-            consent.requireAgain()
+            consent.requireAgain(for: userID)
             phase = .consent
             failure = .server(apiError.errorDescription ?? "Please confirm before uploading.")
         case .documentLimit:

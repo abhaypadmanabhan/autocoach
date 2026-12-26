@@ -47,7 +47,7 @@ struct AccountDeletionView: View {
             }
             .interactiveDismissDisabled(account.busy)
         }
-        .onAppear { account.confirmation = "" }
+        .onAppear { account.beginDeletion() }
     }
 }
 

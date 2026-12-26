@@ -236,10 +236,15 @@ struct UploadSheet: View {
                     .accessibilityLabel("File size \(Self.formatBytes(bytes))")
             }
 
-            Button(failure == .processingTimedOut ? "Check status" : "Choose another file") {
-                controller.retry()
+            if failure == .registrationUncertain {
+                Button("Open Library") { dismiss() }
+                    .buttonStyle(PrimaryButtonStyle())
+            } else {
+                Button(failure == .processingTimedOut ? "Check status" : "Choose another file") {
+                    controller.retry()
+                }
+                .buttonStyle(PrimaryButtonStyle())
             }
-            .buttonStyle(PrimaryButtonStyle())
         }
         .padding(20)
     }

@@ -17,6 +17,7 @@ actor APIClient {
     private let supabase: SupabaseClient
     private let baseURL: URL
     private let session: URLSession
+    private let accountDeletionSession: URLSession
 
     init(supabase: SupabaseClient, baseURL: URL, session: URLSession? = nil) {
         self.supabase = supabase
@@ -26,6 +27,10 @@ actor APIClient {
         config.timeoutIntervalForResource = 20
         config.waitsForConnectivity = true
         self.session = session ?? URLSession(configuration: config)
+        let deletionConfig = URLSessionConfiguration.default
+        deletionConfig.timeoutIntervalForRequest = 30
+        deletionConfig.timeoutIntervalForResource = 30
+        self.accountDeletionSession = session ?? URLSession(configuration: deletionConfig)
     }
 
     // MARK: - Typed helpers
@@ -178,7 +183,8 @@ actor APIClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 15
+        let isAccountDeletion = method == "DELETE" && path == "/me"
+        request.timeoutInterval = isAccountDeletion ? 30 : 15
         if body != nil {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
@@ -189,6 +195,6 @@ actor APIClient {
             request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         }
 
-        return try await session.data(for: request)
+        return try await (isAccountDeletion ? accountDeletionSession : session).data(for: request)
     }
 }

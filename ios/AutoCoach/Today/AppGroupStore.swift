@@ -44,6 +44,16 @@ struct AppGroupStore: Sendable {
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
+    init(directory: URL) {
+        self.directory = directory
+        self.isShared = false
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    func remove(_ name: String) {
+        try? FileManager.default.removeItem(at: directory.appending(path: name))
+    }
+
     func read<T: Decodable>(_ type: T.Type, from name: String) -> T? {
         let url = directory.appending(path: name)
         guard let data = try? Data(contentsOf: url) else { return nil }

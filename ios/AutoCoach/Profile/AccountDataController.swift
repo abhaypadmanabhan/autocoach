@@ -31,6 +31,8 @@ struct AccountExport: Codable, Sendable {
 @MainActor
 @Observable
 final class AccountDataController {
+    static let exportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("autocoach-export", isDirectory: true)
+    static let unknownDeletionOutcome = "We got no answer, so we can't tell whether your account was deleted."
     private let api: APIClient
     private let auth: AuthStore
     private(set) var busy = false
@@ -41,6 +43,12 @@ final class AccountDataController {
     init(api: APIClient, auth: AuthStore) {
         self.api = api
         self.auth = auth
+        clearExport()
+    }
+
+    func beginDeletion() {
+        confirmation = ""
+        errorMessage = nil
     }
 
     var canDelete: Bool { confirmation == "DELETE" && !busy }
@@ -59,7 +67,7 @@ final class AccountDataController {
                 throw APIError.decoding("The export could not be read. Please try again.")
             }
             clearExport()
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let directory = Self.exportDirectory
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent(download.filename)
             try download.data.write(to: url, options: .atomic)
@@ -78,13 +86,27 @@ final class AccountDataController {
             let response: DeleteAccountResponse = try await api.delete("/me", body: DeleteAccountRequest(confirm: confirmation))
             clearExport()
             await auth.accountDeleted(notice: response.notice)
+        } catch APIError.unauthorized {
+            clearExport()
+            await auth.accountDeleted(notice: Self.unknownDeletionOutcome)
         } catch {
+            if let apiError = error as? APIError {
+                switch apiError {
+                case .network, .decoding:
+                    errorMessage = Self.unknownDeletionOutcome
+                    return
+                case .http(let status, _) where status == 502 || status == 504:
+                    errorMessage = Self.unknownDeletionOutcome
+                    return
+                default: break
+                }
+            }
             errorMessage = "We could not delete your account. Nothing was removed. You are still signed in. Please try again."
         }
     }
 
     func clearExport() {
-        if let url = exportURL { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        try? FileManager.default.removeItem(at: Self.exportDirectory)
         exportURL = nil
     }
 }

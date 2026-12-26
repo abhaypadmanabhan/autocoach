@@ -101,7 +101,7 @@ enum TestNetwork {
     static func consent(accepted: Bool = true) -> UploadConsent {
         let defaults = UserDefaults(suiteName: "stage2-test-\(UUID())")!
         let consent = UploadConsent(defaults: defaults)
-        if accepted { consent.agree() }
+        if accepted { consent.agree(for: TestNetwork.userID) }
         return consent
     }
 
@@ -222,7 +222,7 @@ final class DocumentUploadTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertTrue(UploadURLProtocol.state.withLock { $0.requests.isEmpty })
         model.agreeToUpload()
-        XCTAssertTrue(consent.accepted)
+        XCTAssertTrue(consent.accepted(for: TestNetwork.userID))
         XCTAssertEqual(try controller(consent: consent).phase, .picking)
         try respond()
         model.start(with: try file())
@@ -237,7 +237,7 @@ final class DocumentUploadTests: XCTestCase {
         let model = try controller(consent: consent)
         model.start(with: try file())
         try await TestNetwork.wait { model.phase == .consent }
-        XCTAssertFalse(consent.accepted)
+        XCTAssertFalse(consent.accepted(for: TestNetwork.userID))
         XCTAssertTrue(model.failure!.message.contains("They may not train on it"))
         XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.count }, 1)
         model.agreeToUpload()
@@ -348,7 +348,7 @@ final class DocumentUploadTests: XCTestCase {
         XCTAssertEqual(polls.withLock { $0 }, 3)
     }
 
-    func testRegisterRefusalIsShownAndNeverRetried() async throws {
+    func testRegisterMinuteRefusalStopsAfterThreeTries() async throws {
         let grant = try Stage2ContractTests.fixture("upload-url.response")
         UploadURLProtocol.state.withLock { state in
             state.respond = { request in
@@ -361,7 +361,7 @@ final class DocumentUploadTests: XCTestCase {
         model.start(with: try file())
         try await TestNetwork.wait { model.phase == .failed }
         XCTAssertEqual(model.failure?.message, "Rate limit exceeded. Please slow down and try again.")
-        XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.filter { $0.url!.path == "/documents/register" }.count }, 1)
+        XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.filter { $0.url!.path == "/documents/register" }.count }, 3)
     }
 
     func testDocumentLimitPausesBeforePUTWithoutDeletionAdvice() async throws {
@@ -383,7 +383,7 @@ final class DocumentUploadTests: XCTestCase {
             (400, "File type mismatch", .registerRejected(kind: .mismatch)),
             (400, "File not found in storage", .registerRejected(kind: .notFoundInStorage)),
             (400, "Registration rejected", .registerRejected(kind: .other)),
-            (500, "private internal diagnostic", .generic)
+            (500, "private internal diagnostic", .registrationUncertain)
         ]
         for (status, detail, expected) in cases {
             let body = try JSONEncoder().encode(["detail": detail])

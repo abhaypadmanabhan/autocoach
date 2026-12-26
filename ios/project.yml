@@ -32,6 +32,7 @@ targets:
     sources:
       - AutoCoach
       - path: AutoCoachTests/Fixtures/api-stage2
+        type: folder
         buildPhase: resources
     entitlements:
       path: AutoCoach/AutoCoach.entitlements
@@ -83,6 +84,8 @@ targets:
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.padzy.autocoach.dev
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: ["api-stage2"]
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.padzy.autocoach
         TARGETED_DEVICE_FAMILY: "1"

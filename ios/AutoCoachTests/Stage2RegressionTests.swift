@@ -41,13 +41,6 @@ final class Stage2UploadBoundaryRegressionTests: XCTestCase {
     /// Uses initializers present on the original app, so the old code reaches
     /// the request-order assertions rather than failing to compile.
     func testFailedUploadUsesAnAuthorisedPUTAndNeverDirectBucketWrite() async throws {
-        let defaults = UserDefaults.standard
-        let previous = defaults.object(forKey: "aiUploadConsent")
-        defaults.set(true, forKey: "aiUploadConsent")
-        defer {
-            if let previous { defaults.set(previous, forKey: "aiUploadConsent") }
-            else { defaults.removeObject(forKey: "aiUploadConsent") }
-        }
         let grant = try Stage2RegressionTests.fixture("upload-url.response")
         UploadURLProtocol.state.withLock { state in
             state = .init()
@@ -74,6 +67,7 @@ final class Stage2UploadBoundaryRegressionTests: XCTestCase {
         let file = directory.appendingPathComponent("study.pdf")
         try Data("%PDF-1.4 fixture".utf8).write(to: file)
         defer { controller.cancelInFlight(); try? FileManager.default.removeItem(at: directory) }
+        controller.agreeToUpload()
         controller.start(with: file)
         let deadline = ContinuousClock.now + .seconds(3)
         while controller.phase != .failed, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }

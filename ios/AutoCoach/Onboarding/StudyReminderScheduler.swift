@@ -84,10 +84,9 @@ enum StudyReminderScheduler {
 
     static func cancelAll() async {
         let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests()
-        let ours = pending.map(\.identifier).filter { $0.hasPrefix(identifierPrefix) }
-        guard !ours.isEmpty else { return }
-        center.removePendingNotificationRequests(withIdentifiers: ours)
+        // Scheduling uses exactly one stable identifier per weekday. Cancelling
+        // those known requests needs no read from the notification service.
+        center.removePendingNotificationRequests(withIdentifiers: (1...7).map { "\(identifierPrefix).\($0)" })
     }
 
     /// `count` weekdays spread evenly across the week, Monday-first.

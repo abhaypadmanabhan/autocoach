@@ -50,10 +50,12 @@ final class AuthStore {
     private(set) var needsAppleAgeConfirmation = false
 
     let supabase: SupabaseClient
+    private let localData: AccountLocalData
     @ObservationIgnored private var listenerTask: Task<Void, Never>?
 
-    init(supabase: SupabaseClient) {
+    init(supabase: SupabaseClient, localData: AccountLocalData = .init()) {
         self.supabase = supabase
+        self.localData = localData
         // The Task inherits MainActor isolation, so auth events update UI state on main.
         listenerTask = Task { [weak self] in
             for await (event, session) in supabase.auth.authStateChanges {
@@ -207,19 +209,22 @@ final class AuthStore {
     }
 
     func accountDeleted(notice: String) async {
+        localData.clearCaches(userID: supabase.auth.currentUser?.id.uuidString)
         accountNotice = notice
         signInErrorMessage = nil
-        try? await supabase.auth.signOut(scope: .local)
         needsAppleAgeConfirmation = false
         state = .signedOut
+        // System notification services must not hold the saved sign-in open.
+        async let reminders: Void = localData.cancelReminders()
+        try? await supabase.auth.signOut(scope: .local)
+        await reminders
     }
 
     func signOut() async {
         signInErrorMessage = nil
         accountNotice = nil
-        try? await supabase.auth.signOut()
-        // The `.signedOut` event updates `state`; set defensively too.
         state = .signedOut
+        try? await supabase.auth.signOut()
     }
 
     /// Best-effort display email for settings/account affordances.
