@@ -504,3 +504,31 @@ def test_authorize_refuses_deleted_account_without_changes(clean, completed):
     before = deletion_snapshot(clean)
     assert authorize(clean, uid, consent=True) == {"allowed": False, "error": "account_deleted"}
     assert deletion_snapshot(clean) == before
+
+
+def test_authorize_preserves_count_error_when_deletion_arrives_while_waiting(clean):
+    uid = user(clean)
+    blocker = psycopg2.connect(clean)
+    authorizer = psycopg2.connect(clean, application_name="stage2-late-deletion")
+    def attempt():
+        with authorizer, authorizer.cursor() as cur:
+            gid = str(uuid4())
+            cur.execute("SELECT public.stage2_upload_authorize(%s,%s,%s,1000,true,NULL)", (uid, gid, f"{uid}/{gid}/f.pdf"))
+            return cur.fetchone()[0]
+    try:
+        with blocker.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(20261225,2)")
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(attempt)
+            try:
+                wait_for_lock(clean, "stage2-late-deletion", future)
+                mark_account_deleted(clean, uid, completed=False)
+                blocker.commit()
+                assert future.result(timeout=10) == {"allowed": False, "error": "account_deleted"}
+            finally:
+                blocker.rollback()
+        assert query(clean, "SELECT count(*) FROM public.upload_grants WHERE user_id=%s", (uid,)) == [(0,)]
+        assert query(clean, "SELECT count(*) FROM public.usage_counters WHERE user_id=%s", (uid,)) == [(0,)]
+    finally:
+        blocker.close()
+        authorizer.close()
