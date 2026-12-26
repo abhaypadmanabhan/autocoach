@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING
 from io import BytesIO
+from http.client import HTTPException
 import json
 import ipaddress
 from hashlib import sha256
@@ -183,12 +184,15 @@ class Gates:
             supplied["Content-Type"] = "application/json"
         supplied.update(headers or {})
         try:
-            with self.opener.open(Request(base + path, data=raw, method=method, headers=supplied), timeout=self.wait) as response:
-                status, content, returned = response.status, response.read(), response.headers
-        except HTTPError as error:
-            status, content, returned = error.code, error.read(), error.headers
-            error.close()
-        except (URLError, OSError, TimeoutError, ValueError):
+            try:
+                with self.opener.open(Request(base + path, data=raw, method=method, headers=supplied), timeout=self.wait) as response:
+                    status, content, returned = response.status, response.read(), response.headers
+            except HTTPError as error:
+                try:
+                    status, content, returned = error.code, error.read(), error.headers
+                finally:
+                    error.close()
+        except (URLError, OSError, TimeoutError, ValueError, HTTPException):
             raise TransientRequest("request failed (connection, timeout or invalid URL)") from None
         if expected is not None:
             if status >= 500 and status not in expected:

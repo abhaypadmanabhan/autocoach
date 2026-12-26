@@ -212,6 +212,32 @@ class ReviewBreakTests(unittest.TestCase):
 
 
 class LongWaitTests(unittest.TestCase):
+    def test_truncated_responses_are_transient_for_long_waits(self):
+        import sys
+        from http.client import IncompleteRead
+        from io import BytesIO
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from urllib.error import HTTPError
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import stage2_gates as gates
+        for status in (200, 503):
+            with self.subTest(status=status):
+                gate = gates.Gates(SimpleNamespace())
+                gate.supabase, gate.publishable, gate.wait = 'http://localhost', 'dummy', 1
+                response = MagicMock()
+                response.status, response.headers = status, {}
+                response.read.side_effect = IncompleteRead(b'partial', 10)
+                gate.opener = MagicMock()
+                if status == 200:
+                    gate.opener.open.return_value.__enter__.return_value = response
+                else:
+                    error = HTTPError('http://localhost/rest/v1/table', status, 'fixture', {}, BytesIO())
+                    error.read = response.read
+                    gate.opener.open.side_effect = error
+                with self.assertRaises(gates.TransientRequest):
+                    gate.http('GET', gate.supabase, '/rest/v1/table')
+
     def test_day_long_poll_ignores_transport_and_server_faults_once_a_minute(self):
         import sys
         from types import SimpleNamespace
