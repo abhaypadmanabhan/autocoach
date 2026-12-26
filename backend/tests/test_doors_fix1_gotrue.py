@@ -1,4 +1,5 @@
 """Real GoTrue regression: logout must precede ban. Loopback Docker only."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -8,7 +9,6 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
-import psycopg2
 import jwt
 import pytest
 from supabase_auth import SyncGoTrueClient
@@ -18,17 +18,6 @@ from test_doors_account_data import PgClient, world
 from test_stage2_database import database, query
 
 SECRET='doors-local-gotrue-fixture-secret-32-characters'
-
-
-def _wait_for_database(url):
-    """Attaching or detaching a Docker network can restart the published port for a moment (seen on CI)."""
-    deadline=time.monotonic()+30
-    while True:
-        try:
-            return query(url,'SELECT 1')
-        except psycopg2.OperationalError:
-            if time.monotonic() > deadline: raise
-            time.sleep(.2)
 
 
 @pytest.fixture(scope='module')
@@ -43,17 +32,17 @@ def gotrue(database):
         if int(binding.rsplit(':',1)[1]) == port:
             owner=name; break
     assert owner, 'Could not identify the disposable database owned by this fixture'
-    network='autocoach-doors-auth-'+uuid4().hex[:10]
-    name=network+'-server'
-    subprocess.run(['docker','network','create',network],capture_output=True,check=True)
+    # The auth server joins the network the database is already on and reaches it by address.
+    # Attaching a second network to the running database kills its published port on the CI runner.
+    joined=json.loads(subprocess.check_output(['docker','inspect','--format','{{json .NetworkSettings.Networks}}',owner],text=True))
+    network,address=next((key,value['IPAddress']) for key,value in joined.items())
+    name='autocoach-doors-auth-'+uuid4().hex[:10]+'-server'
     try:
-        subprocess.run(['docker','network','connect',network,owner],capture_output=True,check=True)
-        _wait_for_database(database)
         admin=database.replace('postgres:db-check-local@','supabase_admin:db-check-local@')
         query(admin,"ALTER USER supabase_auth_admin WITH PASSWORD 'doors-local-auth'")
         environment={
             'GOTRUE_API_HOST':'0.0.0.0','GOTRUE_API_PORT':'9999','API_EXTERNAL_URL':'http://localhost:9999',
-            'GOTRUE_DB_DRIVER':'postgres','GOTRUE_DB_DATABASE_URL':f'postgres://supabase_auth_admin:doors-local-auth@{owner}:5432/postgres',
+            'GOTRUE_DB_DRIVER':'postgres','GOTRUE_DB_DATABASE_URL':f'postgres://supabase_auth_admin:doors-local-auth@{address}:5432/postgres',
             'GOTRUE_SITE_URL':'http://localhost:3000','GOTRUE_JWT_ADMIN_ROLES':'service_role',
             'GOTRUE_JWT_AUD':'authenticated','GOTRUE_JWT_DEFAULT_GROUP_NAME':'authenticated',
             'GOTRUE_JWT_EXP':'3600','GOTRUE_JWT_SECRET':SECRET,'GOTRUE_EXTERNAL_EMAIL_ENABLED':'true',
@@ -74,9 +63,6 @@ def gotrue(database):
         yield url
     finally:
         subprocess.run(['docker','rm','--force','--volumes',name],capture_output=True)
-        subprocess.run(['docker','network','disconnect',network,owner],capture_output=True)
-        _wait_for_database(database)
-        subprocess.run(['docker','network','rm',network],capture_output=True,check=True)
 
 
 def test_r3_delete_completes_with_real_auth_and_revokes_old_session(world,gotrue,monkeypatch):
