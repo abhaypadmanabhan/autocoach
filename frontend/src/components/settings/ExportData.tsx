@@ -13,7 +13,8 @@ function saveFile(filename: string, json: string) {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  // Safari reads the address after the click, so it cannot be released right away.
+  setTimeout(() => URL.revokeObjectURL(url), 40_000);
 }
 
 export function ExportData() {
