@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS public.spend_reservations (
   feature text NOT NULL, ref text NOT NULL, month date NOT NULL REFERENCES public.model_months(month),
   reserved numeric NOT NULL CHECK (reserved > 0), spent numeric NOT NULL DEFAULT 0,
   drawn numeric NOT NULL DEFAULT 0, status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
-  expires_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
   CHECK (spent >= 0 AND drawn >= 0 AND spent + drawn <= reserved)
 );
 CREATE TABLE IF NOT EXISTS public.spend_draws (
@@ -160,10 +160,11 @@ BEGIN
  IF p_feature='quiz' THEN
    -- One account holds two open quiz reservations at most: the new one and its most recently used other.
    -- Older idle ones are closed at what they spent; a resumed quiz reserves again. The month row is locked above.
-   -- A reservation with a call in flight (drawn>0) is counted but never closed under that call.
+   -- A reservation with a call in flight (drawn>0) is counted but never closed under that call, and one
+   -- made in the last two minutes is still being started (parallel starts must each get their first question).
    FOR r IN SELECT * FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place
        FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open' AND o.month=mon) ranked
-     WHERE place>1 AND drawn=0 LOOP
+     WHERE place>1 AND drawn=0 AND created_at<now()-interval '2 minutes' LOOP
      PERFORM public.stage2_spend_close(r.id);
    END LOOP;
    SELECT * INTO m FROM public.model_months WHERE month=mon;
