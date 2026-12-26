@@ -8,7 +8,7 @@ import atexit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 from io import BytesIO
 import json
 import os
@@ -27,6 +27,9 @@ from verify_hosts import ROOT, production_identifiers, production_match
 
 FIXTURES = ROOT / "ios/AutoCoachTests/Fixtures/api-stage2"
 DENIED = (401, 403, 404)
+STARTING_LIMITS = {("service", "model_budget_usd_month"): Decimal("15"),
+                   ("free", "stored_bytes"): Decimal("262144000")}
+MONTH_MARKS = ("alert50_at", "alert80_at", "stopped_at")
 
 
 class GateFailure(Exception):
@@ -79,6 +82,7 @@ class Gates:
         self.args = args
         self.accounts = []
         self.changed = {}
+        self.month_marks = {}
         self.opener = build_opener(NoRedirects())
         self.schema = None
 
@@ -109,7 +113,7 @@ class Gates:
         domain = os.environ.get("SMOKE_EMAIL_DOMAIN", "example.com")
         require(bool(re.fullmatch(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,63}", domain)), "invalid email domain")
         self.domain = domain
-        atexit.register(self.restore)
+        atexit.register(self.at_exit)
 
     def http(self, method, base, path, *, user=None, admin=False, body=None, raw=None,
              headers=None, expected=(200,), capability=False):
@@ -121,21 +125,21 @@ class Gates:
         elif user:
             supplied["Authorization"] = "Bearer " + user["token"]
         if body is not None:
-            raw = json.dumps(body).encode()
+            raw = json.dumps(body, default=str).encode()
             supplied["Content-Type"] = "application/json"
         supplied.update(headers or {})
         try:
             with self.opener.open(Request(base + path, data=raw, method=method, headers=supplied), timeout=self.wait) as response:
-                status, content, returned = response.status, response.read(), dict(response.headers)
+                status, content, returned = response.status, response.read(), response.headers
         except HTTPError as error:
-            status, content, returned = error.code, error.read(), dict(error.headers)
+            status, content, returned = error.code, error.read(), error.headers
             error.close()
         except (URLError, OSError, TimeoutError, ValueError):
             raise GateFailure("request failed (connection, timeout or invalid URL)") from None
         if expected is not None:
             require(status in expected, f"{method} request returned HTTP {status}; expected {','.join(map(str, expected))}")
         try:
-            result = json.loads(content) if content else None
+            result = json.loads(content, parse_float=Decimal) if content else None
         except (ValueError, UnicodeError):
             result = None
         return status, result, returned
@@ -174,18 +178,25 @@ class Gates:
 
     def account(self):
         user = {"email": f"stage2-{uuid4().hex}@{self.domain}", "password": secrets.token_urlsafe(32) + "aA1!"}
-        created = self.http("POST", self.supabase, "/auth/v1/admin/users", admin=True, body={
-            **user, "email_confirm": True, "user_metadata": {"age_confirmed_18": True, "age_confirmed_at": utc()}}, expected=(200, 201))[1]
-        user["id"] = identifier((created.get("user") or created).get("id"))
+        # Track the exact generated address before the create request. A signal
+        # may arrive after Auth committed but before its response reaches us.
+        user["creation_pending"] = True
         self.accounts.append(user)
+        status, created, _ = self.http("POST", self.supabase, "/auth/v1/admin/users", admin=True, body={
+            "email": user["email"], "password": user["password"], "email_confirm": True,
+            "user_metadata": {"age_confirmed_18": True, "age_confirmed_at": utc()}}, expected=None)
+        user["creation_pending"] = False
+        require(status in (200, 201), f"account creation returned HTTP {status}")
+        user["id"] = identifier((created.get("user") or created).get("id"))
+        print("test account " + user["id"], flush=True)
         signed = self.http("POST", self.supabase, "/auth/v1/token?grant_type=password", body={
             "email": user["email"], "password": user["password"]})[1]
         user["token"] = signed.get("access_token")
         require(isinstance(user["token"], str) and bool(user["token"]), "sign-in returned no token")
-        # Exercise lazy user creation and establish that this is a free account.
+        # No profile row is the backend's free-plan default.
         self.api("GET", "/documents/", user)
         own = self.rows("users", id=user["id"])
-        require(len(own) == 1 and own[0].get("plan_type", "").lower() == "free", "test account is not on the free plan")
+        require(not own or (len(own) == 1 and own[0].get("plan_type", "").strip().lower() == "free"), "test account is not on the free plan")
         return user
 
     def limit(self, plan, key):
@@ -193,10 +204,16 @@ class Gates:
         require(len(rows) == 1, "limit row is missing")
         return Decimal(str(rows[0]["value"]))
 
+    def check_starting_limit(self, plan, key):
+        expected = STARTING_LIMITS[(plan, key)]
+        require(self.limit(plan, key) == expected,
+                f"restore {plan}/{key} to {expected} before running this gate")
+
     def set_limit(self, plan, key, value):
         identity = (plan, key)
         if identity not in self.changed:
-            self.changed[identity] = self.limit(plan, key)
+            self.check_starting_limit(plan, key)
+            self.changed[identity] = STARTING_LIMITS[identity]
         self.rest("PATCH", "plan_limits", filters={"plan": "eq." + plan, "key": "eq." + key},
                   body={"value": str(value)}, expected=(200, 204))
         require(self.limit(plan, key) == Decimal(str(value)), "limit write did not persist")
@@ -211,8 +228,24 @@ class Gates:
                 del self.changed[(plan, key)]
             except Exception:
                 errors.append(key)
+        for month, marks in list(self.month_marks.items()):
+            try:
+                self.rest("PATCH", "model_months", filters={"month": "eq." + month}, body=marks, expected=(200, 204))
+                rows = self.rows("model_months", month=month)
+                require(not rows or all(rows[0].get(key) == value for key, value in marks.items()), "month marks did not restore")
+                del self.month_marks[month]
+            except Exception:
+                errors.append("month marks")
         if errors:
-            raise GateFailure("limit restoration failed; inspect the copy before reuse")
+            raise GateFailure("limit or month-mark restoration failed; inspect the copy before reuse")
+
+    def at_exit(self):
+        for operation in (self.restore, self.cleanup):
+            try:
+                operation()
+            except Exception as error:
+                reason = str(error) if isinstance(error, GateFailure) else "local error"
+                print("exit cleanup failed: " + reason, flush=True)
 
     @contextmanager
     def window(self, label):
@@ -320,30 +353,78 @@ class Gates:
                 return result
             offset += len(page)
 
+    def find_created_account(self, user):
+        deadline = time.monotonic() + self.wait
+        while True:
+            page = 1
+            while True:
+                result = self.http("GET", self.supabase,
+                    f"/auth/v1/admin/users?page={page}&per_page=100", admin=True)[1]
+                accounts = result.get("users") if isinstance(result, dict) else None
+                require(isinstance(accounts, list), "Auth account lookup returned no list")
+                matches = [row for row in accounts if row.get("email") == user["email"]]
+                require(len(matches) <= 1, "Auth account lookup was ambiguous")
+                if matches:
+                    user["id"] = identifier(matches[0].get("id"))
+                    print("test account " + user["id"], flush=True)
+                    return True
+                if len(accounts) < 100:
+                    break
+                page += 1
+            if not user.get("creation_pending"):
+                return False
+            require(time.monotonic() < deadline, "in-flight account creation could not be resolved")
+            time.sleep(min(self.pause, max(0, deadline - time.monotonic())))
+
     def cleanup(self):
-        failures = []
+        failures, remaining = [], []
         for user in self.accounts:
-            try:
-                if user.get("token") and not user.get("deleted"):
-                    status, body, _ = self.http("DELETE", self.backend, "/me", user=user, body={"confirm": "DELETE"}, expected=None)
-                    require(status == 401 or (status == 200 and body.get("status") == "deleted"), "account cleanup is pending")
-                for bucket in ("documents", "avatars"):
-                    paths = self.files(bucket, user["id"])
+            if not user.get("id"):
+                try:
+                    if not self.find_created_account(user):
+                        continue
+                except Exception:
+                    failures.append("unresolved in-flight account")
+                    remaining.append(user)
+                    continue
+            uid = user["id"]
+            failed = False
+            if user.get("token") and not user.get("deleted"):
+                try:
+                    status, body, _ = self.http("DELETE", self.backend, "/me", user=user,
+                                               body={"confirm": "DELETE"}, expected=None)
+                    require(status == 401 or (status == 200 and isinstance(body, dict) and body.get("status") == "deleted"),
+                            "account cleanup is pending")
+                except Exception:
+                    failed = True
+            # One failed phase cannot skip the remaining owned resources.
+            for bucket in ("documents", "avatars"):
+                try:
+                    paths = self.files(bucket, uid)
                     if paths:
                         self.http("DELETE", self.supabase, "/storage/v1/object/" + bucket, admin=True,
                                   body={"prefixes": paths}, expected=(200, 204))
-                self.http("DELETE", self.supabase, "/auth/v1/admin/users/" + user["id"], admin=True,
+                except Exception:
+                    failed = True
+            try:
+                self.http("DELETE", self.supabase, "/auth/v1/admin/users/" + uid, admin=True,
                           expected=(200, 204, 404))
             except Exception:
-                failures.append(user["id"])
-        self.accounts = []
-        require(not failures, "account cleanup failed; inspect this run's test accounts")
+                failed = True
+                remaining.append(user)
+            if failed:
+                failures.append(uid)
+        self.accounts = remaining
+        require(not failures, "account cleanup failed for " + ", ".join(failures))
 
     def refused(self, method, base, path, **kwargs):
         return self.http(method, base, path, expected=DENIED, **kwargs)
 
     def gate1(self):
         a, b = self.account(), self.account()
+        for user in (a, b):
+            if not self.rows("users", id=user["id"]):
+                self.rest("POST", "users", body={"id": user["id"], "email": user["email"], "plan_type": "free"}, expected=(200, 201))
         da, db = self.upload(a), self.upload(b)
         sa, sb = self.start(a, da)[1], self.start(b, db)[1]
         schema = self.catalogue()
@@ -358,7 +439,7 @@ class Gates:
             path = "/rest/v1/" + table
             if table in {"users", "user_daily_usage"}:
                 selected = self.http("GET", self.supabase, path, user=a)[1]
-                require(isinstance(selected, list) and all(row.get(own_column) == a["id"] for row in selected), "client read exposed another account")
+                require(isinstance(selected, list) and bool(selected) and all(row.get(own_column) == a["id"] for row in selected), "client read exposed another account")
             else:
                 self.refused("GET", self.supabase, path, user=a)
             # Non-empty, schema-valid payloads ensure refusal is permission-based.
@@ -369,8 +450,9 @@ class Gates:
                 if table == "users":
                     patch = {"plan_type": "pro"}
                 # A false permission must fail without deleting shared configuration.
-                key = own_column if own_column in props else next(iter(props))
-                target = a["id"] if key == own_column else str(uuid4())
+                key = own_column if own_column in props else next(
+                    (name for name, prop in props.items() if prop.get("format") == "uuid"), next(iter(props)))
+                target = a["id"] if key == own_column else self.filter_value(props[key])
                 for method, body in (("POST", sample), ("PATCH", patch), ("DELETE", None)):
                     self.refused(method, self.supabase, path + ("?" + urlencode({key: "eq." + target}) if method != "POST" else ""),
                                  user=user, body=body)
@@ -428,7 +510,18 @@ class Gates:
             for method in operations:
                 if method in {"get", "post", "delete", "patch", "put"}:
                     body = {"query": "cell", "answer": "A", "input_method": "typed"} if method in {"post", "patch", "put"} else None
-                    self.refused(method.upper(), self.backend, path + ("?question_id=" + sb["first_question"]["question_id"] if path.endswith("/answer") else ""), user=a, body=body)
+                    target = path + ("?question_id=" + sb["first_question"]["question_id"] if path.endswith("/answer") else "")
+                    status, observed, _ = self.http(method.upper(), self.backend, target, user=a, body=body, expected=None)
+                    if path.endswith("/answer") and method == "post":
+                        require(status == 400 and observed == {"detail": "Session not found"}, "foreign answer did not return the exact missing-session refusal")
+                    elif path.endswith("/next") and method == "get":
+                        allowed = {"status", "error", "question", "retry_after_ms", "reason", "summary", "message"}
+                        require(status == 200 and isinstance(observed, dict) and set(observed) <= allowed
+                                and {key: value for key, value in observed.items() if value is not None}
+                                    == {"status": "failed", "error": "session_not_found", "message": "Session not found."},
+                                "foreign next exposed data or changed its refusal")
+                    else:
+                        require(status in DENIED, f"foreign identifier route returned HTTP {status}")
                     routes.append(path)
         require(bool(routes), "backend identifier routes were not discovered")
         self.start(a, db, expected=(403, 404))
@@ -445,6 +538,23 @@ class Gates:
         self.no_key(self.api("GET", "/quiz/sessions/" + sa["session_id"], a))
         for suffix in ("/current", "/next?wait_ms=1000"):
             self.no_key(self.api("GET", "/quiz/sessions/" + sa["session_id"] + suffix, a))
+
+    @staticmethod
+    def filter_value(prop):
+        kind, fmt = prop.get("type"), prop.get("format", "")
+        if fmt == "uuid":
+            return str(uuid4())
+        if fmt == "date":
+            return "9999-12-31"
+        if fmt in {"date-time", "timestamp with time zone", "timestamp without time zone"}:
+            return "9999-12-31T00:00:00Z"
+        if kind in {"integer", "number"}:
+            return "-1"
+        if kind == "boolean":
+            return "false"
+        if kind in {"array", "object"}:
+            return "{}"
+        return "stage2-gate-" + uuid4().hex
 
     @staticmethod
     def example(prop, user):
@@ -499,6 +609,10 @@ class Gates:
         return {key: Decimal(str(rows[0][key])) for key in ("budget", "spent", "reserved")}
 
     def gate3(self):
+        self.check_starting_limit("service", "model_budget_usd_month")
+        month_key = utc()[:7] + "-01"
+        original_month = self.rows("model_months", month=month_key)
+        self.month_marks[month_key] = {key: original_month[0].get(key) if original_month else None for key in MONTH_MARKS}
         a, b = self.account(), self.account()
         da, db = self.upload(a), self.upload(b)
         finished = self.finish(a, self.start(a, da)[1])
@@ -510,7 +624,7 @@ class Gates:
             status, body, _ = self.start(b, db, expected=None)
             require(status == 503 and body == {"error": "spend_cap_reached"}, "one-cent budget did not stop a new quiz")
             require(self.api("GET", "/quiz/sessions/" + finished, a).get("status") == "completed", "saved quiz stopped opening")
-        self.set_limit("service", "model_budget_usd_month", self.month()["reserved"] + amount)
+        self.set_limit("service", "model_budget_usd_month", (self.month()["reserved"] + amount).quantize(Decimal("0.000001"), rounding=ROUND_CEILING))
         started = self.start(a, da)[1]
         # Remove any remainder: the first quiz's promise stays backed by the ledger.
         self.set_limit("service", "model_budget_usd_month", self.month()["reserved"])
@@ -522,6 +636,7 @@ class Gates:
         require(Decimal(0) <= month["spent"] <= month["reserved"] <= month["budget"], "month spent passed its backed budget")
 
     def gate4(self):
+        self.check_starting_limit("free", "stored_bytes")
         a = self.account()
         did = self.upload(a)
         before = self.files("documents", a["id"])
@@ -715,8 +830,9 @@ class Gates:
                 for operation in (self.restore, self.cleanup):
                     try:
                         operation()
-                    except (Exception, KeyboardInterrupt):
-                        error = (error + "; " if error else "") + "cleanup failed; inspect the copy before reuse"
+                    except (Exception, KeyboardInterrupt) as cleanup_error:
+                        reason = str(cleanup_error) if isinstance(cleanup_error, GateFailure) else "local error"
+                        error = (error + "; " if error else "") + "cleanup failed: " + reason
             print(f"GATE {number} {'FAIL: ' + error if error else 'PASS'} ({time.monotonic()-start:.2f}s)", flush=True)
             failed |= bool(error)
             if error and ("interrupted" in error or "cleanup failed" in error):
@@ -741,11 +857,12 @@ def main():
     args = parser.parse_args()
     def interrupted(_signum, _frame):
         raise KeyboardInterrupt
-    previous = signal.signal(signal.SIGTERM, interrupted)
+    previous = {kind: signal.signal(kind, interrupted) for kind in (signal.SIGTERM, signal.SIGHUP)}
     try:
         return Gates(args).run()
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for kind, handler in previous.items():
+            signal.signal(kind, handler)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import sys
 import threading
 import unittest
 from urllib.parse import parse_qs, unquote, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 PUBLISHABLE = "stage2-recognisable-publishable"
@@ -29,6 +29,7 @@ class Stack:
     def __init__(self, broken=0, hold=0):
         self.broken, self.hold = broken, hold
         self.requests, self.accounts, self.tokens, self.objects = [], {}, {}, {}
+        self.auth_events, self.points = [], []
         self.lock = threading.RLock()
         self.paused, self.release = threading.Event(), threading.Event()
         self.tables = {table: [] for table in ("users", "user_daily_usage", "documents", "chunks", "concepts", "user_concept_mastery", "questions",
@@ -40,12 +41,17 @@ class Stack:
         self.tables["model_months"] = [{"month": now()[:7] + "-01", "budget": 15, "reserved": 0, "spent": 0}]
         self.schema = {"paths": {"/": {}}, "definitions": {}}
         cols = {"users": ["id", "plan_type"], "questions": ["id", "session_id", "correct_answer", "is_correct", "question_type"],
-                "chunks": ["id", "document_id"], "concepts": ["id", "document_id"], "spend_draws": ["id", "reservation_id"],
+                "chunks": ["chunk_index", "id", "document_id"], "concepts": ["importance_score", "id", "document_id"], "spend_draws": ["id", "reservation_id"],
                 "plan_limits": ["plan", "key", "value"], "model_months": ["month", "budget", "spent", "reserved"],
                 "shared_rate_windows": ["key", "started_at"]}
         for table in self.tables:
             properties = {key: {"type": "string", **({"format": "uuid"} if key in {"id", "user_id", "session_id", "document_id", "reservation_id"} else {})}
                           for key in cols.get(table, ["id", "user_id"])}
+            for key in properties:
+                if key in {"chunk_index", "value", "budget", "spent", "reserved", "importance_score"}:
+                    properties[key] = {"type": "integer" if key == "chunk_index" else "number"}
+                elif key == "month":
+                    properties[key] = {"type": "string", "format": "date"}
             self.schema["paths"]["/" + table] = {method: {} for method in ("get", "post", "patch", "delete")}
             self.schema["definitions"][table] = {"properties": properties, "required": list(properties)}
         for rpc in ("stage2_identity", "stage2_spend_reserve", "future_function"):
@@ -71,6 +77,9 @@ class Stack:
                     with stack.lock:
                         stack.requests.append((self.command, parsed.path, deepcopy(body), dict(self.headers)))
                         status, result, headers = stack.handle(self.command, unquote(parsed.path), parse_qs(parsed.query), body, self.headers)
+                    if stack.hold == "create" and self.command == "POST" and parsed.path == "/auth/v1/admin/users":
+                        stack.paused.set()
+                        stack.release.wait(5)
                     encoded = json.dumps(result).encode() if result is not None else b""
                     self.send_response(status)
                     self.send_header("Content-Type", "application/json")
@@ -143,18 +152,34 @@ class Stack:
             assert admin
             uid = str(uuid4())
             self.accounts[uid] = {**body, "deleted": False}
-            self.tables["users"].append({"id": uid, "plan_type": "free", "email": body["email"], "total_xp": 0})
             return 200, {"id": uid}, {}
+        if path == "/auth/v1/admin/users" and method == "GET":
+            assert admin
+            users = [{"id": key, "email": row["email"]} for key, row in self.accounts.items() if not row["deleted"]]
+            offset = (int(query.get("page", [1])[0]) - 1) * int(query.get("per_page", [100])[0])
+            return 200, {"users": users[offset:offset + int(query.get("per_page", [100])[0])]}, {}
         if path == "/auth/v1/token":
             user = next(((key, row) for key, row in self.accounts.items() if row["email"] == body["email"] and row["password"] == body["password"]), None)
-            if not user or user[1]["deleted"]:
+            if not user or user[1]["deleted"] or user[1].get("banned"):
                 return 400, {"error": "invalid_credentials"}, {}
             token = "stage2-recognisable-token-" + user[0]
             self.tokens[token] = user[0]
             return 200, {"access_token": token, "user": {"id": user[0]}}, {}
+        if path == "/auth/v1/logout":
+            self.auth_events.append(("signout", uid))
+            if self.accounts[uid].get("banned"):
+                return 403, {"code": "user_banned"}, {}
+            self.accounts[uid]["signed_out"] = True
+            return 204, None, {}
         if path.startswith("/auth/v1/admin/users/"):
             assert admin
-            self.cleanup_account(path.rsplit("/", 1)[1])
+            target = path.rsplit("/", 1)[1]
+            if method == "PUT":
+                self.auth_events.append(("ban", target))
+                self.accounts[target]["banned"] = True
+                return 200, {"id": target}, {}
+            self.auth_events.append(("delete", target))
+            self.cleanup_account(target)
             return 200, {}, {}
         if path == "/auth/v1/user":
             if self.broken == 6:
@@ -167,10 +192,26 @@ class Stack:
             return denied
         if path.startswith("/rest/v1/"):
             table = path.rsplit("/", 1)[1]
+            props = self.schema["definitions"][table]["properties"]
+            for key, values in query.items():
+                if key not in props or not values[0].startswith("eq."):
+                    continue
+                value, prop = values[0][3:], props[key]
+                try:
+                    if prop.get("format") == "uuid":
+                        UUID(value)
+                    elif prop.get("format") == "date":
+                        datetime.strptime(value, "%Y-%m-%d")
+                    elif prop.get("type") in {"integer", "number"}:
+                        Decimal(value)
+                except (ValueError, ArithmeticError):
+                    return 400, {"code": "22P02"}, {}
             if not admin:
                 if self.broken == 1 and method == "GET" and table == "new_private_table" and uid:
                     return 200, [{"private": True}], {}
                 if uid and table in {"users", "user_daily_usage"} and method == "GET":
+                    if self.broken == "own-read-empty":
+                        return 200, [], {}
                     return 200, [row for row in self.tables[table] if row.get("id" if table == "users" else "user_id") == uid], {}
                 return denied
             def matched(row):
@@ -184,6 +225,9 @@ class Stack:
             rows = [row for row in self.tables[table] if matched(row)]
             if method == "GET":
                 return 200, deepcopy(rows[int(query.get("offset", [0])[0]):][:int(query.get("limit", [500])[0])]), {}
+            if method == "POST":
+                self.tables[table].append(deepcopy(body))
+                return 201, None, {}
             if method == "PATCH":
                 for row in rows:
                     row.update(body)
@@ -339,6 +383,11 @@ class Stack:
             sid = path.split("/")[3]
             session = next((row for row in self.tables["quiz_sessions"] if row["id"] == sid), None)
             if not session or session["user_id"] != uid:
+                if path.endswith("/answer") and method == "POST":
+                    return 400, {"detail": "Session not found"}, {}
+                if path.endswith("/next") and method == "GET":
+                    return 200, {"status": "failed", "error": "session_not_found", "question": None,
+                                 "retry_after_ms": None, "reason": None, "summary": None, "message": "Session not found."}, {}
                 return 404, {"detail": "Session not found"}, {}
             if path.endswith("/answer"):
                 q = next(row for row in self.tables["questions"] if row["id"] == query["question_id"][0])
@@ -356,7 +405,7 @@ class Stack:
             return 200, self.session(sid), {}
         if path == "/me/export":
             template = json.loads((ROOT / "ios/AutoCoachTests/Fixtures/api-stage2/me-export.response.json").read_text())
-            own = next(row for row in self.tables["users"] if row["id"] == uid)
+            own = next((row for row in self.tables["users"] if row["id"] == uid), {"id": uid})
             exported = {"format": "autocoach-export-v1", "exported_at": now(), "onboarding": None,
                         "user": {key: own.get(key) for key in template["user"]}, "documents": [], "sessions": [], "daily_usage": []}
             for doc in self.tables["documents"]:
@@ -372,8 +421,18 @@ class Stack:
                             if q["is_correct"] is None:
                                 q["correct_answer"] = "private key"
                     exported["sessions"].append(item)
-            return 200, exported, {"Content-Disposition": 'attachment; filename="autocoach-export-' + now()[:10] + '.json"'}
+            return 200, exported, {"content-disposition": 'attachment; filename="autocoach-export-' + now()[:10] + '.json"'}
         if path == "/me" and method == "DELETE":
+            if self.broken == "cleanup500":
+                return 500, {"detail": "Deletion temporarily failed"}, {}
+            phases = ("ban", "signout") if self.broken == "ban-first" else ("signout", "ban")
+            for phase in phases:
+                if phase == "ban":
+                    self.dispatch("PUT", "/auth/v1/admin/users/" + uid, {}, {"ban_duration": "876000h"}, {"Authorization": "Bearer " + SECRET})
+                else:
+                    status, result, _ = self.dispatch("POST", "/auth/v1/logout", {}, {}, headers)
+                    if status != 204:
+                        return 200, {"status": "pending"}, {}
             self.cleanup_account(uid)
             return 200, {"status": "deleted"}, {}
         if path.endswith("/points/count"):
@@ -528,6 +587,103 @@ class GatesTests(unittest.TestCase):
                         process.kill()
                         process.communicate(timeout=5)
 
+    def test_sighup_restores_limits_and_accounts(self):
+        for number in (3, 4):
+            with self.subTest(gate=number), Stack(hold=number) as stack:
+                process = self.child(stack, "--only", str(number))
+                try:
+                    self.assertTrue(stack.paused.wait(8))
+                    process.send_signal(signal.SIGHUP)
+                    stdout, stderr = process.communicate(timeout=8)
+                    self.assertEqual(process.returncode, 1, stdout + stderr)
+                    self.assertIn("interrupted", stdout)
+                    self.assertEqual(stack.tables["plan_limits"], stack.original_limits)
+                    self.assertTrue(all(user["deleted"] for user in stack.accounts.values()))
+                finally:
+                    stack.release.set()
+                    if process.poll() is None:
+                        process.kill()
+                        process.communicate(timeout=5)
+
+    def test_dirty_limit_from_an_interrupted_run_is_refused_before_accounts(self):
+        for number, plan, key, dirty, original in ((3, "service", "model_budget_usd_month", .01, 15),
+                                                  (4, "free", "stored_bytes", 0, 262144000)):
+            with self.subTest(gate=number), Stack() as stack:
+                next(row for row in stack.tables["plan_limits"] if row["plan"] == plan and row["key"] == key)["value"] = dirty
+                stack.original_limits = deepcopy(stack.tables["plan_limits"])
+                code, output = self.run_gate(stack, "--only", str(number))
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"restore {plan}/{key} to {original}", output)
+                self.assertEqual(stack.accounts, {})
+                self.assertEqual(stack.limit(plan, key), Decimal(str(dirty)))
+
+    def test_a_second_run_does_not_capture_the_first_runs_temporary_budget(self):
+        with Stack(hold=3) as stack:
+            first = self.child(stack, "--only", "3")
+            second = None
+            try:
+                self.assertTrue(stack.paused.wait(8))
+                second = self.child(stack, "--only", "3")
+                out2, err2 = second.communicate(timeout=8)
+                self.assertEqual(second.returncode, 1, out2 + err2)
+                self.assertIn("restore service/model_budget_usd_month to 15", out2)
+                stack.release.set()
+                out1, err1 = first.communicate(timeout=8)
+                self.assertEqual(first.returncode, 0, out1 + err1)
+                self.assertEqual(stack.limit("service", "model_budget_usd_month"), 15)
+            finally:
+                stack.release.set()
+                for process in (first, second):
+                    if process is not None and process.poll() is None:
+                        process.kill()
+                        process.communicate(timeout=5)
+
+    def test_pending_or_failed_backend_cleanup_still_deletes_files_and_auth(self):
+        for mode in ("ban-first", "cleanup500"):
+            with self.subTest(mode=mode), Stack(broken=mode) as stack:
+                code, output = self.run_gate(stack, "--only", "2")
+                self.assertEqual(code, 1, output)
+                self.assertIn("cleanup failed", output)
+                for uid, account in stack.accounts.items():
+                    self.assertIn(uid, output)
+                    self.assertNotIn(account["email"], output)
+                    self.assertIn(("delete", uid), stack.auth_events)
+                if mode == "ban-first":
+                    self.assertEqual([phase for phase, _ in stack.auth_events[:2]], ["ban", "signout"])
+
+    def test_auth_refuses_signout_after_ban(self):
+        with Stack() as stack:
+            uid = str(uuid4())
+            stack.accounts[uid] = {"banned": True}
+            stack.tokens["fixture-token"] = uid
+            status, body, _ = stack.dispatch("POST", "/auth/v1/logout", {}, {}, {"Authorization": "Bearer fixture-token"})
+            self.assertEqual((status, body), (403, {"code": "user_banned"}))
+
+    def test_sigterm_during_account_creation_resolves_exact_address_and_deletes(self):
+        with Stack(hold="create") as stack:
+            process = self.child(stack, "--only", "2")
+            try:
+                self.assertTrue(stack.paused.wait(8))
+                process.send_signal(signal.SIGTERM)
+                stdout, stderr = process.communicate(timeout=8)
+                self.assertEqual(process.returncode, 1, stdout + stderr)
+                self.assertEqual(len(stack.accounts), 1)
+                for uid, account in stack.accounts.items():
+                    self.assertTrue(account["deleted"], stdout + stderr)
+                    self.assertIn(uid, stdout)
+                    self.assertNotIn(account["email"], stdout + stderr)
+            finally:
+                stack.release.set()
+                if process.poll() is None:
+                    process.kill()
+                    process.communicate(timeout=5)
+
+    def test_missing_own_user_or_usage_rows_is_not_a_successful_read(self):
+        with Stack(broken="own-read-empty") as stack:
+            code, output = self.run_gate(stack, "--only", "1")
+            self.assertEqual(code, 1, output)
+            self.assertIn("client read", output)
+
     def test_vector_count_is_optional_and_owner_filtered(self):
         with Stack() as stack:
             code, output = self.run_gate(stack, "--only", "6", GATES_QDRANT_URL=stack.url,
@@ -577,7 +733,7 @@ class JobBoundaryTests(unittest.TestCase):
         with patch.object(gate, "account", side_effect=[first, {"id": "abandoned"}, {"id": "rejected"}]), \
              patch.object(gate, "upload", return_value="document"), \
              patch.object(gate, "files", side_effect=lambda bucket, prefix: ["existing"] if prefix == "first" else []), \
-             patch.object(gate, "set_limit"), patch.object(gate, "restore"), \
+             patch.object(gate, "check_starting_limit"), patch.object(gate, "set_limit"), patch.object(gate, "restore"), \
              patch.object(gate, "http", return_value=(403, {"detail": {"error": "storage_full"}}, {})), \
              patch.object(gate, "start", return_value=(200, {}, {})), patch.object(gate, "finish"), \
              patch.object(gate, "grant", return_value={"upload_id": "grant", "file_path": "orphan"}), \
