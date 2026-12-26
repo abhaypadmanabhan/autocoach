@@ -7,14 +7,14 @@ from app.services.work_stops import propagate_stop
 from app.core.qdrant import store_vectors
 from app.observability.langfuse import observe
 from app.services.chunking import chunk_units
-from app.services.embeddings import get_embeddings
+from app.services.embeddings import get_embeddings, MAX_EMBEDDING_INPUT_TOKENS
+from app.services.file_validation import MAX_EMBEDDED_CHARACTERS
 
 logger = logging.getLogger(__name__)
 
 # Hard caps to prevent file-bomb / extracted-text-bomb DoS and runaway LLM
 # spend. Client-supplied file_size in /documents/register is untrusted —
 # enforce the real byte count after download.
-MAX_EMBEDDED_CHARACTERS = 2_000_000
 MAX_CHUNKS = 2500
 
 
@@ -60,8 +60,21 @@ def _chunk_document_text(units: list[dict]) -> list[dict]:
     capture_output=False,
 )
 def _embed_chunks(chunks: list[dict]) -> list[list[float]]:
-    texts = [chunk["content"] for chunk in chunks]
-    return get_embeddings(texts)
+    from app.services.llm import token_bound
+    output, batch, tokens = [], [], 0
+    for chunk in chunks:
+        text = chunk["content"]
+        size = token_bound(text)
+        if size > MAX_EMBEDDING_INPUT_TOKENS:
+            raise ValueError("Embedding chunk exceeds request bound")
+        if batch and tokens + size > MAX_EMBEDDING_INPUT_TOKENS:
+            output.extend(get_embeddings(batch))
+            batch, tokens = [], 0
+        batch.append(text)
+        tokens += size
+    if batch:
+        output.extend(get_embeddings(batch))
+    return output
 
 
 @observe(
@@ -79,16 +92,17 @@ def _upsert_vectors(
     return store_vectors(document_id, chunks, embeddings, user_id=user_id)
 
 
-# Conservative draws use characters / 3 tokens, $0.15/M prompt,
-# $0.60/M completion and $0.02/M embeddings (the money lane's ceilings).
-# Concepts: 1.2M chars / 3 * .15/M + 12K * .60/M = .0672; twice
-# including one fallback = .1344. Embeddings: 2M / 3 * .02/M = .0134.
-# Title < .002. Total < .15, rounded up to .20; unused allocation returns.
+# Concepts: <=800K estimated input tokens * $0.15/M + 12K * $0.60/M
+# = $0.1272. Title <=2K Unicode chars + 2,048 output tokens: <$0.0026.
+# Embeddings use the same token estimator, $0.02/M, and several bounded
+# requests. Reject before spending when these ceilings exceed the allowance.
 INGESTION_COST_USD = "0.20"
+TOO_LONG_MESSAGE = "This document is too long to process."
 BUDGET_MESSAGE = "AutoCoach has paused new processing for now. Everything already added still works."
 CHUNKS_MESSAGE = "There is no room to process this file. Everything already added still works."
 REGISTRATION_FAILURE_MESSAGE = "This upload could not be registered. Please upload the file again."
 PUBLIC_FAILURES = {
+    TOO_LONG_MESSAGE,
     REGISTRATION_FAILURE_MESSAGE,
     BUDGET_MESSAGE, CHUNKS_MESSAGE, "No text could be extracted from the document",
     "This file could not be read.", "This PDF could not be read.",
@@ -102,7 +116,6 @@ PUBLIC_FAILURES = {
     "This presentation has too many nested groups.",
     "This presentation expands beyond the file safety limit.",
     "This file could not be read as a PPTX document.",
-    "The file download took too long. Please try again.",
 }
 
 
@@ -126,7 +139,8 @@ def process_document(document_id: str) -> None:
             return
         with stored_file(document["file_path"], document["file_size"]) as (path, _):
             validate_content(path, document["file_type"])
-            units, page_count = _extract_document_text(document["file_type"], path)
+            extracted = _extract_document_text(document["file_type"], path)
+            units, page_count = extracted
         if not units:
             raise FileRejected("No text could be extracted from the document")
         extracted_chars = sum(len(unit["text"]) for unit in units)
@@ -144,7 +158,14 @@ def process_document(document_id: str) -> None:
         chunks = kept
         if not chunks:
             raise FileRejected("No text could be extracted from the document")
-        if extracted_chars > MAX_EMBEDDED_CHARACTERS or chunk_total > len(chunks):
+        from app.services import llm
+        from app.services.concepts import CONCEPT_PROMPT_BUDGET_TOKENS, CONCEPT_MAX_TOKENS
+        from decimal import Decimal
+        embed_cost = sum(llm.token_bound(c["content"]) for c in chunks) * llm.settings.openrouter_max_price_embedding / 1_000_000
+        model_cost = llm.chat_ceiling(CONCEPT_PROMPT_BUDGET_TOKENS, CONCEPT_MAX_TOKENS) + llm.chat_ceiling(9_000, llm.settings.quiz_model_max_tokens)
+        if Decimal(str(embed_cost + model_cost)) > Decimal(INGESTION_COST_USD):
+            raise FileRejected(TOO_LONG_MESSAGE)
+        if getattr(extracted, "truncated", False) or extracted_chars > MAX_EMBEDDED_CHARACTERS or chunk_total > len(chunks):
             _log_truncation(document_id, extracted_chars=extracted_chars, chunk_total=chunk_total,
                             last_unit=chunks[-1]["metadata"], kept_chunks=len(chunks))
         try:
@@ -155,10 +176,17 @@ def process_document(document_id: str) -> None:
             raise
         if supabase_admin.table("account_deletions").select("user_id").eq("user_id", user_id).execute().data:
             return
+        # A slot wait can outlive the recovery lease; stop before starting
+        # paid work if deletion won while this worker waited or parsed.
+        if not _update_live_document(document_id, {"status": "processing"}, user_id):
+            return
         with spend.reservation(user_id, "ingestion", document_id, INGESTION_COST_USD):
             embeddings = _embed_chunks(chunks)
             if len(embeddings) != len(chunks):
                 raise ValueError("Embedding count mismatch")
+            # Refresh again after the sequence of bounded embedding requests.
+            if not _update_live_document(document_id, {"status": "processing"}, user_id):
+                return
             vectors_started = True
             point_ids = _upsert_vectors(document_id, chunks, embeddings, user_id=user_id)
             records = [{"document_id": document_id, "content": chunk["content"],
@@ -187,6 +215,16 @@ def process_document(document_id: str) -> None:
         logger.error("Ingestion failed (%s)", type(error).__name__)
         _mark_document_failed(document_id, message)
         propagate_stop(error)
+    finally:
+        if user_id:
+            try:
+                # Release a retained deletion only after this worker can make
+                # no further writes. The hourly job owns the final cleanup.
+                (supabase_admin.table("documents").update({"status": "failed"})
+                 .eq("id", document_id).eq("user_id", user_id)
+                 .eq("error_message", "deletion_pending").eq("status", "processing").execute())
+            except Exception as cleanup_error:
+                logger.error("Ingestion stop confirmation pending (%s)", type(cleanup_error).__name__)
 
 
 def _log_truncation(

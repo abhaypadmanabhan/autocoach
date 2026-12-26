@@ -13,7 +13,7 @@ import signal
 from threading import BoundedSemaphore
 
 from app.config import get_settings
-from app.services.file_validation import FileRejected, check_zip
+from app.services.file_validation import FileRejected, check_zip, ExtractionResult
 
 import httpx
 
@@ -31,12 +31,12 @@ _BACKEND = Path(__file__).resolve().parents[2]
 
 
 def _is_hosted() -> bool:
-    return "RAILWAY_ENVIRONMENT_NAME" in os.environ or get_settings().environment not in {"development", "test"}
+    return get_settings().is_hosted
 
 
 def _child_environment() -> dict[str, str]:
     allowed = {key: os.environ[key] for key in
-        ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP") if key in os.environ}
+        ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "LD_LIBRARY_PATH") if key in os.environ}
     allowed.update(OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
     return allowed
 
@@ -73,7 +73,7 @@ def stored_file(file_path: str, expected_bytes: int | None = None):
                 def chunks():
                     for chunk in response.iter_bytes(64 * 1024):
                         if time.monotonic() - started > 120:
-                            raise FileRejected("The file download took too long. Please try again.")
+                            raise TimeoutError("The file download took too long")
                         yield chunk
                 actual = copy_stream(chunks(), target, cap)
         if actual != size or (expected_bytes is not None and actual != expected_bytes):
@@ -82,7 +82,7 @@ def stored_file(file_path: str, expected_bytes: int | None = None):
 
 
 
-def validate_content(path: Path, file_type: str) -> None:
+def validate_content(path: Path, file_type: str, slot_wait_seconds: float | None = None) -> None:
     with path.open("rb") as source:
         prefix = source.read(5)
     if file_type == "pdf" and prefix == b"%PDF-":
@@ -92,13 +92,18 @@ def validate_content(path: Path, file_type: str) -> None:
         caps = {key: limits.limit_value(key) for key in
                 ("unzipped_bytes", "extract_seconds", "extract_memory_bytes")}
         run_child(["pptx-check", str(path), json.dumps(caps)],
-            seconds=caps["extract_seconds"], memory_bytes=caps["extract_memory_bytes"])
+            seconds=caps["extract_seconds"], memory_bytes=caps["extract_memory_bytes"],
+            slot_wait_seconds=slot_wait_seconds)
         return
     raise FileRejected("This file could not be read. Choose a PDF or PPTX file.")
 
 
-def run_child(command: list[str], *, seconds: float, memory_bytes: int) -> dict:
-    with _CHILD_SLOTS:
+def run_child(command: list[str], *, seconds: float, memory_bytes: int,
+              slot_wait_seconds: float | None = None) -> dict:
+    acquired = _CHILD_SLOTS.acquire(timeout=slot_wait_seconds)
+    if not acquired:
+        raise TimeoutError("Extraction slots are busy")
+    try:
         arguments = [sys.executable, "-m", "app.services.extraction_child", str(memory_bytes),
                      *command, "hosted" if _is_hosted() else "local"]
         process = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -145,11 +150,13 @@ def run_child(command: list[str], *, seconds: float, memory_bytes: int) -> dict:
                     pass
             process.wait()
             process.stdout.close()
+    finally:
+        _CHILD_SLOTS.release()
 
 
-def extract_isolated(file_type: str, path: Path) -> tuple[list[dict], int]:
+def extract_isolated(file_type: str, path: Path) -> ExtractionResult:
     caps = {key: limits.limit_value(key) for key in
             ("pdf_pages", "pptx_slides", "unzipped_bytes", "extract_seconds", "extract_memory_bytes")}
     data = run_child([file_type, str(path), json.dumps(caps)],
         seconds=caps["extract_seconds"], memory_bytes=caps["extract_memory_bytes"])
-    return data["units"], data["count"]
+    return ExtractionResult(data["units"], data["count"], data["truncated"])

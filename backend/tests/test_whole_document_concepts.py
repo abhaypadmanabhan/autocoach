@@ -136,7 +136,8 @@ def test_over_budget_document_samples_windows_covering_both_ends(monkeypatch):
     body = _envelope(captured["user"])
     sent = [int(line.split("]")[0].removeprefix("[chunk ")) for line in body.split("\n\n")]
     assert sent[0] == 0 and sent[-1] == 999
-    assert len(body) <= budget_tokens * concepts.CHARS_PER_TOKEN
+    from app.services.llm import token_bound
+    assert token_bound(captured["system"] + captured["user"]) + 16 <= budget_tokens
     assert 0 < len(sent) < 1000
     middle = [i for i in sent if 400 <= i < 600]
     assert middle, "a middle window is sampled too"

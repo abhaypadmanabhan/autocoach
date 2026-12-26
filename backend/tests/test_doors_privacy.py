@@ -76,7 +76,8 @@ def test_trace_capture_for_generation_grading_and_exceptions(monkeypatch, enviro
     captured = []
     client = Mock()
     monkeypatch.setattr(obs, 'get_client', lambda: client)
-    monkeypatch.setattr(obs, 'get_settings', lambda: SimpleNamespace(environment=environment))
+    from app.config import Settings
+    monkeypatch.setattr(obs, 'get_settings', lambda: Settings.model_construct(environment=environment))
     def sdk(**options):
         def decorate(fn):
             def wrapped(*args, **kwargs):

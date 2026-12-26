@@ -142,8 +142,8 @@ def test_real_sleeping_child_is_killed_at_timeout(monkeypatch):
 
 def test_real_child_memory_ceiling_fails_cleanly(tmp_path, monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "production")
-    from types import SimpleNamespace
-    monkeypatch.setattr(safe_files, "get_settings", lambda: SimpleNamespace(environment="production"))
+    from app.config import Settings
+    monkeypatch.setattr(safe_files, "get_settings", lambda: Settings.model_construct(environment="production"))
     # On Linux RLIMIT_AS prevents even the parser imports at this ceiling.
     # macOS may reject the ceiling; that also fails closed, but Linux is the
     # required proof that memory allocation is actually constrained.
@@ -181,4 +181,4 @@ def test_pptx_registration_metadata_parsing_is_isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(safe_files, 'run_child', child)
     safe_files.validate_content(path, 'pptx')
     assert child.call_args.args[0][0] == 'pptx-check'
-    assert child.call_args.kwargs == {'seconds': 120, 'memory_bytes': 805306368}
+    assert child.call_args.kwargs == {'seconds': 120, 'memory_bytes': 805306368, 'slot_wait_seconds': None}

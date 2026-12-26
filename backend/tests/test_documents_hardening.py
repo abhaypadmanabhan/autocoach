@@ -178,12 +178,15 @@ def test_failed_document_delete_is_journalled_and_never_204(api, monkeypatch):
     client, db, _ = api
     did = str(uuid4())
     query = db.table.return_value
+    doc = {'id': did, 'user_id': UID, 'file_path': PATH, 'status': 'ready'}
     query.select.return_value.eq.return_value.eq.return_value.execute.return_value.data = [
-        {'id': did, 'user_id': UID, 'file_path': PATH}]
-    monkeypatch.setattr(account_data, 'delete_document_data', Mock(side_effect=OSError('private')))
+        doc]
+    query.update.return_value.eq.return_value.eq.return_value.execute.return_value.data = [doc]
+    monkeypatch.setattr(account_data, 'supabase_admin', db)
+    monkeypatch.setattr(account_data, 'delete_document_vectors', Mock(side_effect=OSError('private')))
     response = client.delete(f'/documents/{did}')
     assert response.status_code == 503
-    query.update.assert_called_once_with({'status': 'failed', 'error_message': 'deletion_pending'})
+    query.update.assert_called_once_with({'error_message': 'deletion_pending'})
 
 
 def test_me_export_is_a_download_and_delete_forwards_own_token(api, monkeypatch):

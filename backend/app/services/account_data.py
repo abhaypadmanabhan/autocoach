@@ -13,7 +13,8 @@ PAGE = 500
 PENDING = {"status": "pending", "message": "Your account is closed and sign-in is off. We are still removing some stored files and will keep retrying."}
 
 
-def rows(table: str, **filters) -> list[dict]:
+def rows(table: str, *, since: tuple[str, str] | None = None,
+         before: tuple[str, str] | None = None, **filters) -> list[dict]:
     # Most tables have id; the singleton account tables use user_id instead.
     key = {"account_deletions": "user_id", "user_onboarding": "user_id",
            "upload_consents": "user_id", "user_daily_usage": "date"}.get(table, "id")
@@ -24,7 +25,11 @@ def rows(table: str, **filters) -> list[dict]:
     while True:
         query = supabase_admin.table(table).select("*")
         for column, value in filters.items():
-            query = query.eq(column, str(value))
+            query = query.is_(column, "null") if value is None else query.eq(column, str(value))
+        if since:
+            query = query.gt(*since)
+        if before:
+            query = query.lt(*before)
         query = query.order(key).limit(PAGE)
         if last is not None:
             query = query.gt(key, last)
@@ -66,6 +71,15 @@ def delete_document_data(user_id: str, document: dict) -> None:
     did = str(document["id"])
     if str(document["user_id"]) != str(user_id):
         raise PermissionError("Document not found for owner")
+    # The write and returned status are one atomic boundary with ingestion's
+    # conditional status writes. A running writer must finish before erasure
+    # may drop the only durable pointer to its vectors.
+    marked = (supabase_admin.table("documents").update({"error_message": "deletion_pending"})
+              .eq("user_id", user_id).eq("id", did).execute().data)
+    if not marked:
+        return
+    if marked[0]["status"] == "processing":
+        raise RuntimeError("Document processing is still stopping")
     delete_document_vectors(did, user_id=user_id)
     delete_legacy_document_vectors(did, user_id=user_id)
     if document.get("file_path"):
@@ -135,7 +149,8 @@ def _retry_transaction(operation):
 
 
 def _save(user_id: str, data: dict) -> None:
-    _retry_transaction(lambda: supabase_admin.table("account_deletions").update(data).eq("user_id", user_id).execute())
+    _retry_transaction(lambda: supabase_admin.table("account_deletions").update(data).eq("user_id", user_id)
+                       .is_("completed_at", "null").execute())
 
 
 def request_deletion(user_id: str, token: str | None = None) -> dict:
@@ -146,13 +161,17 @@ def request_deletion(user_id: str, token: str | None = None) -> dict:
         try:
             _retry_transaction(lambda: supabase_admin.table("account_deletions").insert({"user_id": user_id}).execute())
         except Exception as error:
-            if str(getattr(error, "code", "")) != "23505":
+            # The insert can commit even when its HTTP response is lost.
+            if not rows("account_deletions", user_id=user_id):
                 raise
+            resume_deletion(user_id, token)
+            return dict(PENDING)
     return resume_deletion(user_id, token)
 
 
 def resume_deletion(user_id: str, token: str | None = None) -> dict:
     record = {}
+    step = "journal"
     try:
         record = rows("account_deletions", user_id=user_id)[0]
         if record.get("completed_at"):
@@ -161,10 +180,13 @@ def resume_deletion(user_id: str, token: str | None = None) -> dict:
         # Preserve document ids before any operation can cascade the rows. The
         # journal contains ids and paths, never email, token or document text.
         if "documents" not in done:
+            step = "documents"
             done["documents"] = [_pick(row, "id file_path") for row in rows("documents", user_id=user_id)]
             _save(user_id, {"parts_done": done})
 
         def part(name, operation):
+            nonlocal step
+            step = name
             if done.get(name):
                 return
             _retry_transaction(operation)
@@ -173,17 +195,20 @@ def resume_deletion(user_id: str, token: str | None = None) -> dict:
 
         def stop_sign_in():
             # GoTrue refuses logout after a ban, so remove sessions first.
+            signout_error = None
             if token:
                 try:
                     supabase_admin.auth.admin.sign_out(token, scope="global")
                 except Exception as error:
                     if getattr(error, "code", None) not in {"session_not_found", "user_not_found"}:
-                        raise
+                        signout_error = error
             try:
                 supabase_admin.auth.admin.update_user_by_id(user_id, {"ban_duration": "876000h"})
             except Exception as error:
                 if getattr(error, "code", None) != "user_not_found":
                     raise
+            if signout_error is not None:
+                raise signout_error
         part("sign_in_off", stop_sign_in)
 
         def forget_spend():
@@ -224,11 +249,14 @@ def resume_deletion(user_id: str, token: str | None = None) -> dict:
         part("auth", remove_auth)
         # A request admitted just before the tombstone can commit after the
         # first zero. Reconcile again after the sign-in record is gone.
+        step = "spend"
         if spend.forget(user_id) != 0:
             raise RuntimeError("Work is still closing")
+        step = "rates"
         forget_write_window(user_id)
         # Leave only the id/time tombstone used to reject old tokens; paths and
         # per-part progress disappear after successful erasure.
+        step = "complete"
         _save(user_id, {"completed_at": datetime.now(timezone.utc).isoformat(),
                        "parts_done": {}, "last_error": None})
         return {"status": "deleted"}
@@ -240,5 +268,5 @@ def resume_deletion(user_id: str, token: str | None = None) -> dict:
                            "last_error": type(error).__name__})
         except Exception as bookkeeping_error:
             logger.error("Account cleanup status unavailable (%s)", type(bookkeeping_error).__name__)
-        logger.error("Account cleanup pending (%s)", type(error).__name__)
+        logger.error("user_id=%s step=%s attempts=%s", user_id, step, record.get("attempts", 0) + 1)
         return dict(PENDING)

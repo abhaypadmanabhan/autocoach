@@ -7,6 +7,7 @@ from openai import OpenAI, APIStatusError
 from app.config import get_settings, Settings
 from app.observability.langfuse import observe
 from app.services import llm
+from app.services.file_validation import MAX_EMBEDDED_CHARACTERS
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -16,6 +17,7 @@ EMBEDDING_MODEL = "openai/text-embedding-3-small"
 EMBEDDING_DIMENSIONS = 1536
 MAX_BATCH_SIZE = 100
 EMBEDDING_PRICE_PER_MILLION = 0.02
+MAX_EMBEDDING_INPUT_TOKENS = 2_000_000
 
 
 @observe(name="embeddings.openai_3_small", as_type="generation", capture_input=False, capture_output=False)
@@ -30,7 +32,9 @@ def get_embeddings(texts: list[str]) -> list[list[float]]:
     hosted = settings.is_hosted if isinstance(settings, Settings) else Settings.is_hosted.fget(settings)
     if hosted and (item is None or not settings.openrouter_api_key):
         raise spend.SpendStopped("A reservation and OpenRouter are required for embeddings")
-    bound = int(getattr(settings, "quiz_prompt_max_tokens", 50_000)) if item and item.feature == "quiz" else 2_000_000
+    if sum(map(len, valid)) > MAX_EMBEDDED_CHARACTERS:
+        raise spend.SpendStopped("Embedding input exceeds its character bound")
+    bound = int(getattr(settings, "quiz_prompt_max_tokens", 50_000)) if item and item.feature == "quiz" else MAX_EMBEDDING_INPUT_TOKENS
     if sum(map(llm.token_bound, valid)) > bound:
         raise spend.SpendStopped("Embedding input exceeds its reserved bound")
     output = []

@@ -17,6 +17,7 @@ from app.services import prompt_material, safe_files, extraction_child, ingestio
 from app.observability import langfuse as obs
 from app.api.routes import documents
 from app.models.documents import RegisterDocumentRequest
+from app.config import Settings
 from test_doors_account_data import database, query, PgClient, world
 from test_documents_hardening import api, fixture
 
@@ -48,7 +49,7 @@ def test_r9_review_tag_variants_do_not_close_document_material(attack):
 @pytest.mark.parametrize('environment',['production','PRODUCTION','preview','unknown',''])
 def test_r10_unknown_environment_never_captures_text(monkeypatch,environment):
     options = []
-    monkeypatch.setattr(obs,'get_settings',lambda: SimpleNamespace(environment=environment))
+    monkeypatch.setattr(obs,'get_settings',lambda: Settings.model_construct(environment=environment))
     def sdk(**kwargs):
         options.append(kwargs)
         return lambda fn: fn
@@ -79,6 +80,7 @@ def test_r15_link_failure_marks_inserted_row_failed(api,monkeypatch):
 
 def test_r14_unfinished_deletions_retry_on_every_wake(monkeypatch):
     calls=[]
+    monkeypatch.setattr(daily_cleanup,'repair_stale_documents',lambda: None)
     monkeypatch.setattr(daily_cleanup,'retry_deletions',lambda **kw: calls.append(kw))
     monkeypatch.setattr(daily_cleanup,'PIECES',{'other':lambda: None})
     monkeypatch.setattr(daily_cleanup.shared_rate_limit,'check',Mock(side_effect=HTTPException(429)))
@@ -150,6 +152,6 @@ def test_r6_two_refused_files_release_capacity_without_refunding_daily_uploads(d
 def test_r10_railway_marker_is_hosted_even_with_development_default(monkeypatch,helper):
     monkeypatch.setenv('RAILWAY_ENVIRONMENT_NAME','local-hosted-proof')
     for module in (safe_files,obs):
-        monkeypatch.setattr(module,'get_settings',lambda: SimpleNamespace(environment='development'))
+        monkeypatch.setattr(module,'get_settings',lambda: Settings.model_construct(environment='production'))
     if helper=='memory': assert safe_files._is_hosted()
     else: assert not obs._capture_text_allowed()

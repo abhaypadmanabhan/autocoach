@@ -30,6 +30,11 @@ class PgQuery:
         return self
     def gt(self, key, value):
         self.predicates.append((key, '>', value)); return self
+    def lt(self, key, value):
+        self.predicates.append((key, '<', value)); return self
+    def is_(self, key, value):
+        assert value == 'null'
+        self.predicates.append((key, 'IS', None)); return self
     def neq(self, key, value):
         self.predicates.append((key, '<>', value)); return self
     def order(self, key, desc=False):

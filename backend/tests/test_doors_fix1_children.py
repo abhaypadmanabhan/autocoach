@@ -51,7 +51,7 @@ def test_r13_parent_secrets_absent_in_child(monkeypatch):
     assert safe_files.run_child([],seconds=5,memory_bytes=805306368)['absent']
 
 
-def test_r13_only_two_children_run_at_once(monkeypatch):
+def test_r13_only_configured_children_run_at_once(monkeypatch):
     real=subprocess.Popen
     lock=threading.Lock(); live=[]; maximum=[]
     def launch(_command,**kwargs):
@@ -63,7 +63,7 @@ def test_r13_only_two_children_run_at_once(monkeypatch):
     monkeypatch.setattr(safe_files.subprocess,'Popen',launch)
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(lambda _: safe_files.run_child([],seconds=5,memory_bytes=805306368),range(6)))
-    assert max(maximum)==2
+    assert max(maximum)==safe_files.get_settings().extraction_children_limit
 
 
 def test_r4_stdout_and_stderr_are_bounded(monkeypatch):

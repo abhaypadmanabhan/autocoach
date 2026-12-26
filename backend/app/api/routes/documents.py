@@ -129,7 +129,7 @@ def register_document(request: RegisterDocumentRequest, background_tasks: Backgr
         raise uploads._not_authorised()
     try:
         with stored_file(grant.file_path, grant.declared_bytes) as (path, actual_size):
-            validate_content(path, request.file_type)
+            validate_content(path, request.file_type, 5.0)
     except FileRejected as error:
         _reject_uploaded_object(grant.file_path)
         uploads.reject(user_id, grant.upload_id)
@@ -143,15 +143,30 @@ def register_document(request: RegisterDocumentRequest, background_tasks: Backgr
     document_id = str(uuid4())
     data = {"id": document_id, "user_id": str(user_id), "filename": request.filename,
         "file_path": grant.file_path, "file_type": request.file_type, "file_size": actual_size, "status": "pending"}
+    rows = []
     try:
         rows = supabase_admin.table("documents").insert(data).execute().data
         if not rows:
             raise ValueError("No inserted document")
         uploads.complete(user_id, grant.upload_id, grant.file_path, document_id=document_id)
     except Exception as error:
-        supabase_admin.table("documents").update({"status": "failed", "error_message": REGISTRATION_FAILURE_MESSAGE}).eq("id", document_id).eq("user_id", str(user_id)).execute()
+        # An insert may have committed even when its response was lost. Read
+        # it back before choosing a repair, leaving hourly recovery on outage.
+        if not rows:
+            try:
+                rows = supabase_admin.table("documents").select("id").eq("id", document_id).eq("user_id", str(user_id)).execute().data
+            except Exception:
+                rows = None
+        if rows == []:
+            _reject_uploaded_object(grant.file_path)
+            uploads.reject(user_id, grant.upload_id)
+        elif rows:
+            try:
+                supabase_admin.table("documents").update({"status": "failed", "error_message": REGISTRATION_FAILURE_MESSAGE}).eq("id", document_id).eq("user_id", str(user_id)).execute()
+            except Exception:
+                logger.error("Registration repair pending")
         propagate_stop(error)
-        raise HTTPException(503, detail="Could not register the upload. Please try again.") from None
+        raise HTTPException(503, detail=REGISTRATION_FAILURE_MESSAGE) from None
     background_tasks.add_task(process_document, document_id)
     return DocumentResponse(**rows[0], session_id=None)
 
@@ -545,7 +560,6 @@ def delete_document(document_id: UUID, user_id: UUID = Depends(require_write_lim
     doc = rows[0]
     # Retain the owner/path until every external delete succeeds. Daily cleanup
     # retries this state; 204 is reserved for a completed removal.
-    supabase_admin.table("documents").update({"status": "failed", "error_message": "deletion_pending"}).eq("id", str(document_id)).eq("user_id", str(user_id)).execute()
     try:
         delete_document_data(str(user_id), doc)
     except Exception:

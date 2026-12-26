@@ -122,7 +122,7 @@ class Settings(BaseSettings):
     sentry_dsn: str | None = None
 
     # Parser memory is budgeted per child; excess callers wait for a slot.
-    extraction_children_limit: PositiveInt = 2
+    extraction_children_limit: PositiveInt = 1
 
     @model_validator(mode="after")
     def _hosted_models_use_openrouter(self):

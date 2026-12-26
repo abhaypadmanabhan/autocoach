@@ -1,5 +1,20 @@
 """Parser-only validation with no clients, settings or credentials."""
 from zipfile import ZipFile, BadZipFile
+from dataclasses import dataclass
+
+MAX_EMBEDDED_CHARACTERS = 2_000_000
+
+
+@dataclass(frozen=True)
+class ExtractionResult:
+    units: list[dict]
+    count: int
+    truncated: bool = False
+
+    def __iter__(self):
+        """Keep the public units/count unpacking contract while carrying the flag."""
+        yield self.units
+        yield self.count
 
 
 class FileRejected(ValueError):

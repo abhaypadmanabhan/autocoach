@@ -55,7 +55,9 @@ langfuse: Optional[Langfuse] = None
 
 
 def _capture_text_allowed() -> bool:
-    return "RAILWAY_ENVIRONMENT_NAME" not in os.environ and get_settings().environment in {"development", "test", "staging"}
+    settings = get_settings()
+    return "RAILWAY_ENVIRONMENT_NAME" not in os.environ and (
+        not settings.is_hosted or settings.environment == "staging")
 
 
 def observe(*args, **kwargs):
