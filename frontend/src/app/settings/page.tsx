@@ -14,6 +14,8 @@ import { useToast } from "@/hooks/useToast";
 import { cn } from "@/lib/utils";
 
 import { AppShell, PageContainer } from "@/components/layout/AppShell";
+import { DeleteAccount } from "@/components/settings/DeleteAccount";
+import { ExportData } from "@/components/settings/ExportData";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -263,8 +265,12 @@ export default function SettingsPage() {
               </div>
             </SettingsRow>
 
+            <SettingsRow label="Your data">
+              <ExportData />
+            </SettingsRow>
+
             <SettingsRow label="Danger zone" danger>
-              <div className="flex items-center justify-between gap-4 border-2 border-[var(--danger)] p-4">
+              <div className="mb-4 flex items-center justify-between gap-4 border-2 border-[var(--danger)] p-4">
                 <div>
                   <p className="text-[14px] font-medium text-[var(--danger)]">
                     Sign out
@@ -296,6 +302,7 @@ export default function SettingsPage() {
                   </AlertDialogContent>
                 </AlertDialog>
               </div>
+              <DeleteAccount userId={user?.id ?? null} />
             </SettingsRow>
           </div>
         )}
