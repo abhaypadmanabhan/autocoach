@@ -77,9 +77,10 @@ class Settings(BaseSettings):
     # 2,048 output tokens covers the single-question test fixtures; the
     # response validator rejects an incomplete response rather than retrying forever.
     quiz_model_max_tokens: int = 2048
-    quiz_prompt_max_tokens: int = 20_000
+    quiz_prompt_max_tokens: int = 50_000
     openrouter_max_price_embedding: float = 0.02
-    model_request_timeout_seconds: float = 10.0
+    quiz_request_timeout_seconds: float = 20.0
+    model_request_timeout_seconds: float = 180.0
     admin_emails: str = ""
     max_document_mb: int = 20
     max_documents_per_user: int = 2
@@ -130,7 +131,7 @@ class Settings(BaseSettings):
             raise ValueError("Model price ceilings must be nonnegative")
         if self.quiz_model_max_tokens < 1 or self.quiz_prompt_max_tokens < 1:
             raise ValueError("Quiz model bounds must be positive")
-        if self.openrouter_max_price_embedding < 0 or self.model_request_timeout_seconds <= 0:
+        if self.openrouter_max_price_embedding < 0 or self.model_request_timeout_seconds <= 0 or self.quiz_request_timeout_seconds <= 0:
             raise ValueError("Embedding price and model timeout must be valid")
         return self
 

@@ -286,9 +286,15 @@ def token_bound(text: str) -> int:
     return math.ceil(letters_spaces / 3) + other_ascii + unicode_bytes
 
 
-def request_timeout() -> float:
-    return min(float(getattr(settings, "model_request_timeout_seconds", 10.0)),
-               max(5, int(getattr(settings, "generation_stale_ttl_seconds", 30))) / 2)
+def request_timeout(*, quiz: bool | None = None) -> float:
+    from app.core import spend
+    if quiz is None:
+        item = spend.current()
+        quiz = item is not None and item.feature == "quiz"
+    if quiz:
+        return min(float(getattr(settings, "quiz_request_timeout_seconds", 20.0)),
+                   max(5, int(getattr(settings, "generation_stale_ttl_seconds", 30))) - 1)
+    return float(getattr(settings, "model_request_timeout_seconds", 180.0))
 
 
 def chat_ceiling(tokens: int, max_tokens: int) -> float:
@@ -332,7 +338,7 @@ def _chat(system_prompt: str, user_prompt: str, *, fallback: bool = False,
     if quiz:
         max_tokens = min(max_tokens, default_tokens)
     tokens = token_bound(system_prompt + user_prompt) + 16
-    bound = int(getattr(settings, "quiz_prompt_max_tokens", 20_000)) if quiz else 1_210_000
+    bound = int(getattr(settings, "quiz_prompt_max_tokens", 50_000)) if quiz else 1_210_000
     if tokens > bound:
         raise spend.SpendStopped("The model prompt exceeds its reserved bound")
     cfg = _primary_llm()

@@ -29,8 +29,10 @@ class SqlTable:
         self.url, self.name = url, name
         self.filters, self.sort, self.maximum = [], None, None
         self.values, self.method = None, "select"
+        self.columns = "*"
 
-    def select(self, *args, **kw):
+    def select(self, columns="*", **kw):
+        self.columns = columns
         return self
 
     def eq(self, key, value):
@@ -48,6 +50,15 @@ class SqlTable:
             expression = sql.SQL("{}->>{}").format(sql.Identifier(column), sql.Literal(field))
         assert value in {None, "null"}
         self.filters.append((sql.SQL("{} IS NULL").format(expression), None))
+        return self
+
+    @property
+    def not_(self):
+        return SimpleNamespace(is_=self._is_not)
+
+    def _is_not(self, key, value):
+        assert value in {None, "null"}
+        self.filters.append((sql.SQL("{} IS NOT NULL").format(sql.Identifier(key)), None))
         return self
 
     def lt(self, key, value):
@@ -71,6 +82,11 @@ class SqlTable:
         self.values, self.method = values, "insert"
         return self
 
+    def upsert(self, values):
+        # Mastery writes supply no primary key, so PostgREST inserts a fresh row.
+        assert "id" not in values
+        return self.insert(values)
+
     def update(self, values):
         self.values, self.method = values, "update"
         return self
@@ -87,7 +103,9 @@ class SqlTable:
             where = sql.SQL(" WHERE ") + sql.SQL(" AND ").join(term for term, _ in self.filters)
             parameters = [value for _, value in self.filters if value is not None]
         if self.method == "select":
-            statement = sql.SQL("SELECT * FROM {}{}").format(table, where)
+            columns = sql.SQL("*") if self.columns == "*" else sql.SQL(",").join(
+                sql.Identifier(column.strip()) for column in self.columns.split(","))
+            statement = sql.SQL("SELECT {} FROM {}{}").format(columns, table, where)
             statement += self.sort or sql.SQL("")
             if self.maximum is not None:
                 statement += sql.SQL(" LIMIT {}").format(sql.Literal(self.maximum))

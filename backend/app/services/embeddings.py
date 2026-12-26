@@ -30,7 +30,7 @@ def get_embeddings(texts: list[str]) -> list[list[float]]:
     hosted = settings.is_hosted if isinstance(settings, Settings) else Settings.is_hosted.fget(settings)
     if hosted and (item is None or not settings.openrouter_api_key):
         raise spend.SpendStopped("A reservation and OpenRouter are required for embeddings")
-    bound = int(getattr(settings, "quiz_prompt_max_tokens", 20_000)) if item and item.feature == "quiz" else 2_000_000
+    bound = int(getattr(settings, "quiz_prompt_max_tokens", 50_000)) if item and item.feature == "quiz" else 2_000_000
     if sum(map(llm.token_bound, valid)) > bound:
         raise spend.SpendStopped("Embedding input exceeds its reserved bound")
     output = []

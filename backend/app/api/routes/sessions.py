@@ -35,6 +35,7 @@ from app.services.session_manager import (
     wait_for_next_question,
     pick_review_document,
     start_drew_money,
+    run_background_task,
 )
 from app.services.llm import SpendCapReached
 from app.services.usage import (
@@ -320,13 +321,13 @@ def submit_quiz_answer(
             # Grade off the request path; the eval task pre-warms the next
             # question once mastery is settled.
             background_tasks.add_task(
-                evaluate_answer_bg, str(session_id), str(user_id), str(question_id)
+                run_background_task, evaluate_answer_bg, str(session_id), str(user_id), str(question_id)
             )
         elif not result["session_complete"]:
             # Schedule async generation of the next question — fire-and-forget.
             # The bg task is idempotent and short-circuits if the session ended.
             background_tasks.add_task(
-                generate_next_question_bg, str(session_id), str(user_id)
+                run_background_task, generate_next_question_bg, str(session_id), str(user_id)
             )
 
         return AnswerResponse(

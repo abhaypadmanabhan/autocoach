@@ -90,7 +90,7 @@ def test_quiz_output_cap_is_enforced(paid, monkeypatch):
 def test_token_prompt_bound_refuses_without_request(paid, monkeypatch):
     calls, _ = sdk(monkeypatch, (200, .000001))
     with pytest.raises(spend.SpendStopped):
-        llm.call_kimi("sys", "9" * 20_001)
+        llm.call_kimi("sys", "9" * 50_001)
     assert not calls
     paid.draw.assert_not_called()
 
