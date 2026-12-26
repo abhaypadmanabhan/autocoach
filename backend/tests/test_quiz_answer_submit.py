@@ -19,3 +19,6 @@ def test_answer_submit_accepts_supported_input_methods(input_method: str) -> Non
 def test_answer_submit_rejects_unsupported_input_methods(input_method: str) -> None:
     with pytest.raises(ValidationError):
         AnswerSubmit(answer="hello", input_method=input_method)
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges

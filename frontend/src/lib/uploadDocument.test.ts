@@ -101,6 +101,51 @@ for (const [step, replies] of [
   });
 }
 
+/** `uploadFile` itself, with no waiting between tries. */
+async function registerWith(replies: Reply[]) {
+  const urls: string[] = [];
+  const bodies: unknown[] = [];
+  const waits: number[] = [];
+  const queue: Reply[] = [{ status: 200, body: grant }, { status: 200, body: {} }, ...replies];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    urls.push(String(input));
+    bodies.push(typeof init?.body === "string" ? JSON.parse(init.body) : null);
+    const reply = queue.shift() ?? assert.fail("an unexpected extra request");
+    return new Response(JSON.stringify(reply.body), { status: reply.status });
+  };
+  try {
+    const result = await upload
+      .uploadFile(lecture(), true, () => {}, async (ms) => { waits.push(ms); })
+      .then((document) => document, (error: unknown) => error);
+    const registers = urls.map((url, index) => ({ url, body: bodies[index] })).filter(({ url }) => url.endsWith("/documents/register"));
+    return { result, registers, waits };
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+const TRY_AGAIN: Reply = { status: 503, body: { detail: "We couldn't check your file. Please try again." } };
+
+test("a register that answers try again is sent again with the same upload id, three times at most", async () => {
+  const saved = await registerWith([TRY_AGAIN, TRY_AGAIN, { status: 200, body: { id: "document-1" } }]);
+  assert.deepEqual(saved.result, { id: "document-1" });
+  assert.deepEqual(saved.waits, [1000, 2000]);
+  assert.deepEqual(saved.registers.map(({ body }) => body), Array(3).fill(apiExample("register.request")));
+
+  const failed = await registerWith([TRY_AGAIN, TRY_AGAIN, TRY_AGAIN]);
+  assert.equal(failed.registers.length, 3);
+  assert.equal((failed.result as Error).message, "We couldn't check your file. Please try again.");
+});
+
+test("a register that is refused, or stopped for the budget, is sent once", async () => {
+  for (const refusal of [apiExample<Reply>("error.spend-stopped"), apiExample<Reply>("error.upload-not-authorised"), { status: 500, body: {} }]) {
+    const { registers, waits } = await registerWith([refusal]);
+    assert.equal(registers.length, 1);
+    assert.deepEqual(waits, []);
+  }
+});
+
 const FIXED_SENTENCES: Record<string, string> = {
   "document-limit": "You've reached your limit of 2 documents. Everything you already added still works.",
   "spend-stopped": "We can't write new questions right now. Please try again later.",

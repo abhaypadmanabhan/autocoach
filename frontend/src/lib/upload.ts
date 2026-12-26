@@ -26,11 +26,26 @@ export function isConsentRequired(error: unknown): error is ApiError {
   return error instanceof ApiError && error.code === "consent_required";
 }
 
+/** Waits before the second and third try of a register that answered "try again". */
+const REGISTER_RETRY_WAITS_MS = [1000, 2000];
+
+/** A 503 from register means the stored file could not be checked yet; the upload is still usable. */
+function canRegisterAgain(error: unknown): boolean {
+  const body = error instanceof ApiError ? (error.details as { error?: unknown } | undefined) : undefined;
+  return error instanceof ApiError && error.status === 503 && body?.error !== "spend_cap_reached";
+}
+
 /**
  * Ask the backend for a one-time upload link, send the file to it, then register the document.
  * `consent` can only be true: call this after the student has agreed on the consent screen.
+ * `wait` is replaced in tests.
  */
-export async function uploadFile(file: File, consent: true, onStored: () => void): Promise<Document> {
+export async function uploadFile(
+  file: File,
+  consent: true,
+  onStored: () => void,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<Document> {
   const details = {
     filename: file.name,
     file_type: file.name.toLowerCase().endsWith(".pdf") ? "pdf" : "pptx",
@@ -45,8 +60,16 @@ export async function uploadFile(file: File, consent: true, onStored: () => void
   if (!stored.ok) throw new Error("The file didn't upload. Please try again.");
   onStored();
 
-  return apiFetch<Document>("/documents/register", {
-    method: "POST",
-    body: { upload_id: grant.upload_id, file_path: grant.file_path, ...details },
-  });
+  // The same upload id every time: the backend accepts each id once, so a retry cannot make a second document.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await apiFetch<Document>("/documents/register", {
+        method: "POST",
+        body: { upload_id: grant.upload_id, file_path: grant.file_path, ...details },
+      });
+    } catch (error) {
+      if (attempt >= REGISTER_RETRY_WAITS_MS.length || !canRegisterAgain(error)) throw error;
+      await wait(REGISTER_RETRY_WAITS_MS[attempt]);
+    }
+  }
 }

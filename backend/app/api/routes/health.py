@@ -1,10 +1,13 @@
 """Health endpoints — shallow (always 200) and deep (probes Qdrant + Postgres)."""
 
+import hmac
 import logging
 import os
 import time
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Header, HTTPException, Query, Response, status
+
+from app.config import get_settings
 
 from app.core.qdrant import DEFAULT_COLLECTION_NAME, qdrant_client
 from app.core.supabase import supabase_admin
@@ -28,8 +31,8 @@ def _probe_qdrant() -> tuple[str, float]:
         return "ok", (time.perf_counter() - t0) * 1000.0
     except Exception as e:
         latency = (time.perf_counter() - t0) * 1000.0
-        logger.warning("Qdrant deep-health probe failed: %s", e)
-        return f"error: {type(e).__name__}: {e}"[:200], latency
+        logger.warning("Qdrant deep-health probe failed (%s)", type(e).__name__)
+        return f"error: {type(e).__name__}", latency
 
 
 def _probe_postgres() -> tuple[str, float]:
@@ -40,14 +43,15 @@ def _probe_postgres() -> tuple[str, float]:
         return "ok", (time.perf_counter() - t0) * 1000.0
     except Exception as e:
         latency = (time.perf_counter() - t0) * 1000.0
-        logger.warning("Postgres deep-health probe failed: %s", e)
-        return f"error: {type(e).__name__}: {e}"[:200], latency
+        logger.warning("Postgres deep-health probe failed (%s)", type(e).__name__)
+        return f"error: {type(e).__name__}", latency
 
 
 @router.get("/health")
 async def health_check(
     response: Response,
     deep: bool = Query(False, description="Probe Qdrant + Postgres connectivity"),
+    x_health_token: str | None = Header(None),
 ):
     """Health endpoint.
 
@@ -64,6 +68,10 @@ async def health_check(
     commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA") or None
     if not deep:
         return {"status": "healthy", "service": "autocoach-api", "commit": commit}
+
+    expected = get_settings().health_deep_token
+    if not expected or not x_health_token or not hmac.compare_digest(x_health_token.encode(), expected.encode()):
+        raise HTTPException(404, detail="Not Found")
 
     qdrant_status, qdrant_ms = _probe_qdrant()
     pg_status, pg_ms = _probe_postgres()

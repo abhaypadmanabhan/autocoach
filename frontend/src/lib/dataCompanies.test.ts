@@ -43,6 +43,7 @@ test("the legal pages say deletion and export are in Settings, and that students
   const privacy = page(PrivacyPolicyPage);
   assert.match(privacy, /In Settings, .Export my data/);
   assert.match(privacy, /In Settings, .Delete account/);
+  assert.match(privacy, /We keep your account number and the time it was deleted, with nothing else/);
   assert.match(privacy, /18 or older/);
   assert.doesNotMatch(privacy, /under 13|within 30 days|To delete your account/);
   assert.match(page(TermsPage), /delete your account in Settings/);
