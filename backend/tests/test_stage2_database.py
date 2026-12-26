@@ -167,8 +167,8 @@ def test_money_parallel_reserves_draws_settles_and_alerts(database):
     accepted_draws = [d for d in draws if d["allowed"]]
     assert not rpc(database, "stage2_spend_settle", rid, accepted_draws[0]["draw_id"], "0.002")["allowed"]
     assert rpc(database, "stage2_spend_close", rid) is False
-    settlements = parallel(lambda n: rpc(database, "stage2_spend_settle", rid, accepted_draws[n]["draw_id"], "0.0005"), 4)
-    assert all(r["allowed"] for r in settlements)
+    settlements = parallel(lambda n: rpc(database, "stage2_spend_settle", rid, accepted_draws[n % 4]["draw_id"], "0.0005"), 5)
+    assert sum(r["allowed"] for r in settlements) == 4
     assert rpc(database, "stage2_spend_settle", rid, next(d["draw_id"] for d in draws if d["allowed"]), "0.001")["allowed"] is False
     rpc(database, "stage2_spend_close", rid)
     assert rpc(database, "stage2_spend_reserve", uid, "quiz", "after-close", "0.002", 7200)["allowed"]
