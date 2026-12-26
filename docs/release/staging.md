@@ -109,3 +109,98 @@ with `stage-commit: FAIL: timed out`. Manual dispatch can explicitly set the boo
 `skip_commit_wait` to test an older staging build. A dev push always waits.
 For local fixture tests only, `SMOKE_COMMIT_WAIT_SECONDS` and `SMOKE_COMMIT_POLL_SECONDS` override
 the wait and interval; CI uses the defaults.
+
+## Stage 2 gates
+
+Run these only on an isolated copy with no real users. They create confirmed test accounts,
+exercise real upload/quiz/export/deletion flows, and temporarily change shared `plan_limits`
+rows for the monthly model budget and free storage allowance. Each gate restores its original
+values and removes its accounts/files even on failure, Ctrl-C or SIGTERM. Do not run two copies
+at once or change those rows while the command is running. A hard kill or lost connection can
+prevent cleanup; a cleanup failure requires inspection before the copy is reused.
+
+Use the four `SMOKE_*` connection settings from the smoke table above; the secret key is
+**required** here for schema discovery, account creation and limit restoration. The script reads
+only environment variables, never a settings file or credential store. Production origins and
+the production vector collection are refused before any request. There is no override flag.
+The script never prints keys, passwords, JWTs or signed upload links.
+
+```bash
+scripts/verify stage2-gates
+scripts/verify stage2-gates --only 1,6
+```
+
+The numbered checks are: 1 isolation across database/functions/storage/backend routes;
+2 ten concurrent quiz starts and exact quota/session counts; 3 one-cent refusal and an existing
+quiz's backed spend promise; 4 full storage plus expired/rejected signed-link replays;
+5 generated hostile files and a planted instruction marker; 6 export/erasure and old-token
+rejection; 7 graded, unanswered and pending free-text answer keys. Every selected check must
+print `GATE n PASS` for exit 0. `GATE n FAIL` gives a safe description of what was seen and
+exits 1. A 429 rate-limit response is not accepted as evidence of ownership or file rejection.
+
+Optional vector proof requires all three `GATES_QDRANT_URL`, `GATES_QDRANT_API_KEY` and
+`GATES_QDRANT_COLLECTION`. It counts exact owner-filtered points after erasure. Without all
+three the configuration is refused; with none it explicitly prints `skipped: no vector settings`.
+Other waits use `SMOKE_WAIT_SECONDS` and `SMOKE_POLL_SECONDS`. The daily-job wait uses
+`GATES_JOB_WAIT_SECONDS` (default 90000 seconds, just over a day).
+
+Gate 4 prints `JOB WINDOW START` after expiring two grants and attempting old-link replays.
+Leave it running: the normal daily uploads piece must claim a new window after that timestamp,
+expire the grants and remove both files. The check requires both a fresh claim and the actual
+absent-file/non-pending-grant state; an old claim is insufficient. For a shorter supervised run,
+start `scripts/verify stage2-gates --only 4 --job-ran`, then, **after** its printed handoff, run
+this on the isolated backend using its already-configured environment:
+
+```bash
+python -c 'from app.services.daily_cleanup import expire_uploads, sweep_orphans; expire_uploads(); sweep_orphans()'
+```
+
+`--job-ran` replaces only the claim-marker check: it still waits for the database and storage
+results. Running the job before the handoff does not satisfy it. The daily CLI claims pieces once
+per UTC day, so rerunning that CLI after an earlier claim may say `already claimed`; the manual
+piece calls above perform the requested work without deleting shared claim rows.
+
+Each budget/quota/storage refusal prints `LOG WINDOW ... START/END` in UTC. Read deployed backend
+and provider-call logs for precisely those windows, correlating accepted/refused requests in the
+parallel-start window. No paid model, embedding or vector request may come from a refused start
+or refused upload. These log checks are a release responsibility: HTTP alone cannot prove absence
+of an external call. A local fake's passing gate does not establish that hosted provider property.
+
+The one-cent phase sets the **configured** budget to $0.01, so it cannot admit a new whole-quiz
+reservation. It does not rewrite aggregate spent/reserved money or invent charges. The next phase
+measures a real completed quiz's reservation, permits one equivalent quiz, then removes remaining
+headroom and proves that quiz finishes with `spent <= reserved <= budget` in the monthly ledger.
+The ledger preserves earlier promises when a configured cap is lowered below them.
+
+Erasure checks every service-discovered table, including indirect document/session/concept/draw
+references captured before deletion. The one intentional remaining row is a completed minimal
+`account_deletions` tombstone with no paths, progress or error. Supabase's `/auth/v1/user` must
+also refuse the old token; the command prints its status and a safe known error code. Repeated
+DELETE, upload-url, quiz start and document listing must each return backend 401, and sign-in
+must fail. Avatar object addresses remain public; listing is own-folder only, including for anon.
+
+Local proof, without any hosted requests:
+
+```bash
+backend/venv/bin/python -m unittest discover -s scripts/tests -p test_stage2_gates.py
+backend/venv/bin/python -m unittest discover -s scripts/tests
+```
+
+The subprocess tests use one loopback HTTP fake, block every other socket, exercise all seven
+successes and seven broken properties, verify cleanup after failure/SIGTERM, and check complete
+output for credentials.
+
+## Stage 2 release order
+
+Migration head is `b7d2e9f1a603`. Before production, run the vector owner backfill
+(`backend/scripts/backfill_vector_owner.py`) in dry-run mode first; review its counts, then apply
+it through the approved release process. Set `HEALTH_DEEP_TOKEN` and `OPENROUTER_API_KEY` on the
+backend, and check the OpenRouter account's no-retention setting. Deep health now needs the
+`X-Health-Token` header; shallow health and the commit-wait check remain unchanged.
+
+Release at a quiet time. The migration takes table locks with a 5-second lock limit and is safe
+to rerun. Backend goes first and the compatible web build follows immediately; the iPhone build
+must be available before or with that release. The migration closes direct uploads as soon as it
+runs: older clients cannot upload into the bucket directly. Redeploying the previous backend does
+not reopen those grants or restore the old upload flow. Keep the compatible backend/clients
+available for rollback, then run the staging gates and hosted log checks before production.
