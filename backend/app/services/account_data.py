@@ -80,6 +80,9 @@ def delete_document_data(user_id: str, document: dict) -> None:
         return
     if marked[0]["status"] == "processing":
         raise RuntimeError("Document processing is still stopping")
+    # If a later step fails, the document must not stay usable while it waits for the retry.
+    (supabase_admin.table("documents").update({"status": "failed"}).eq("user_id", user_id).eq("id", did)
+     .neq("status", "processing").eq("error_message", "deletion_pending").execute())
     delete_document_vectors(did, user_id=user_id)
     delete_legacy_document_vectors(did, user_id=user_id)
     if document.get("file_path"):

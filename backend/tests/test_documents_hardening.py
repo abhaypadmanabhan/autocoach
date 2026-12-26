@@ -186,7 +186,7 @@ def test_failed_document_delete_is_journalled_and_never_204(api, monkeypatch):
     monkeypatch.setattr(account_data, 'delete_document_vectors', Mock(side_effect=OSError('private')))
     response = client.delete(f'/documents/{did}')
     assert response.status_code == 503
-    query.update.assert_called_once_with({'error_message': 'deletion_pending'})
+    assert [c.args for c in query.update.call_args_list] == [({'error_message': 'deletion_pending'},), ({'status': 'failed'},)]
 
 
 def test_me_export_is_a_download_and_delete_forwards_own_token(api, monkeypatch):

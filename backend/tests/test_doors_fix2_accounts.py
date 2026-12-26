@@ -146,3 +146,77 @@ def test_r5_worker_resuming_after_delete_cannot_begin_embedding(world, monkeypat
     ingestion.store_vectors.assert_not_called()
     daily_cleanup.retry_deletions(include_completed=False)
     assert not db.vectors
+
+
+def _age(db, did, minutes):
+    """Time passes: move the row's clocks back without firing the updated_at trigger."""
+    query(db.url, "ALTER TABLE public.documents DISABLE TRIGGER documents_updated_at")
+    query(db.url, "UPDATE public.documents SET updated_at=updated_at-%s*interval '1 minute', "
+          "created_at=created_at-%s*interval '1 minute' WHERE id=%s", (minutes, minutes, did))
+    query(db.url, "ALTER TABLE public.documents ENABLE TRIGGER documents_updated_at")
+
+
+def _just_made(db, did, status):
+    query(db.url, "ALTER TABLE public.documents DISABLE TRIGGER documents_updated_at")
+    query(db.url, "UPDATE public.documents SET status=%s,error_message=NULL,created_at=now(),updated_at=now() WHERE id=%s", (status, did))
+    query(db.url, "ALTER TABLE public.documents ENABLE TRIGGER documents_updated_at")
+
+
+def _dead_worker_then_delete(world, monkeypatch):
+    db, uid, did, *_ = world
+    monkeypatch.setattr(daily_cleanup, "PIECES", {})
+    _just_made(db, did, "processing")
+    with pytest.raises(RuntimeError):
+        accounts.delete_document_data(uid, accounts.rows("documents", id=did)[0])
+    return db, uid, did
+
+
+def _left(db, did):
+    return query(db.url, "SELECT status FROM public.documents WHERE id=%s", (did,))
+
+
+def test_r3_dead_workers_document_is_removed_although_two_hourly_jobs_keep_touching_it(world, monkeypatch):
+    db, uid, did = _dead_worker_then_delete(world, monkeypatch)
+    _age(db, did, 20)
+    daily_cleanup.run_once()
+    assert _left(db, did) == [("processing",)]  # under an hour old: its worker may still be writing
+    for _ in range(3):
+        _age(db, did, 30)
+        daily_cleanup.run_once()
+        if not _left(db, did):
+            break
+    assert not _left(db, did) and not db.vectors and not db.objects["documents"]
+
+
+def test_r3_dead_workers_document_is_removed_although_the_student_presses_delete_again(world, monkeypatch):
+    db, uid, did = _dead_worker_then_delete(world, monkeypatch)
+    for _ in range(3):
+        _age(db, did, 40)
+        with pytest.raises(RuntimeError):
+            accounts.delete_document_data(uid, accounts.rows("documents", id=did)[0])
+        _age(db, did, 21)
+        daily_cleanup.run_once()
+        if not _left(db, did):
+            break
+    assert not _left(db, did)
+
+
+def test_r3_finished_document_is_not_usable_after_a_failed_delete(world, monkeypatch):
+    db, uid, did, *_ = world
+    query(db.url, "UPDATE public.documents SET status='ready',error_message=NULL WHERE id=%s", (did,))
+    monkeypatch.setattr(accounts, "remove_objects", Mock(side_effect=OSError("storage down")))
+    with pytest.raises(OSError):
+        accounts.delete_document_data(uid, accounts.rows("documents", id=did)[0])
+    assert query(db.url, "SELECT status,error_message FROM public.documents WHERE id=%s", (did,)) == [("failed", "deletion_pending")]
+
+
+def test_r3_a_registration_under_an_hour_old_is_left_waiting(world, monkeypatch):
+    db, uid, did, *_ = world
+    monkeypatch.setattr(daily_cleanup, "PIECES", {})
+    _just_made(db, did, "pending")
+    _age(db, did, 50)
+    daily_cleanup.run_once()
+    assert _left(db, did) == [("pending",)]
+    _age(db, did, 15)
+    daily_cleanup.run_once()
+    assert _left(db, did) == [("failed",)]
