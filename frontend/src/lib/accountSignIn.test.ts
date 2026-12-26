@@ -1,8 +1,15 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import vm from "node:vm";
+import { NextRequest } from "next/server";
+import ts from "typescript";
 
-import { deleteAccount } from "./account";
+import { middleware } from "../middleware";
+import { deleteAccount, deleteFailureMessage } from "./account";
 import { createBrowserClient } from "./supabase/client";
+import * as validation from "./validation/auth";
 
 // The installed Supabase client with its own cookie storage. Only the browser globals and the network are replaced.
 process.env.NEXT_PUBLIC_SUPABASE_URL = "https://project.supabase.test";
@@ -20,9 +27,16 @@ const document = {
     else jar.set(name, pair.slice(name.length + 1));
   },
 };
+const savedSignIn = () => [...jar.keys()].filter((name) => /^sb-project-auth-token(\.\d+)?$/.test(name));
+/** Every address the page was sent to, with the sign-in cookies the browser would take along. */
+const moves: { to: string; carrying: string[] }[] = [];
+const location = {
+  get href() { return "https://autocoach.test/settings"; },
+  set href(to: string) { moves.push({ to, carrying: savedSignIn() }); },
+};
 Object.assign(globalThis, {
   document,
-  window: { document, location: { href: "https://autocoach.test/settings" }, addEventListener() {}, removeEventListener() {} },
+  window: { document, location, addEventListener() {}, removeEventListener() {} },
   BroadcastChannel: undefined,
 });
 
@@ -60,8 +74,9 @@ async function signedIn(t: TestContext, replies: Record<string, Reply>, lifetime
   const { error } = await client.auth.signInWithPassword({ email: "student@example.com", password: "password" });
   assert.equal(error, null);
   jar.set("theme", "kept");
-  assert.ok([...jar.keys()].filter((name) => name.startsWith("sb-project-auth-token.")).length > 1, "a session is saved");
+  assert.ok(savedSignIn().length > 1, "a session is saved");
   log.length = 0;
+  moves.length = 0;
   Object.assign(answers, replies);
   return { client, log };
 }
@@ -95,6 +110,96 @@ test("a deletion still waiting for a fresh sign-in when time runs out is never s
   answerRefresh(json(200, session(3600)));
   await settle();
   assert.deepEqual(log, ["POST /auth/v1/token"], "the student was told it stopped");
+});
+
+/** Ask the real middleware for a page as this browser would, and keep the cookies it answers with. */
+async function open(path: string) {
+  const answer = await middleware(new NextRequest(`https://autocoach.test${path}`, { headers: { cookie: document.cookie } }));
+  for (const { name, value } of answer.cookies.getAll()) {
+    if (value) jar.set(name, value);
+    else jar.delete(name);
+  }
+  const target = answer.headers.get("location");
+  return target ? new URL(target).pathname : path;
+}
+
+const load = createRequire(import.meta.url);
+/** Run what the real sign-in page does when it opens. Returns the pages it sends the student to. */
+async function openSignInPage() {
+  const pushed: string[] = [];
+  const effects: (() => void)[] = [];
+  const stubs: Record<string, unknown> = {
+    react: { useState: (initial: unknown) => [initial, () => {}], useEffect: (effect: () => void) => effects.push(effect) },
+    "next/navigation": { useRouter: () => ({ push: (path: string) => pushed.push(path) }) },
+    "react-hook-form": { useForm: () => ({ register: () => ({}), handleSubmit: () => () => {}, formState: { errors: {} } }) },
+    "@/lib/supabase/client": { createBrowserClient },
+    "@/lib/validation/auth": validation,
+  };
+  const page: { default?: () => unknown } = {};
+  vm.runInNewContext(
+    ts.transpileModule(readFileSync(new URL("../app/(auth)/login/page.tsx", import.meta.url), "utf8"), {
+      compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+    { exports: page, require: (name: string) => stubs[name] ?? (name.startsWith("@/") ? {} : load(name)) },
+  );
+  page.default!();
+  effects.forEach((effect) => effect());
+  await settle();
+  return pushed;
+}
+
+const NO_SUCH_USER = { code: 403, error_code: "user_not_found", msg: "User from sub claim in JWT does not exist" };
+
+test("a deletion refused with a 401 forgets the saved sign-in before moving to the sign-in page", async (t) => {
+  const { client } = await signedIn(t, {
+    "DELETE /me": () => json(401, { detail: "Invalid or expired token" }),
+    "GET /auth/v1/user": () => json(403, NO_SUCH_USER),
+  });
+  const error = await deleteAccount(client).then(() => assert.fail("a 401 is not a deletion"), (reason: unknown) => reason);
+  assert.deepEqual(moves, [{ to: "/login", carrying: [] }]);
+  assert.match(deleteFailureMessage(error), /can't tell whether your account was deleted/);
+  assert.deepEqual([...jar.keys()], ["theme"]);
+  assert.equal(await open("/login"), "/login");
+  assert.deepEqual(await openSignInPage(), []);
+});
+
+for (const path of ["/dashboard", "/login"]) {
+  test(`another browser of a deleted account that opens ${path} can use the sign-in page`, async (t) => {
+    await signedIn(t, { "GET /auth/v1/user": () => json(403, NO_SUCH_USER) });
+    assert.deepEqual(await openSignInPage(), ["/dashboard"], "the page trusts whatever sign-in is saved");
+    assert.equal(await open(path), "/login");
+    assert.deepEqual(await openSignInPage(), [], "sent back into the app");
+    assert.deepEqual([...jar.keys()], ["theme"]);
+  });
+}
+
+test("only Supabase saying the session is not valid removes it", async (t) => {
+  let answer: Reply = () => json(500, {});
+  await signedIn(t, { "GET /auth/v1/user": () => answer() });
+  const saved = new Map(jar);
+  // Password reset keeps its half of the exchange here. It is not a sign-in and must survive.
+  saved.set("sb-project-auth-token-code-verifier", "reset");
+  const cookiesAfter = async (reply: Reply) => {
+    answer = reply;
+    jar.clear();
+    for (const [name, value] of saved) jar.set(name, value);
+    assert.equal(await open("/dashboard"), "/login");
+    return [...jar.keys()];
+  };
+  const refusal = (status: number, error_code: string) => () => json(status, { code: status, error_code, msg: "refused" });
+
+  for (const [name, reply] of Object.entries<Reply>({
+    "no connection": () => { throw new TypeError("fetch failed"); },
+    "500": refusal(500, "unexpected_failure"),
+    "503": () => json(503, { message: "Unavailable" }),
+    "a page instead of an answer": () => new Response("<html>", { status: 520 }),
+    "too many requests": refusal(429, "over_request_rate_limit"),
+    "a wrong project key": () => json(401, { message: "Invalid API key" }),
+  })) assert.deepEqual(await cookiesAfter(reply), [...saved.keys()], name);
+
+  for (const code of ["user_not_found", "user_banned", "bad_jwt", "session_not_found", "session_expired"]) {
+    assert.deepEqual(await cookiesAfter(refusal(403, code)), ["theme", "sb-project-auth-token-code-verifier"], code);
+  }
 });
 
 // Last: the unanswered logout keeps the client's lock, as it would until the page is left.

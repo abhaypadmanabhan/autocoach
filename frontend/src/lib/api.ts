@@ -93,10 +93,12 @@ interface FetchOptions {
   cache?: RequestCache;
   next?: NextFetchRequestConfig;
   signal?: AbortSignal;
+  /** Runs when the server refuses the sign-in, before the browser leaves for the sign-in page. */
+  onUnauthorized?: () => void;
 }
 
 export async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T> {
-  const { method = "GET", body, headers = {}, isFormData = false, cache, next, signal } = options;
+  const { method = "GET", body, headers = {}, isFormData = false, cache, next, signal, onUnauthorized } = options;
 
   const authHeaders = await getAuthHeaders();
   const fetchHeaders: Record<string, string> = { ...authHeaders, ...headers };
@@ -115,6 +117,7 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
   });
 
   if (response.status === 401) {
+    onUnauthorized?.();
     window.location.href = "/login";
     throw new ApiError("Unauthorized", 401);
   }

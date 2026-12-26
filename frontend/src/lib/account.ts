@@ -43,7 +43,14 @@ export async function deleteAccount(client: {
   auth: { signOut: () => Promise<{ error: unknown }> };
 }): Promise<string> {
   const { status } = await withDeadline(DELETE_DEADLINE_MS, (signal) =>
-    apiFetch<{ status: "deleted" | "pending" }>("/me", { method: "DELETE", body: { confirm: "DELETE" }, signal }));
+    apiFetch<{ status: "deleted" | "pending" }>("/me", {
+      method: "DELETE",
+      body: { confirm: "DELETE" },
+      signal,
+      // Perhaps an earlier try did delete the account. Keeping the refused sign-in would send the student
+      // from the sign-in page straight back into the app.
+      onUnauthorized: clearSavedSignIn,
+    }));
   // The account is already gone, so a failed sign-out must not read as a failed deletion. It must not
   // leave this browser signed in either, so the saved sign-in goes whatever the logout request answered.
   const { error } = await withDeadline(SIGN_OUT_DEADLINE_MS, () => client.auth.signOut())
