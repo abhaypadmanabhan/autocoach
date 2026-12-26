@@ -133,24 +133,29 @@ def test_ten_users_share_one_upload_slot(clean):
 
 def test_one_account_holds_two_open_quiz_reservations_at_most(clean):
     uid, other = user(clean), user(clean)
-    query(clean, "UPDATE public.plan_limits SET value=11 WHERE plan='service' AND key='model_budget_usd_month'")
-    assert reserve(clean, other, "theirs", "1")["allowed"]
-    ids = [reserve(clean, uid, f"quiz-{n}", "3", ttl=3600 + n)["id"] for n in range(3)]
+    query(clean, "UPDATE public.plan_limits SET value=14 WHERE plan='service' AND key='model_budget_usd_month'")
     open_refs = "SELECT ref FROM public.spend_reservations WHERE user_id=%s AND status='open' ORDER BY ref"
-    assert query(clean, open_refs, (uid,)) == [("quiz-1",), ("quiz-2",)]
-    assert query(clean, open_refs, (other,)) == [("theirs",)]
-    assert query(clean, "SELECT reserved FROM public.model_months") == [(7,)]
-    # A reservation with a call in flight is never closed under it.
+    age = "UPDATE public.spend_reservations SET created_at=now()-interval '3 minutes' WHERE user_id=%s"
+    assert reserve(clean, other, "theirs", "1")["allowed"]
+    # Starts made together are all still being started: none is closed under its first question.
+    ids = [reserve(clean, uid, f"quiz-{n}", "3", ttl=3600 + n)["id"] for n in range(3)]
+    assert query(clean, open_refs, (uid,)) == [("quiz-0",), ("quiz-1",), ("quiz-2",)]
+    query(clean, age, (uid,))
+    query(clean, age, (other,))
+    # A reservation with a call in flight is never closed under it; older idle ones are.
     assert rpc(clean, "stage2_spend_draw", ids[1], "0.5")["allowed"]
     assert reserve(clean, uid, "quiz-3", "3", ttl=9000)["allowed"]
     assert query(clean, open_refs, (uid,)) == [("quiz-1",), ("quiz-3",)]
+    assert query(clean, open_refs, (other,)) == [("theirs",)]
+    assert query(clean, "SELECT reserved FROM public.model_months") == [(7,)]
     # The closed quiz can reserve again when it is resumed; another feature is left alone.
     assert rpc(clean, "stage2_spend_reserve", uid, "ingest", "doc", "0.2", 7200)["allowed"]
     assert reserve(clean, uid, "quiz-0", "3", ttl=9500)["allowed"]
     assert query(clean, open_refs, (uid,)) == [("doc",), ("quiz-0",), ("quiz-1",), ("quiz-3",)]
-    # With the in-flight call settled, the next start closes the two idle older ones.
+    # With the in-flight call settled, the next start closes the two idle older ones and keeps what was spent.
     draw_id = query(clean, "SELECT id::text FROM public.spend_draws WHERE reservation_id=%s", (ids[1],))[0][0]
     rpc(clean, "stage2_spend_settle", ids[1], draw_id, "0.1")
+    query(clean, age, (uid,))
     assert reserve(clean, uid, "quiz-4", "3", ttl=9900)["allowed"]
     assert query(clean, open_refs, (uid,)) == [("doc",), ("quiz-0",), ("quiz-4",)]
     assert query(clean, "SELECT spent FROM public.spend_reservations WHERE id=%s", (ids[1],)) == [(Decimal("0.1"),)]
