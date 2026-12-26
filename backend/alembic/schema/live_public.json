@@ -2055,6 +2055,11 @@
     "name": "stage2_upload_expire"
    },
    {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_reject(p_user uuid, p_id uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nBEGIN\n -- The backend refused and removed the file. The document slot and its bytes are free at once;\n -- the daily upload stays counted, so refused files cannot be repeated without end.\n PERFORM pg_advisory_xact_lock(20261225,2);\n UPDATE public.upload_grants SET status='expired' WHERE id=p_id AND user_id=p_user\n AND (status='pending' OR (status='used' AND document_id IS NULL));\n RETURN jsonb_build_object('allowed',FOUND);\nEND $function$\n",
+    "args": "p_user uuid, p_id uuid",
+    "name": "stage2_upload_reject"
+   },
+   {
     "def": "CREATE OR REPLACE FUNCTION public.update_updated_at()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'public'\nAS $function$\nBEGIN\n    NEW.updated_at = NOW();\n    RETURN NEW;\nEND;\n$function$\n",
     "args": "",
     "name": "update_updated_at"
@@ -2568,6 +2573,14 @@
    {
     "args": "",
     "name": "stage2_upload_expire",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_id uuid",
+    "name": "stage2_upload_reject",
     "grantee": "service_role",
     "privileges": [
      "EXECUTE"

@@ -348,6 +348,16 @@ BEGIN
  PERFORM public.stage2_give_back(p_user,'upload',1,(g.created_at AT TIME ZONE 'UTC')::date);
  RETURN jsonb_build_object('allowed',true);
 END $$;
+CREATE OR REPLACE FUNCTION public.stage2_upload_reject(p_user uuid,p_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+ -- The backend refused and removed the file. The document slot and its bytes are free at once;
+ -- the daily upload stays counted, so refused files cannot be repeated without end.
+ PERFORM pg_advisory_xact_lock(20261225,2);
+ UPDATE public.upload_grants SET status='expired' WHERE id=p_id AND user_id=p_user
+ AND (status='pending' OR (status='used' AND document_id IS NULL));
+ RETURN jsonb_build_object('allowed',FOUND);
+END $$;
 CREATE OR REPLACE FUNCTION public.stage2_upload_document_deleted()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 BEGIN

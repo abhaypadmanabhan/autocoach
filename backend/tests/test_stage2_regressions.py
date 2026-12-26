@@ -238,6 +238,24 @@ def test_document_and_its_grant_are_counted_once(clean):
     assert authorize(clean, uid)["allowed"]
 
 
+def test_refused_files_free_the_document_slot_but_stay_counted_for_the_day(clean):
+    uid, other = user(clean), user(clean)
+    grants = [authorize(clean, uid), authorize(clean, uid)]
+    assert rpc(clean, "stage2_upload_complete", uid, grants[0]["id"], grants[0]["file_path"], None)["allowed"]
+    assert authorize(clean, uid)["error"] == "documents"
+    assert not rpc(clean, "stage2_upload_reject", other, grants[0]["id"])["allowed"]
+    for grant in grants:  # one used and never linked, one still pending
+        assert rpc(clean, "stage2_upload_reject", uid, grant["id"])["allowed"]
+        assert not rpc(clean, "stage2_upload_reject", uid, grant["id"])["allowed"]
+    assert not rpc(clean, "stage2_upload_complete", uid, grants[1]["id"], grants[1]["file_path"], None)["allowed"]
+    kept = authorize(clean, uid)
+    assert kept["allowed"]
+    assert query(clean, "SELECT used FROM public.usage_counters WHERE user_id=%s AND key='upload'", (uid,)) == [(3,)]
+    linked = document(clean, uid, kept["file_path"])
+    assert rpc(clean, "stage2_upload_complete", uid, kept["id"], kept["file_path"], linked)["allowed"]
+    assert not rpc(clean, "stage2_upload_reject", uid, kept["id"])["allowed"]
+
+
 def test_cancel_pending_grant_refunds_original_day_once(clean):
     uid, other = user(clean), user(clean)
     grant = authorize(clean, uid)
