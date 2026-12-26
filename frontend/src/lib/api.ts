@@ -48,6 +48,28 @@ export function getErrorMessage(err: unknown): string {
   }
 }
 
+/** The sentence for a failed request. The browser's own words for "no connection" are not one. */
+export function requestErrorMessage(err: unknown): string {
+  return err instanceof TypeError
+    ? "We couldn't reach AutoCoach. Check your connection and try again."
+    : getErrorMessage(err);
+}
+
+/** The sentence a student reads for an error body, when it carries one. */
+function refusalSentence(body: { error?: unknown; detail?: unknown }): string | undefined {
+  if (body.error === "spend_cap_reached") {
+    return "We can't write new questions right now. Please try again later.";
+  }
+  // `detail` is a sentence, or for limits and refusals an object that carries one.
+  const reason = (body.detail as { message?: unknown } | null | undefined)?.message ?? body.detail;
+  if (typeof reason !== "string") return undefined;
+  // The server's wording asks the student to delete a document. The web app never does.
+  const documentLimit = /^Document limit reached \((\d+)\)/.exec(reason)?.[1];
+  return documentLimit
+    ? `You've reached your limit of ${documentLimit} documents. Everything you already added still works.`
+    : reason;
+}
+
 const BASE_URL = process.env.NEXT_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
 export async function getAuthHeaders(): Promise<Record<string, string>> {
@@ -97,14 +119,9 @@ export async function apiFetch<T>(path: string, options: FetchOptions = {}): Pro
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({ detail: "Unknown error" }));
-    // `detail` is a sentence, or for the daily limits an object that carries one.
-    const reason = errorData.detail?.message ?? errorData.detail;
-    const detail =
-      errorData.error === "spend_cap_reached"
-        ? "We can't write new questions right now. Please try again later."
-        : typeof reason === "string" ? reason : undefined;
+    const detail = refusalSentence(errorData);
     const message = typeof errorData.message === "string" ? errorData.message : undefined;
-    const code = typeof errorData.code === "string" ? errorData.code : undefined;
+    const code = [errorData.code, errorData.detail?.error].find((value) => typeof value === "string");
     const errorMessage = detail || message || `HTTP ${response.status} Error`;
     throw new ApiError(errorMessage, response.status, code, errorData);
   }

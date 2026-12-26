@@ -3,94 +3,134 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { StorageClient } from "@supabase/storage-js";
-import { storageFilename } from "./storageFilename.mjs";
 
-// Execute the real hook with only its service/React boundaries replaced.
-// No DOM, credentials, network, or additional test dependency is needed.
-const source = readFileSync(new URL("../hooks/useUploadDocument.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
+import { apiExample } from "./apiExamples";
+import type * as Api from "./api";
+import type * as Upload from "./upload";
+import type { UploadGrant } from "./upload";
 
-test("upload hook uses Storage-safe unique keys and registers original filenames", async () => {
-  const uploads: { path: string; file: File }[] = [];
-  const registrations: { filename: string; file_path: string; file_type: string; file_size: number }[] = [];
-  const invalidations: string[] = [];
-  let nextID = 0;
-  class ApiError extends Error {}
-  const dependencies: Record<string, unknown> = {
-    "@/lib/storageFilename.mjs": { storageFilename },
+process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.autocoach.test";
+process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "fixture";
+const api = await import(new URL("./api.ts", import.meta.url).href) as typeof Api;
+const upload = await import(new URL("./upload.ts", import.meta.url).href) as typeof Upload;
+
+interface Sent { method: string; url: string; headers: Record<string, string>; body: unknown }
+type Reply = { status: number; body: unknown };
+const BACKEND = "http://localhost:8000";
+const grant = apiExample<UploadGrant>("upload-url.response");
+const request = apiExample<{ filename: string; file_size: number }>("upload-url.request");
+const lecture = () => new File([new Uint8Array(request.file_size)], request.filename);
+
+/** The real hook with only React, SWR and analytics replaced; `replies` answers each request in turn. */
+async function run(file: File, replies: (Reply | Error)[]) {
+  const sent: Sent[] = [];
+  const events: string[] = [];
+  const state: Record<number, unknown> = {};
+  let slot = 0;
+  const exports: Record<string, unknown> = {};
+  const modules: Record<string, unknown> = {
     react: {
-      useState: (value: unknown) => [value, () => {}],
+      useState: (initial: unknown) => {
+        const index = slot++;
+        state[index] = initial;
+        return [initial, (value: unknown) => { state[index] = value; }];
+      },
       useCallback: (callback: unknown) => callback,
     },
-    swr: { useSWRConfig: () => ({ mutate: async (key: string) => { invalidations.push(key); } }) },
-    uuid: { v4: () => `00000000-0000-4000-8000-${String(++nextID).padStart(12, "0")}` },
-    "@/lib/supabase/client": {
-      createBrowserClient: () => ({
-        auth: { getUser: async () => ({ data: { user: { id: "fixture-user" } }, error: null }) },
-        storage: { from: (bucket: string) => {
-          assert.equal(bucket, "documents");
-          return { upload: async (path: string, file: File, options: { upsert: boolean }) => {
-            assert.equal(options.upsert, false);
-            uploads.push({ path, file });
-            // Exercise the installed client's upload path builder; intercept only fetch.
-            const storage = new StorageClient("https://storage.autocoach.test/storage/v1", {},
-              async (input) => {
-                const url = new URL(input instanceof Request ? input.url : String(input));
-                assert.equal(url.search, "", path);
-                assert.equal(url.hash, "", path);
-                assert.equal(decodeURIComponent(url.pathname), `/storage/v1/object/${bucket}/${path}`);
-                assert.match(path, /^[A-Za-z0-9_/!.*'() &$=@;:+,?-]*$/);
-                return new Response(JSON.stringify({ Id: "fixture-id", Key: `${bucket}/${path}` }), {
-                  status: 200, headers: { "Content-Type": "application/json" },
-                });
-              });
-            return storage.from(bucket).upload(path, file, options);
-          } };
-        } },
-      }),
-    },
-    "@/lib/api": {
-      ApiError,
-      apiFetch: async (path: string, options: { method: string; body: typeof registrations[number] }) => {
-        assert.equal(path, "/documents/register");
-        assert.equal(options.method, "POST");
-        registrations.push(options.body);
-        return { id: `document-${nextID}`, ...options.body };
-      },
-    },
-    "@/lib/analytics": { analytics: { capture: () => {} } },
+    swr: { useSWRConfig: () => ({ mutate: async (key: string) => { events.push(`refresh ${key}`); } }) },
+    "@/lib/api": api,
+    "@/lib/upload": upload,
+    "@/lib/analytics": { analytics: { capture: (name: string) => events.push(name) } },
   };
-  const exports: Record<string, unknown> = {};
-  vm.runInNewContext(compiled, {
-    exports,
-    require: (name: string) => {
-      assert.ok(name in dependencies, `Unexpected dependency: ${name}`);
-      return dependencies[name];
-    },
-  });
-  const { uploadDocument } = (exports.useUploadDocument as () => {
-    uploadDocument: (file: File) => Promise<unknown>;
-  })();
-  const cases: [string, string][] = JSON.parse(readFileSync(
-    new URL("../../../ios/AutoCoachTests/Fixtures/upload-filenames.json", import.meta.url), "utf8"
-  )).map(({ filename, slug }: { filename: string; slug: string }) => [filename, slug]);
-  for (const [filename, slug] of [...cases, cases[0]]) {
-    const file = new File(["%PDF-1.4 fixture"], filename);
-    await uploadDocument(file);
-    const upload = uploads.at(-1)!;
-    const registration = registrations.at(-1)!;
-    assert.match(upload.path, /^fixture-user\/00000000-0000-4000-8000-\d{12}-/);
-    assert.equal(upload.path.split("/").at(-1)!.slice(37), slug, filename);
-    assert.equal(upload.file, file);
-    assert.equal(registration.filename, filename);
-    assert.equal(registration.file_path, upload.path);
-    assert.equal(registration.file_type, filename.endsWith("PPTX") ? "pptx" : "pdf");
-    assert.equal(registration.file_size, file.size);
+  vm.runInNewContext(
+    ts.transpileModule(readFileSync(new URL("../hooks/useUploadDocument.ts", import.meta.url), "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText,
+    { exports, Error, require: (name: string) => modules[name] ?? assert.fail(`Unexpected dependency: ${name}`) },
+  );
+
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const body = init?.body;
+    sent.push({
+      method: init?.method ?? "GET",
+      url: String(input),
+      headers: init?.headers as Record<string, string>,
+      body: typeof body === "string" ? JSON.parse(body) : body,
+    });
+    const reply = replies.shift() ?? assert.fail("an unexpected extra request");
+    if (reply instanceof Error) throw reply;
+    return new Response(JSON.stringify(reply.body), { status: reply.status });
+  };
+  try {
+    const hook = (exports.useUploadDocument as () => { upload: (file: File, consent: true) => Promise<unknown> })();
+    const result = await hook.upload(file, true).then(() => "done", (error: unknown) => error);
+    return { result, sent, events, error: state[1], stage: state[3] };
+  } finally {
+    globalThis.fetch = realFetch;
   }
-  assert.equal(new Set(uploads.map(({ path }) => path)).size, cases.length + 1);
-  assert.equal(invalidations.length, cases.length + 1);
-  assert.ok(invalidations.every((key) => key === "/documents/"));
+}
+
+test("an upload asks for a link, sends the file to it once, then registers it", async () => {
+  const file = lecture();
+  const { result, sent, events, error } = await run(file, [
+    { status: 200, body: grant }, { status: 200, body: {} }, { status: 200, body: { id: "document-1" } },
+  ]);
+  assert.equal(result, "done");
+  assert.equal(error, null);
+  assert.deepEqual(sent.map(({ method, url }) => `${method} ${url}`), [
+    `POST ${BACKEND}/documents/upload-url`, `PUT ${grant.signed_url}`, `POST ${BACKEND}/documents/register`,
+  ]);
+  assert.deepEqual(sent[0].body, apiExample("upload-url.request"));
+  assert.equal(sent[1].body, file);
+  assert.deepEqual(sent[1].headers, grant.headers);
+  assert.deepEqual(sent[2].body, apiExample("register.request"));
+  assert.deepEqual(events, ["refresh /documents/", "document_uploaded"]);
+});
+
+for (const [step, replies] of [
+  ["is refused", [{ status: 200, body: grant }, { status: 403, body: { message: "expired" } }]],
+  ["loses the connection", [{ status: 200, body: grant }, new TypeError("Failed to fetch")]],
+] as [string, (Reply | Error)[]][]) {
+  test(`a file that ${step} is never registered, and the student gets a sentence`, async () => {
+    const { sent, error, stage, events } = await run(lecture(), replies);
+    assert.equal(sent.length, 2);
+    assert.match(String(error), /^(The file didn't upload\.|We couldn't reach AutoCoach\.) .*try again\.$/);
+    assert.equal(stage, "error");
+    assert.deepEqual(events, []);
+  });
+}
+
+const FIXED_SENTENCES: Record<string, string> = {
+  "document-limit": "You've reached your limit of 2 documents. Everything you already added still works.",
+  "spend-stopped": "We can't write new questions right now. Please try again later.",
+};
+for (const name of [
+  "consent-required", "storage-full.user", "storage-full.service", "daily-limit.quiz", "daily-limit.review",
+  "daily-limit.search", "daily-limit.upload", "document-limit", "upload-not-authorised", "spend-stopped", "rate-limit",
+]) {
+  test(`the ${name} refusal reaches the student as a sentence`, async () => {
+    const example = apiExample<Reply & { body: { detail?: string | { message: string } } }>(`error.${name}`);
+    const { detail } = example.body;
+    const expected = FIXED_SENTENCES[name] ?? (typeof detail === "string" ? detail : detail?.message);
+    assert.ok(expected);
+    const { result, sent, error } = await run(lecture(), [example]);
+    assert.equal(error, expected);
+    assert.doesNotMatch(expected, /delete a document|upgrade/i);
+    assert.equal(sent.length, 1, "nothing is stored after a refusal");
+    assert.equal(upload.isConsentRequired(result), name === "consent-required");
+  });
+}
+
+test("files that cannot be uploaded are refused before any request", async () => {
+  for (const [file, sentence] of [
+    [new File(["x"], "notes.txt"), "Only PDF and PowerPoint (.pptx) files work here."],
+    [new File([], "empty.pdf"), "This file is empty."],
+    [new File([new Uint8Array(20 * 1024 * 1024 + 1)], "big.pdf"), "This file is over the 20 MB limit."],
+  ] as const) {
+    const { sent, error } = await run(file, []);
+    assert.equal(error, sentence);
+    assert.deepEqual(sent, []);
+  }
+  assert.equal(upload.fileProblem({ name: "Slides.PPTX", size: 20 * 1024 * 1024 }), null);
 });

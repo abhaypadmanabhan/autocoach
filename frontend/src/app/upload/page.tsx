@@ -8,16 +8,18 @@ import {
   FileText,
   Loader2,
   AlertTriangle,
-  X,
 } from "lucide-react";
 
 import { useUploadDocument } from "@/hooks/useUploadDocument";
 import { usePollDocumentStatus } from "@/hooks/useDocuments";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { analytics } from "@/lib/analytics";
+import { fileProblem, isConsentRequired, MAX_FILE_MB } from "@/lib/upload";
+import { hasUploadConsent, setUploadConsent } from "@/lib/uploadConsent";
 import { cn } from "@/lib/utils";
 
 import { AppShell, PageContainer, Section } from "@/components/layout/AppShell";
+import { ConsentScreen } from "@/components/upload/ConsentScreen";
 import { Button } from "@/components/ui/button";
 import { CornerCrosshair } from "@/components/primitives-acx/CornerCrosshair";
 
@@ -26,18 +28,32 @@ export default function UploadPage() {
   const [isDragging, setIsDragging] = useState(false);
   const [pickedFile, setPickedFile] = useState<File | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
+  // The file waiting for an answer on the consent screen, and why the server asked again.
+  const [consentFor, setConsentFor] = useState<{ file: File; reason: string | null } | null>(null);
   const { upload, uploading, progress, stage, error: uploadError } = useUploadDocument();
   const { document } = usePollDocumentStatus(documentId);
   const conceptsTrackedRef = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const zoneRef = useRef<HTMLDivElement>(null);
+  const browseRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
 
   // Auth guard
   useEffect(() => {
     const supabase = createBrowserClient();
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) router.replace("/login");
+      else setUserId(session.user.id);
     });
   }, [router]);
+
+  // The control that had focus is gone after the consent screen or a reset: move on to the upload control.
+  useEffect(() => {
+    if (consentFor || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    (browseRef.current ?? zoneRef.current)?.focus();
+  }, [consentFor, pickedFile]);
 
   // Track concepts extracted + redirect on ready
   useEffect(() => {
@@ -57,20 +73,49 @@ export default function UploadPage() {
     }
   }, [document?.status, document?.concept_count, documentId, router]);
 
-  const handleUpload = useCallback(
+  const startUpload = useCallback(
     async (file: File) => {
       setPickedFile(file);
       try {
-        const result = await upload(file);
+        const result = await upload(file, true);
         setDocumentId(result.id);
-      } catch {
-        // surfaced via uploadError state
+      } catch (err) {
+        // Everything else is surfaced via uploadError state.
+        if (isConsentRequired(err)) {
+          setUploadConsent(userId, false);
+          setPickedFile(null);
+          setConsentFor({ file, reason: err.message });
+        }
       }
     },
-    [upload],
+    [upload, userId],
   );
 
+  const handleUpload = useCallback(
+    async (file: File) => {
+      if (fileProblem(file) === null && !hasUploadConsent(userId)) {
+        setConsentFor({ file, reason: null });
+        return;
+      }
+      await startUpload(file);
+    },
+    [startUpload, userId],
+  );
+
+  const onAgree = () => {
+    if (!consentFor) return;
+    setUploadConsent(userId, true);
+    restoreFocusRef.current = true;
+    setConsentFor(null);
+    void startUpload(consentFor.file);
+  };
+  const onDecline = () => {
+    restoreFocusRef.current = true;
+    setConsentFor(null);
+  };
+
   const handleReset = useCallback(() => {
+    restoreFocusRef.current = true;
     setPickedFile(null);
     setDocumentId(null);
     conceptsTrackedRef.current = false;
@@ -97,6 +142,7 @@ export default function UploadPage() {
   const onPick = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const f = e.target.files?.[0];
+      e.target.value = ""; // Picking the same file again must count as a new choice.
       if (f) await handleUpload(f);
     },
     [handleUpload],
@@ -106,6 +152,22 @@ export default function UploadPage() {
   const isProcessing = uploading || (pickedFile && !docStatus) || docStatus === "pending" || docStatus === "processing";
   const isReady = docStatus === "ready";
   const isFailed = docStatus === "failed" || Boolean(uploadError);
+  const canRetry = Boolean(uploadError) && pickedFile !== null && fileProblem(pickedFile) === null;
+
+  if (consentFor) {
+    return (
+      <AppShell title="Upload" eyebrow="Workspace" showBack backHref="/dashboard">
+        <PageContainer size="md">
+          <ConsentScreen
+            file={consentFor.file}
+            reason={consentFor.reason}
+            onAgree={onAgree}
+            onBack={onDecline}
+          />
+        </PageContainer>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell title="Upload" eyebrow="Workspace" showBack backHref="/dashboard">
@@ -121,6 +183,10 @@ export default function UploadPage() {
 
         <Section>
           <div
+            ref={zoneRef}
+            role="group"
+            aria-label="Upload a document"
+            tabIndex={-1}
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}
@@ -129,6 +195,7 @@ export default function UploadPage() {
               "relative isolate min-h-[420px] p-8",
               "border bg-[var(--bg-base)]",
               "transition-[border-color,background-color] duration-[240ms]",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]",
               !pickedFile && "cursor-pointer",
               isDragging
                 ? "border-[var(--accent)] bg-[var(--accent-fade)]"
@@ -169,6 +236,7 @@ export default function UploadPage() {
                     or{" "}
                     {/* The click bubbles to the drop zone, which opens the picker once. */}
                     <button
+                      ref={browseRef}
                       type="button"
                       aria-label="Click to browse for a PDF or PowerPoint file"
                       className="text-[var(--accent-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
@@ -176,9 +244,9 @@ export default function UploadPage() {
                       click to browse
                     </button>
                   </p>
-                  <p className="mt-6 inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-tertiary)]">
-                    <FileText className="h-3 w-3" />
-                    PDF · PPTX
+                  <p className="mt-6 inline-flex items-center gap-1.5 text-[14px] text-[var(--fg-secondary)]">
+                    <FileText className="h-3.5 w-3.5" />
+                    PDF or PPTX, up to {MAX_FILE_MB} MB
                   </p>
                 </>
               )}
@@ -219,19 +287,24 @@ export default function UploadPage() {
                   <h3 className="text-[18px] font-medium text-[var(--fg-primary)] mb-1.5">
                     {pickedFile.name}
                   </h3>
-                  <p className="inline-flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--danger)] mb-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--danger)]" aria-hidden />
+                  <p role="alert" className="max-w-[44ch] text-[15px] text-[var(--danger)]">
                     {uploadError ?? document?.error_message ?? "Processing failed"}
                   </p>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleReset}
-                    className="mt-5"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                    Try another file
-                  </Button>
+                  <div className="mt-5 flex flex-wrap justify-center gap-3">
+                    {canRetry && (
+                      <Button
+                        onClick={() => {
+                          zoneRef.current?.focus();
+                          void handleUpload(pickedFile);
+                        }}
+                      >
+                        Try again
+                      </Button>
+                    )}
+                    <Button variant="secondary" onClick={handleReset}>
+                      Try another file
+                    </Button>
+                  </div>
                 </>
               )}
             </div>
