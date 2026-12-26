@@ -105,8 +105,9 @@ export default function PrivacyPolicyPage() {
               your documents, files, search index entries, questions, answers, progress and your
               sign-in. If one part fails, your account is still closed and we keep retrying until it
               is done. We keep your account number and the time it was deleted, with nothing else,
-              so that old sign-ins stay refused. Usage events already sent to PostHog and error
-              reports already sent to Sentry are not removed by this.
+              so that old sign-ins stay refused. Usage events already sent to PostHog, error
+              reports already sent to Sentry and records of AI calls already sent to Langfuse are
+              not removed by this.
             </li>
             <li>We keep account and study data for as long as your account exists.</li>
           </ul>

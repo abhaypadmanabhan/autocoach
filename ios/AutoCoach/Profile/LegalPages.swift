@@ -191,7 +191,7 @@ enum PrivacyCopy {
                 "Deleting a document in the app removes the file, its extracted text chunks, and its vector embeddings.",
                 "Account and study data are kept while your account is active. Delete account in Settings removes your rows, files, search index and sign-in record. If some files cannot be removed immediately, sign-in is turned off and removal keeps retrying.",
                 "We keep the account id and the time of deletion so old sign-ins stay refused.",
-                "Error reports already sent to Sentry are not removed when you delete your account."
+                "Error reports already sent to Sentry and records of AI calls already sent to Langfuse are not removed when you delete your account."
             ])
         ]),
         LegalSection(id: "05", title: "Your rights", blocks: [

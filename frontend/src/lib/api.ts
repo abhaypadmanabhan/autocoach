@@ -63,7 +63,7 @@ function refusalSentence(body: { error?: unknown; detail?: unknown }): string | 
   // `detail` is a sentence, or for limits and refusals an object that carries one.
   const reason = (body.detail as { message?: unknown } | null | undefined)?.message ?? body.detail;
   if (typeof reason !== "string") return undefined;
-  // The server's wording asks the student to delete a document. The web app never does.
+  // The server's wording names a limit; the web app says where a document is deleted.
   const documentLimit = /^Document limit reached \((\d+)\)/.exec(reason)?.[1];
   return documentLimit
     ? `You've reached your limit of ${documentLimit} documents. Everything you already added still works.`

@@ -88,7 +88,7 @@ final class Stage2ContractTests: XCTestCase {
         XCTAssertTrue(text.contains("when you confirmed you are 18 or older"))
         XCTAssertTrue(text.contains("when you agreed to AI processing"))
         XCTAssertTrue(text.contains("search indexing"))
-        XCTAssertTrue(text.contains("Error reports already sent to Sentry are not removed"))
+        XCTAssertTrue(text.contains("Error reports already sent to Sentry and records of AI calls already sent to Langfuse are not removed"))
         XCTAssertTrue(text.contains("voice answers"))
         XCTAssertTrue(text.contains("on-device speech recognition"))
         XCTAssertTrue(text.contains("On other phones or in other languages, audio is sent to Apple"))
