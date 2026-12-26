@@ -353,6 +353,7 @@ hosted calls.
 
    ```bash
    python - <<'PY'
+   from contextlib import closing
    from uuid import UUID
    from qdrant_client import QdrantClient
    from app.config import get_settings
@@ -360,7 +361,7 @@ hosted calls.
    settings = get_settings()
    missing = scanned = 0
    offset = None
-   with QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key) as client:
+   with closing(QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key)) as client:
        while True:
            points, offset = client.scroll(collection_name=settings.qdrant_collection,
                offset=offset, limit=256, with_payload=True, with_vectors=False)

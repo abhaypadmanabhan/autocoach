@@ -1,5 +1,6 @@
 """Repeat-safe owner backfill. Default is read-only dry-run; prints counts only."""
 import argparse
+from contextlib import closing
 import sys
 from pathlib import Path
 
@@ -53,7 +54,8 @@ def main():
     from qdrant_client import QdrantClient
     from app.config import get_settings
     settings = get_settings()
-    with QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key) as client:
+    # The pinned client has close() but is not a context manager.
+    with closing(QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key)) as client:
         if args.apply:
             for key in ('document_id', 'user_id'):
                 client.create_payload_index(collection_name=settings.qdrant_collection,
