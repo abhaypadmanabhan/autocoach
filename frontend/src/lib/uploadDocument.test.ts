@@ -127,14 +127,16 @@ async function registerWith(replies: Reply[]) {
 
 const TRY_AGAIN: Reply = { status: 503, body: { detail: "We couldn't check your file. Please try again." } };
 
-test("a register that answers try again is sent again with the same upload id, three times at most", async () => {
+test("a register that answers try again is sent again with the same upload id, six times at most", async () => {
   const saved = await registerWith([TRY_AGAIN, TRY_AGAIN, { status: 200, body: { id: "document-1" } }]);
   assert.deepEqual(saved.result, { id: "document-1" });
   assert.deepEqual(saved.waits, [1000, 2000]);
   assert.deepEqual(saved.registers.map(({ body }) => body), Array(3).fill(apiExample("register.request")));
 
-  const failed = await registerWith([TRY_AGAIN, TRY_AGAIN, TRY_AGAIN]);
-  assert.equal(failed.registers.length, 3);
+  // A busy server holds each try for up to five seconds, so six tries outlast about a minute of it.
+  const failed = await registerWith(Array(6).fill(TRY_AGAIN));
+  assert.equal(failed.registers.length, 6);
+  assert.deepEqual(failed.waits, [1000, 2000, 4000, 8000, 8000]);
   assert.equal((failed.result as Error).message, "We couldn't check your file. Please try again.");
 });
 

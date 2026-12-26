@@ -95,7 +95,7 @@ def test_token_prompt_bound_refuses_without_request(paid, monkeypatch):
     paid.draw.assert_not_called()
 
 
-@pytest.mark.parametrize("outcome,charged", [(400, False), (401, False), (402, False), (404, False), (429, False), (500, True), (503, True), ("timeout", True), ("connection", True)])
+@pytest.mark.parametrize("outcome,charged", [(400, False), (401, False), (402, False), (404, False), (408, True), (429, False), (500, True), (503, True), ("timeout", True), ("connection", True)])
 @pytest.mark.parametrize("embedding", [False, True])
 def test_refused_and_unknown_calls_have_distinct_settlement(paid, monkeypatch, outcome, charged, embedding):
     response = httpx.ReadTimeout("private answer") if outcome == "timeout" else httpx.ConnectError("private answer") if outcome == "connection" else (outcome, 0)
