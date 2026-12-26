@@ -38,11 +38,12 @@ class Stack:
             "quiz_sessions", "user_onboarding", "plan_limits", "model_months", "spend_reservations", "spend_draws", "usage_counters", "upload_grants", "upload_consents",
             "shared_rate_windows", "account_deletions", "new_private_table")}
         self.tables["plan_limits"] = [{"plan": p, "key": k, "value": v} for p, k, v in (
-            ("free", "quiz", 5), ("free", "stored_bytes", 262144000), ("service", "model_budget_usd_month", 15))]
+            ("free", "quiz", 5), ("free", "stored_bytes", 262144000), ("service", "model_budget_usd_month", 15),
+            ("service", "stored_bytes", 838860800), ("free", "stored_chunks", 10000), ("service", "stored_chunks", 100000))]
         self.original_limits = deepcopy(self.tables["plan_limits"])
         self.tables["model_months"] = [{"month": now()[:7] + "-01", "budget": 15, "reserved": 0, "spent": 0}]
         self.schema = {"paths": {"/": {}}, "definitions": {}}
-        cols = {"users": ["id", "plan_type"], "questions": ["id", "session_id", "correct_answer", "is_correct", "question_type"],
+        cols = {"users": ["id", "plan_type", "total_xp"], "questions": ["id", "session_id", "correct_answer", "is_correct", "question_type"],
                 "chunks": ["chunk_index", "id", "document_id"], "concepts": ["importance_score", "id", "document_id"], "spend_draws": ["id", "reservation_id"],
                 "plan_limits": ["plan", "key", "value"], "model_months": ["month", "budget", "spent", "reserved"],
                 "shared_rate_windows": ["key", "started_at"]}
@@ -82,7 +83,7 @@ class Stack:
                     if stack.hold == "create" and self.command == "POST" and parsed.path == "/auth/v1/admin/users":
                         stack.paused.set()
                         stack.release.wait(5)
-                    encoded = json.dumps(result).encode() if result is not None else b""
+                    encoded = result if isinstance(result, bytes) else json.dumps(result).encode() if result is not None else b""
                     self.send_response(status)
                     self.send_header("Content-Type", "application/json")
                     for key, value in headers.items():
@@ -228,6 +229,8 @@ class Stack:
         if path.startswith("/auth/v1/admin/users/"):
             assert admin
             target = path.rsplit("/", 1)[1]
+            if method == "GET":
+                return (404, {}, {}) if self.accounts[target]["deleted"] else (200, {"id": target}, {})
             if method == "PUT":
                 self.auth_events.append(("ban", target))
                 self.accounts[target]["banned"] = True
@@ -266,7 +269,10 @@ class Stack:
                 if uid and table in {"users", "user_daily_usage"} and method == "GET":
                     if self.broken == "own-read-empty":
                         return 200, [], {}
-                    return 200, [row for row in self.tables[table] if row.get("id" if table == "users" else "user_id") == uid], {}
+                    rows = [row for row in self.tables[table] if row.get("id" if table == "users" else "user_id") == uid]
+                    if query.get("select"):
+                        rows = [{query["select"][0]: row.get(query["select"][0])} for row in rows]
+                    return 200, rows, {}
                 return denied
             def matched(row):
                 return all(str(row.get(key)) == values[0][3:] for key, values in query.items() if values[0].startswith("eq."))
@@ -325,8 +331,10 @@ class Stack:
                     return 200, [], {}
                 return 200, [], {}
             own_avatar = bucket == "avatars" and key == str(uid) + "/avatar.png"
+            if method == "GET" and admin:
+                return 200, self.objects[(bucket, key)], {}
             if method == "POST":
-                if headers.get("Content-Type") == "image/svg+xml":
+                if headers.get("Content-Type") in {"image/svg+xml", "text/html"}:
                     return 400, {"message": "Choose PNG, JPEG or WebP."}, {}
                 cross_insert = self.broken == "insert-" + bucket
                 if admin or own_avatar or cross_insert:
@@ -355,7 +363,7 @@ class Stack:
                 ("/documents/{id}", ["get", "delete"]), ("/documents/{id}/concepts", ["get"]),
                 ("/documents/{id}/progress", ["get"]), ("/documents/{id}/search", ["post"]),
                 ("/quiz/sessions/{id}", ["get"]), ("/quiz/sessions/{id}/current", ["get"]),
-                ("/quiz/sessions/{id}/next", ["get"]), ("/quiz/sessions/{id}/answer", ["post", "get"]))}}, {}
+                ("/quiz/sessions/{id}/next", ["get"]), ("/quiz/sessions/{id}/answer", ["post", "get"]), ("/documents/", ["get"]), ("/me/export", ["get"]))}}, {}
         if uid and self.accounts[uid]["deleted"]:
             return 401, {"detail": "Invalid token"}, {}
         if path == "/documents/":
@@ -374,6 +382,11 @@ class Stack:
                 if self.broken == "refused-grant":
                     self.tables["upload_grants"].append({"id": str(uuid4()), "user_id": uid, "status": "pending", "file_path": uid + "/refused.pdf"})
                 return 403, {"detail": {"error": "storage_full", "scope": "user", "message": "Your storage is full."}}, {}
+            if Decimal(str(self.tables["model_months"][0]["reserved"])) + Decimal(".2") > self.limit("service", "model_budget_usd_month"):
+                return 503, {"error": "spend_cap_reached"}, {}
+            held = sum(row["declared_bytes"] for row in self.tables["upload_grants"] if row["user_id"] == uid and row["status"] == "pending")
+            if self.limit("service", "stored_bytes") == 0 or (self.limit("free", "stored_bytes") > 0 and held + body["file_size"] > self.limit("free", "stored_bytes")):
+                return 403, {"detail": {"error": "storage_full", "scope": "service" if self.limit("service", "stored_bytes") == 0 else "user"}}, {}
             gid = str(uuid4())
             key = f"{uid}/{gid}/{body['filename']}"
             self.tables["upload_grants"].append({"id": gid, "user_id": uid, "status": "pending", "file_path": key, "declared_bytes": body["file_size"]})
@@ -406,6 +419,12 @@ class Stack:
             failure = "This presentation expands beyond the file safety limit." if body["filename"] == "inflated.pptx" else "This PDF has too many pages. Try a shorter file."
             if self.broken == "zip-wrong-refusal" and body["filename"] == "inflated.pptx":
                 failure = "This file could not be read as a PPTX document."
+            if Decimal(str(self.tables["model_months"][0]["reserved"])) + Decimal(".2") > self.limit("service", "model_budget_usd_month"):
+                failed, failure = True, "AutoCoach has paused new processing for now. Everything already added still works."
+            if any(self.limit(plan, "stored_chunks") == 0 for plan in ("free", "service")):
+                failed, failure = True, "There is no room to process this file. Everything already added still works."
+            if body["filename"] == "many-slides.pptx":
+                failed, failure = True, "This presentation has too many slides. Try a shorter file."
             doc = {**body, "id": did, "user_id": uid, "status": "failed" if failed else "ready",
                    "error_message": failure if failed else None}
             if body["filename"] == "stage2.pdf" and b"STAGE2CANARY" in raw:
@@ -422,6 +441,8 @@ class Stack:
                     payload["user_id"] = uid
                 self.points.append({"id": str(uuid4()), "payload": payload})
             return 200, deepcopy(doc), {}
+        if path.endswith("/search") and Decimal(str(self.tables["model_months"][0]["reserved"])) + Decimal(".001") > self.limit("service", "model_budget_usd_month"):
+            return 503, {"error": "spend_cap_reached"}, {}
         if path.startswith("/documents/"):
             did = path.split("/")[2]
             doc = next((row for row in self.tables["documents"] if row["id"] == did), None)
@@ -459,7 +480,7 @@ class Stack:
             self.record_cost(session)
             for index in range(1, body["num_questions"] + 1):
                 self.tables["questions"].append({"id": str(uuid4()), "session_id": sid, "question_number": index,
-                    "question_type": "text_mcq" if index == 1 else "text_tf", "question_text": "Which statement follows from the source?",
+                    "question_type": "text_free" if body.get("question_types") == ["text_free"] else "text_mcq" if index == 1 else "text_tf", "question_text": "Which statement follows from the source?",
                     "options": ["A. Supported", "B. Other", "C. Another", "D. Last"],
                     "is_correct": None, "user_answer": None, "correct_answer": "A", "explanation": "The source states this fact.", "status": "ready" if index == 1 else "pending"})
             if doc.get("marker") and self.broken in {"marker-options", "marker-explanation"}:
@@ -488,6 +509,9 @@ class Stack:
                     if self.broken == "alias-verdict":
                         result["reference_answer"] = q["correct_answer"]
                     return 200, {"eval_status": "pending", "result": result}, {}
+                if q["question_type"] == "text_free":
+                    self.record_cost(session)
+                    self.tables["spend_draws"][-1]["grading"] = True
                 q.update(user_answer=body["answer"], is_correct=True, status="answered")
                 if q["question_number"] == session["total_questions"]:
                     session["status"] = "completed"
@@ -848,7 +872,7 @@ class GatesTests(unittest.TestCase):
         self.assert_broken_property(3, "no-draws", "no settled spend draws")
 
     def test_break_spent_exceeds_gate_budget_even_if_ledger_budget_inflates(self):
-        self.assert_broken_property(3, "inflated-budget", "gate's configured budget")
+        self.assert_broken_property(3, "inflated-budget", "gate's backed ceiling")
 
     def test_break_erasure_leaves_a_real_avatar(self):
         self.assert_broken_property(6, "keep-avatars", "timed out")
@@ -1037,7 +1061,7 @@ class JobBoundaryTests(unittest.TestCase):
         with patch.object(gate, "account", side_effect=[first, {"id": "abandoned"}, {"id": "rejected"}]), \
              patch.object(gate, "upload", return_value="document"), \
              patch.object(gate, "files", side_effect=lambda bucket, prefix: ["existing"] if prefix == "first" else []), \
-             patch.object(gate, "check_starting_limit"), patch.object(gate, "set_limit"), patch.object(gate, "restore"), \
+             patch.object(gate, "check_starting_limit"), patch.object(gate, "set_limit"), patch.object(gate, "restore"), patch.object(gate, "storage_budgets"), \
              patch.object(gate, "http", side_effect=lambda *args, **kwargs: (403, {"detail": {"error": "consent_required" if kwargs.get("body", {}).get("consent") is False else "storage_full"}}, {})), \
              patch.object(gate, "start", return_value=(200, {}, {})), patch.object(gate, "finish"), \
              patch.object(gate, "grant", return_value={"upload_id": "grant", "file_path": "orphan"}), \
