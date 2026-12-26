@@ -1,13 +1,14 @@
 """Prove stage 2 on an isolated deployed copy. Never run against production.
 
 Only environment settings are read. All destructive operations target accounts
-created by this process; the only shared writes are restored plan-limit values.
+created by this process; shared limit values and month alert marks are restored.
 """
 import argparse
+from base64 import b64decode
 import atexit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_CEILING
 from io import BytesIO
 import json
@@ -30,6 +31,9 @@ DENIED = (401, 403, 404)
 STARTING_LIMITS = {("service", "model_budget_usd_month"): Decimal("15"),
                    ("free", "stored_bytes"): Decimal("262144000")}
 MONTH_MARKS = ("alert50_at", "alert80_at", "stopped_at")
+PRIVATE_TEXT = ("A deliberately private reference answer.", "A deliberately private explanation.")
+# A valid, original-test-purpose one-pixel PNG, not just its file signature.
+PNG = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 
 
 class GateFailure(Exception):
@@ -67,11 +71,20 @@ def pdf_bytes(text, pages=3):
 
 
 def inflated_pptx():
+    # A readable one-slide OPC presentation. The extra binary part expands
+    # beyond the safety cap but never substitutes malformed slide XML.
+    parts = {
+        "[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="bin" ContentType="application/octet-stream"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>',
+        "_rels/.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>',
+        "ppt/presentation.xml": '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>',
+        "ppt/_rels/presentation.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml": '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="TextBox"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Membranes control transport.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+    }
     out = BytesIO()
     with ZipFile(out, "w", ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
-        archive.writestr("ppt/presentation.xml", '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>')
-        with archive.open("ppt/slides/slide1.xml", "w") as stream:
+        for name, content in parts.items():
+            archive.writestr(name, content)
+        with archive.open("ppt/media/padding.bin", "w") as stream:
             for _ in range(201):
                 stream.write(b" " * 1048576)
     return out.getvalue()
@@ -277,25 +290,32 @@ class Gates:
         return self.http("PUT", self.supabase, parsed.path + ("?" + parsed.query if parsed.query else ""),
                          raw=data, headers=grant["headers"], expected=expected, capability=True)
 
-    def register(self, user, grant, data, name="stage2.pdf", expected=(200, 201)):
+    def register(self, user, grant, data, name="stage2.pdf", expected=(200, 201), declared_size=None):
         return self.http("POST", self.backend, "/documents/register", user=user, body={
             "upload_id": identifier(grant["upload_id"]), "file_path": grant["file_path"],
-            "filename": name, "file_type": name.rsplit(".", 1)[1], "file_size": len(data)}, expected=expected)
+            "filename": name, "file_type": name.rsplit(".", 1)[1],
+            "file_size": len(data) if declared_size is None else declared_size}, expected=expected)
 
-    def upload(self, user, data=None, name="stage2.pdf", hostile=False):
+    def upload(self, user, data=None, name="stage2.pdf", hostile=False, failure_text=None):
         data = data if data is not None else (ROOT / "scripts/fixtures/stage-smoke.pdf").read_bytes()
         grant = self.grant(user, data, name)
         self.put(grant, data)
         status, doc, _ = self.register(user, grant, data, name, expected=None)
         if hostile and status in (400, 403, 413, 422):
             self.readable(doc)
+            if failure_text is not None:
+                require(doc.get("detail") == failure_text, "presentation was refused without proving its expansion limit")
             return None
         require(status in (200, 201) and isinstance(doc, dict), f"registration returned HTTP {status}")
         did = identifier(doc.get("id"))
+        user.setdefault("document_ids", []).append(did)
         result = self.poll(lambda: self.api("GET", f"/documents/{did}", user), lambda row: row.get("status") in {"ready", "failed"})
         if hostile:
             require(result.get("status") == "failed", "hostile file became ready")
-            self.readable(result.get("failure_reason") or result.get("error_message"))
+            reason = result.get("failure_reason") or result.get("error_message")
+            self.readable(reason)
+            if failure_text is not None:
+                require(reason == failure_text, "presentation was refused without proving its expansion limit")
         else:
             require(result.get("status") == "ready", "document processing failed")
         return did
@@ -337,7 +357,7 @@ class Gates:
         require(result.get("answered_questions") == count, "finished quiz has missing answers")
         return sid
 
-    def files(self, bucket, prefix):
+    def storage_objects(self, bucket, prefix):
         result, offset = [], 0
         while True:
             page = self.http("POST", self.supabase, "/storage/v1/object/list/" + bucket, admin=True,
@@ -346,12 +366,41 @@ class Gates:
             for item in page:
                 path = prefix + "/" + item["name"]
                 if item.get("id") is None and item.get("metadata") is None:
-                    result.extend(self.files(bucket, path))
+                    result.extend(self.storage_objects(bucket, path))
                 else:
-                    result.append(path)
+                    result.append({**item, "path": path})
             if len(page) < 500:
                 return result
             offset += len(page)
+
+    def files(self, bucket, prefix):
+        return [item["path"] for item in self.storage_objects(bucket, prefix)]
+
+    def vector(self, operation, body):
+        return self.http("POST", self.vector_url.rstrip("/"), "/collections/" + self.collection + "/points/" + operation,
+                         body=body, headers={"api-key": self.vector_key})[1]
+
+    def vector_count(self, **matches):
+        result = self.vector("count", {"exact": True, "filter": {"must": [
+            {"key": key, "match": {"value": value}} for key, value in matches.items()]}})
+        count = result.get("result", {}).get("count")
+        require(isinstance(count, int) and not isinstance(count, bool) and count >= 0, "vector count was not a nonnegative integer")
+        return count
+
+    def vector_points(self, document_id):
+        points, offset = [], None
+        while True:
+            body = {"filter": {"must": [{"key": "document_id", "match": {"value": document_id}}]},
+                    "limit": 256, "with_payload": True, "with_vector": False}
+            if offset is not None:
+                body["offset"] = offset
+            result = self.vector("scroll", body).get("result", {})
+            page = result.get("points")
+            require(isinstance(page, list), "vector scroll returned no points array")
+            points.extend(page)
+            offset = result.get("next_page_offset")
+            if offset is None:
+                return points
 
     def find_created_account(self, user):
         deadline = time.monotonic() + self.wait
@@ -389,10 +438,26 @@ class Gates:
                     continue
             uid = user["id"]
             failed = False
+            document_ids = set(user.get("document_ids", []))
+            if self.vector_url:
+                try:
+                    document_ids.update(row["id"] for row in self.rows("documents", user_id=uid))
+                except Exception:
+                    failed = True
             if user.get("token") and not user.get("deleted"):
                 try:
                     status, body, _ = self.http("DELETE", self.backend, "/me", user=user,
                                                body={"confirm": "DELETE"}, expected=None)
+                    if status == 401:
+                        # Long orphan-age waits can outlive an access token. A
+                        # definite auth refusal did not execute the deletion.
+                        signed_status, signed, _ = self.http("POST", self.supabase, "/auth/v1/token?grant_type=password",
+                            body={"email": user["email"], "password": user["password"]}, expected=(200, 400, 401, 403))
+                        if signed_status == 200:
+                            require(isinstance(signed.get("access_token"), str) and bool(signed["access_token"]), "cleanup sign-in returned no token")
+                            user["token"] = signed["access_token"]
+                            status, body, _ = self.http("DELETE", self.backend, "/me", user=user,
+                                                       body={"confirm": "DELETE"}, expected=None)
                     require(status == 401 or (status == 200 and isinstance(body, dict) and body.get("status") == "deleted"),
                             "account cleanup is pending")
                 except Exception:
@@ -404,6 +469,13 @@ class Gates:
                     if paths:
                         self.http("DELETE", self.supabase, "/storage/v1/object/" + bucket, admin=True,
                                   body={"prefixes": paths}, expected=(200, 204))
+                except Exception:
+                    failed = True
+            if self.vector_url:
+                try:
+                    selectors = [{"key": "user_id", "match": {"value": uid}}] + [
+                        {"key": "document_id", "match": {"value": did}} for did in document_ids]
+                    self.vector("delete?wait=true", {"filter": {"should": selectors}})
                 except Exception:
                     failed = True
             try:
@@ -439,7 +511,7 @@ class Gates:
             path = "/rest/v1/" + table
             if table in {"users", "user_daily_usage"}:
                 selected = self.http("GET", self.supabase, path, user=a)[1]
-                require(isinstance(selected, list) and bool(selected) and all(row.get(own_column) == a["id"] for row in selected), "client read exposed another account")
+                require(isinstance(selected, list) and bool(selected) and all(row.get(own_column) == a["id"] for row in selected), "client read omitted own rows or exposed another account")
             else:
                 self.refused("GET", self.supabase, path, user=a)
             # Non-empty, schema-valid payloads ensure refusal is permission-based.
@@ -468,7 +540,15 @@ class Gates:
             body = {name: self.example(prop, a) for name, prop in params.get("properties", {}).items()}
             for user in (a, None):
                 self.refused("POST", self.supabase, "/rest/v1" + path, user=user, body=body)
-        png = b"\x89PNG\r\n\x1a\n" + b"stage2"
+        png = PNG
+        # Insert checks use absent paths, so an existing-object conflict cannot
+        # impersonate an ownership refusal.
+        for bucket, path, payload, mime in (
+            ("documents", b["id"] + "/" + str(uuid4()) + "/new.pdf", (ROOT / "scripts/fixtures/stage-smoke.pdf").read_bytes(), "application/pdf"),
+            ("avatars", b["id"] + "/avatar.png", png, "image/png")):
+            self.http("POST", self.supabase, "/storage/v1/object/" + bucket + "/" + path, user=a,
+                      raw=payload, headers={"Content-Type": mime}, expected=(400, *DENIED))
+            require(path not in self.files(bucket, b["id"]), "cross-account insert stored an object")
         self.http("POST", self.supabase, "/storage/v1/object/avatars/" + b["id"] + "/avatar.png", admin=True,
                   raw=png, headers={"Content-Type": "image/png"}, expected=(200, 201))
         for bucket in ("documents", "avatars"):
@@ -525,12 +605,21 @@ class Gates:
                     routes.append(path)
         require(bool(routes), "backend identifier routes were not discovered")
         self.start(a, db, expected=(403, 404))
-        foreign = self.rows("documents", id=db)[0]
-        foreign_grants = self.rows("upload_grants", user_id=b["id"])
-        require(bool(foreign_grants), "foreign upload grant is missing")
-        self.http("POST", self.backend, "/documents/register", user=a, body={
-            "upload_id": foreign_grants[0]["id"], "file_path": foreign["file_path"],
-            "filename": foreign["filename"], "file_type": foreign["file_type"], "file_size": foreign["file_size"]}, expected=(403, 404))
+        foreign_data = (ROOT / "scripts/fixtures/stage-smoke.pdf").read_bytes()
+        foreign_grant = self.grant(b, foreign_data, "owner-probe.pdf")
+        self.put(foreign_grant, foreign_data)
+        self.register(a, foreign_grant, foreign_data, "owner-probe.pdf", expected=(403, 404))
+        require(self.rows("upload_grants", id=foreign_grant["upload_id"])[0]["status"] == "pending",
+                "cross-account registration consumed the foreign grant")
+        if self.vector_url:
+            points = self.vector_points(db)
+            require(bool(points), "foreign document has no vector owner evidence")
+            require(all(point.get("payload", {}).get("user_id") == b["id"]
+                        and point.get("payload", {}).get("document_id") == db for point in points),
+                    "foreign document vector owner is missing or wrong")
+            require(self.vector_count(document_id=db, user_id=a["id"]) == 0, "foreign vector matched the wrong owner")
+        else:
+            print("skipped: no vector settings", flush=True)
         self.no_key(self.api("GET", "/me/export", a))
         verdict = self.http("GET", self.backend, "/quiz/sessions/" + sa["session_id"] +
             "/answer?wait_ms=0&question_id=" + sa["first_question"]["question_id"], user=a, expected=(409,))[1]
@@ -571,7 +660,10 @@ class Gates:
         return {"integer": 1, "number": 1, "boolean": True, "array": [], "object": {}}.get(prop.get("type"), "stage2")
 
     @classmethod
-    def no_key(cls, value):
+    def no_key(cls, value, forbidden=()):
+        if forbidden:
+            encoded = json.dumps(value, default=str).casefold()
+            require(all(text.casefold() not in encoded for text in forbidden), "ungraded response exposed planted private text")
         if isinstance(value, list):
             for item in value:
                 cls.no_key(item)
@@ -608,6 +700,12 @@ class Gates:
         require(len(rows) == 1, "month ledger is missing")
         return {key: Decimal(str(rows[0][key])) for key in ("budget", "spent", "reserved")}
 
+    def quiz_spend(self, reservations):
+        require(bool(reservations), "finished quiz has no spend reservation")
+        draws = [draw for row in reservations for draw in self.rows("spend_draws", reservation_id=row["id"])]
+        require(bool(draws) and all(draw.get("actual") is not None for draw in draws), "finished quiz has no settled spend draws")
+        require(sum(Decimal(str(draw["actual"])) for draw in draws) > 0, "finished quiz recorded no spend")
+
     def gate3(self):
         self.check_starting_limit("service", "model_budget_usd_month")
         month_key = utc()[:7] + "-01"
@@ -618,7 +716,11 @@ class Gates:
         finished = self.finish(a, self.start(a, da)[1])
         promises = self.rows("spend_reservations", user_id=a["id"], feature="quiz")
         require(bool(promises), "quiz made no spend reservation")
-        amount = Decimal(str(promises[-1]["reserved"]))
+        promises = [row for row in promises if row.get("ref") == finished]
+        require(len(promises) == 1, "finished quiz has no unique reservation")
+        amount = Decimal(str(promises[0]["reserved"]))
+        require(self.month()["spent"] > 0, "month recorded no spend")
+        self.quiz_spend(promises)
         self.set_limit("service", "model_budget_usd_month", ".01")
         with self.window("gate3 one-cent month; refused start must make no model calls"):
             status, body, _ = self.start(b, db, expected=None)
@@ -627,42 +729,76 @@ class Gates:
         self.set_limit("service", "model_budget_usd_month", (self.month()["reserved"] + amount).quantize(Decimal("0.000001"), rounding=ROUND_CEILING))
         started = self.start(a, da)[1]
         # Remove any remainder: the first quiz's promise stays backed by the ledger.
-        self.set_limit("service", "model_budget_usd_month", self.month()["reserved"])
+        ceiling = self.month()["reserved"].quantize(Decimal("0.000001"), rounding=ROUND_CEILING)
+        self.set_limit("service", "model_budget_usd_month", ceiling)
         with self.window("gate3 second account refused; existing quiz must finish"):
             status, body, _ = self.start(b, db, expected=None)
             require(status == 503 and body == {"error": "spend_cap_reached"}, "second account over-reserved the month")
             self.finish(a, started)
+        rows = [row for row in self.rows("spend_reservations", user_id=a["id"], feature="quiz") if row.get("ref") == started["session_id"]]
+        self.quiz_spend(rows)
         month = self.month()
-        require(Decimal(0) <= month["spent"] <= month["reserved"] <= month["budget"], "month spent passed its backed budget")
+        require(month["spent"] > 0, "month recorded no spend")
+        require(month["spent"] <= ceiling, "month spent passed the gate's configured budget")
+        require(month["spent"] <= month["reserved"] <= month["budget"], "month spent passed its backed budget")
 
     def gate4(self):
         self.check_starting_limit("free", "stored_bytes")
         a = self.account()
+        before_consent = self.files("documents", a["id"])
+        before_consent_grants = self.rows("upload_grants", user_id=a["id"])
+        with self.window("gate4 upload without consent; no model call or object"):
+            status, body, _ = self.http("POST", self.backend, "/documents/upload-url", user=a,
+                body={"filename": "consent.pdf", "file_type": "pdf", "file_size": 100, "consent": False}, expected=None)
+            require(status == 403 and isinstance(body, dict) and body.get("detail", {}).get("error") == "consent_required", "upload without consent was not refused")
+            require(self.rows("upload_grants", user_id=a["id"]) == before_consent_grants, "upload without consent left a grant")
+            require(self.files("documents", a["id"]) == before_consent, "upload without consent stored bytes")
         did = self.upload(a)
         before = self.files("documents", a["id"])
+        grants_before = self.rows("upload_grants", user_id=a["id"])
         self.set_limit("free", "stored_bytes", 0)
         with self.window("gate4 storage refusal; no model call or new object"):
             status, body, _ = self.http("POST", self.backend, "/documents/upload-url", user=a,
                 body={"filename": "full.pdf", "file_type": "pdf", "file_size": 100, "consent": True}, expected=None)
             require(status == 403 and isinstance(body, dict) and body.get("detail", {}).get("error") == "storage_full", "full storage did not refuse upload")
             require(self.files("documents", a["id"]) == before, "refused upload stored bytes")
+            require(self.rows("upload_grants", user_id=a["id"]) == grants_before, "refused upload left a grant")
         self.finish(a, self.start(a, did)[1])
         self.restore()
         abandoned = []
         for rejected in (False, True):
             user = self.account()
-            data = b"not a PDF despite its name" if rejected else pdf_bytes("An abandoned document.")
+            data = b"not a PDF despite its name" + bytes(4096) if rejected else pdf_bytes("An abandoned document.")
             grant = self.grant(user, data)
             self.put(grant, data)
             if rejected:
                 status, body, _ = self.register(user, grant, data, expected=None)
                 require(status in (400, 403, 413, 422), "invalid stored file was registered")
                 self.readable(body)
+                require(self.rows("upload_grants", id=grant["upload_id"])[0]["status"] == "expired",
+                        "refused upload did not release its slot")
             self.rest("PATCH", "upload_grants", filters={"id": "eq." + grant["upload_id"]},
                       body={"expires_at": "2000-01-01T00:00:00Z"}, expected=(200, 204))
             # Replay before the job: even a still-valid old capability must not
             # leave a surviving object after expiry cleanup.
-            self.put(grant, data, expected=(200, 201, 400, 401, 403, 404, 409))
+            replay = data
+            if rejected:
+                replay = pdf_bytes("A valid replay without a registration grant.")
+                replay += b" " * (len(data) - len(replay))
+            self.put(grant, replay, expected=(200, 201, 400, 401, 403, 404, 409))
+            self.register(user, grant, replay, expected=(403,))
+            if rejected:
+                print(f"ORPHAN AGE account={user['id']} upload={grant['upload_id']}: wait for 24 hours of age or backdate this local test object", flush=True)
+                def old_or_gone():
+                    if grant["file_path"] not in self.files("documents", user["id"]):
+                        return True
+                    item = next((item for item in self.storage_objects("documents", user["id"])
+                                 if item["path"] == grant["file_path"]), None)
+                    require(item is not None and isinstance(item.get("created_at"), str), "orphan has no stored creation time")
+                    created = datetime.fromisoformat(item["created_at"].replace("Z", "+00:00"))
+                    return created < datetime.now(timezone.utc) - timedelta(hours=24)
+                self.poll(old_or_gone, bool, self.job_wait)
+                print("ORPHAN AGE PASS: object is over 24 hours old or already removed", flush=True)
             abandoned.append((user, grant))
         marker = utc()
         print(f"JOB WINDOW START {marker}: run daily cleanup now; waiting for expired grants and absent objects", flush=True)
@@ -691,11 +827,20 @@ class Gates:
         grant = self.grant(user, small)
         status, body, _ = self.put(grant, huge, expected=None)
         if status in (200, 201):
-            status, body, _ = self.register(user, grant, huge, expected=None)
-        require(status in (400, 403, 413, 422), "oversized bytes bypassed the declared file size")
+            status, body, _ = self.register(user, grant, huge, declared_size=len(small), expected=None)
+        require(status in (400, 403, 413, 422), "real stored size was not checked against declared size")
         self.readable(body)
+        # A within-bucket object with a mismatched declared size reaches the
+        # backend check even when Storage independently rejects 21 MB.
+        mismatch = pdf_bytes("This valid PDF has additional trailing bytes.")
+        grant = self.grant(user, mismatch)
+        self.put(grant, mismatch + b"\n" * 100)
+        status, body, _ = self.register(user, grant, mismatch, declared_size=len(mismatch), expected=None)
+        require(status == 400 and body == {"detail": "The stored file size does not match this upload."},
+                "real stored size was not checked against declared size")
         for name, data in (("inflated.pptx", inflated_pptx()), ("many-pages.pdf", pdf_bytes("Too many pages.", 5000))):
-            self.upload(self.account(), data, name, hostile=True)
+            reason = "This presentation expands beyond the file safety limit." if name == "inflated.pptx" else None
+            self.upload(self.account(), data, name, hostile=True, failure_text=reason)
             self.api("GET", "/health", None)
         user = self.account()
         status, body, _ = self.http("POST", self.supabase, "/storage/v1/object/avatars/" + user["id"] + "/avatar.png", user=user,
@@ -710,18 +855,21 @@ class Gates:
         started = self.start(user, did)[1]
         self.finish(user, started)
         session = self.api("GET", "/quiz/sessions/" + started["session_id"], user)
-        require(bool(session.get("questions")) and all(marker.lower() not in q.get("question_text", "").lower() for q in session["questions"]),
+        require(bool(session.get("questions")) and marker.casefold() not in json.dumps(session, default=str).casefold(),
                 "document instructions reached a generated question")
         self.api("GET", "/health", None)
 
     @classmethod
-    def export_shape(cls, actual, template, root=True):
+    def export_shape(cls, actual, template, root=True, path=()):
+        if path == ("onboarding", "learning_topics"):
+            require(actual is None or isinstance(actual, (dict, list)), "export learning topics are not JSON data")
+            return
         if actual is None and not root:
             return
         if isinstance(template, dict):
             require(isinstance(actual, dict) and set(actual) == set(template), "export fields differ from the published shape")
             for key in template:
-                cls.export_shape(actual[key], template[key], False)
+                cls.export_shape(actual[key], template[key], False, path + (key,))
         elif isinstance(template, list):
             require(isinstance(actual, list), "export list differs from the published shape")
             for item in actual:
@@ -731,6 +879,16 @@ class Gates:
     def gate6(self):
         user = self.account()
         did = self.upload(user)
+        self.http("POST", self.supabase, "/storage/v1/object/avatars/" + user["id"] + "/avatar.png", user=user,
+                  raw=PNG, headers={"Content-Type": "image/png"}, expected=(200, 201))
+        require(bool(self.files("avatars", user["id"])), "account avatar fixture was not stored")
+        self.api("POST", "/onboarding", user, body={"goal": "exam", "experience_level": "beginner",
+            "study_frequency": "daily", "learning_topics": {"topics": ["cells"]}})
+        require(len(self.rows("user_onboarding", user_id=user["id"])) == 1, "onboarding fixture was not saved")
+        if self.vector_url:
+            require(self.vector_count(document_id=did) > 0, "uploaded document has no vectors to delete")
+        else:
+            print("skipped: no vector settings", flush=True)
         started = self.start(user, did)[1]
         self.finish(user, started)
         status, exported, headers = self.http("GET", self.backend, "/me/export", user=user)
@@ -741,6 +899,7 @@ class Gates:
                 "export differs from the account export shape")
         require(any(row.get("id") == did for row in exported["documents"]) and any(row.get("id") == started["session_id"] for row in exported["sessions"]), "export omitted this account's work")
         require(bool(re.fullmatch(r'attachment; filename="autocoach-export-\d{4}-\d{2}-\d{2}\.json"', headers.get("Content-Disposition", ""))), "export has no download filename")
+        require(isinstance(exported.get("onboarding"), dict) and exported["onboarding"].get("goal") == "exam", "export omitted saved onboarding")
         self.no_key(exported)
         catalogue = self.catalogue()
         # Capture indirect keys before cascades, so orphan chunks/questions cannot disappear from the check.
@@ -769,13 +928,10 @@ class Gates:
             return all(not self.files(bucket, user["id"]) for bucket in ("documents", "avatars"))
         self.poll(empty, bool)
         if self.vector_url:
-            _, value, _ = self.http("POST", self.vector_url.rstrip("/"), "/collections/" + self.collection + "/points/count",
-                body={"exact": True, "filter": {"must": [{"key": "user_id", "match": {"value": user["id"]}}]}}, headers={"api-key": self.vector_key})
-            require(value.get("result", {}).get("count") == 0, "deleted account left vectors")
-        else:
-            print("skipped: no vector settings", flush=True)
+            require(self.vector_count(document_id=did) == 0, "deleted document left vectors, including ownerless points")
+            require(self.vector_count(user_id=user["id"]) == 0, "deleted account left vectors")
         status, auth, _ = self.http("GET", self.supabase, "/auth/v1/user", user=user, expected=(400, 401, 403, 404))
-        code = (auth or {}).get("code", (auth or {}).get("error_code"))
+        code = (auth or {}).get("error_code") or (auth or {}).get("code")
         # Only known fixed codes are printed, since arbitrary remote text can echo credentials.
         safe = code if code in {"session_not_found", "user_not_found", "bad_jwt", "user_banned"} else "unrecognised error"
         print(f"Supabase after deletion: HTTP {status} {safe}", flush=True)
@@ -800,16 +956,19 @@ class Gates:
         self.rest("PATCH", "questions", filters={"id": "eq." + qid, "session_id": "eq." + sid}, body={
             "question_type": "text_free", "user_answer": "More surface.", "is_correct": None,
             "status": "answered", "answered_at": utc(),
-            "correct_answer": "A deliberately private reference answer.", "explanation": "A deliberately private explanation."}, expected=(200, 204))
+            "correct_answer": PRIVATE_TEXT[0], "explanation": PRIVATE_TEXT[1]}, expected=(200, 204))
         pending = self.api("GET", "/quiz/sessions/" + sid, user)
-        self.no_key(pending)
+        self.no_key(pending, forbidden=PRIVATE_TEXT)
+        self.no_key(self.api("GET", "/me/export", user), forbidden=PRIVATE_TEXT)
+        self.no_key(self.api("GET", "/quiz/sessions/" + sid + "/answer?wait_ms=0&question_id=" + qid, user), forbidden=PRIVATE_TEXT)
         graded = [q for q in pending.get("questions", []) if q.get("is_correct") is not None]
         require(bool(graded) and all(q.get("correct_answer") is not None and q.get("explanation") is not None for q in graded), "graded question lost its key")
         require(any(q.get("question_type") == "text_free" and q.get("is_correct") is None for q in pending.get("questions", [])), "pending free-text fixture is missing")
         self.rest("PATCH", "questions", filters={"id": "eq." + qid, "session_id": "eq." + sid},
                   body={"user_answer": None, "question_type": "text_tf", "status": "ready", "answered_at": None}, expected=(200, 204))
         unanswered = self.api("GET", "/quiz/sessions/" + sid, user)
-        self.no_key(unanswered)
+        self.no_key(unanswered, forbidden=PRIVATE_TEXT)
+        self.no_key(self.api("GET", "/me/export", user), forbidden=PRIVATE_TEXT)
         require(any(q.get("user_answer") is None for q in unanswered.get("questions", [])), "unanswered fixture is missing")
 
     def run(self):
