@@ -116,7 +116,11 @@ struct RootView: View {
                 // inheriting the previous account's answer.
                 .onAppear { gate = .probing }
         case .signedIn:
-            signedInBody
+            if auth.needsAppleAgeConfirmation {
+                AppleAgeConfirmationView(auth: auth)
+            } else {
+                signedInBody
+            }
         }
     }
 

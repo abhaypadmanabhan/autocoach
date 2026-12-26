@@ -31,6 +31,8 @@ targets:
     platform: iOS
     sources:
       - AutoCoach
+      - path: AutoCoachTests/Fixtures/api-stage2
+        buildPhase: resources
     entitlements:
       path: AutoCoach/AutoCoach.entitlements
       properties:

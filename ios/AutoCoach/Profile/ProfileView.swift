@@ -91,7 +91,7 @@ struct ProfileView: View {
             CreditsSheet(api: api)
         }
         .navigationDestination(isPresented: $showSettings) {
-            SettingsView(auth: auth)
+            SettingsView(auth: auth, api: api)
         }
         .acxToast($toast)
     }

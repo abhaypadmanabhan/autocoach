@@ -199,8 +199,9 @@ final class DocumentDetailModel {
         do {
             let resp: SessionCreateResponse = try await api.post("/quiz/sessions/", body: body)
             return resp
-        } catch APIError.dailyQuota(let limit, _) {
+        } catch APIError.dailyQuota(let limit, let message) {
             quotaLimit = limit
+            toast = .info(message)
             LibraryDefaults.recordQuotaExhausted(limit: limit)
             return nil
         } catch {

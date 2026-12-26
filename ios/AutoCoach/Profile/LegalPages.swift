@@ -6,7 +6,7 @@ struct TermsView: View {
         LegalDocumentView(
             kicker: "Legal / terms",
             title: "Terms of Service",
-            lastUpdated: "June 11, 2026",
+            lastUpdated: "December 25, 2026",
             intro: "These terms govern your use of AutoCoach. By creating an account or using the service you agree to them. If you do not agree, do not use AutoCoach.",
             sections: TermsCopy.sections
         )
@@ -19,7 +19,7 @@ struct PrivacyView: View {
         LegalDocumentView(
             kicker: "Legal / privacy",
             title: "Privacy Policy",
-            lastUpdated: "June 11, 2026",
+            lastUpdated: "December 25, 2026",
             intro: "AutoCoach (“we”, “us”) is an AI-powered study tool that turns documents you upload into interactive quizzes. This policy explains what data we collect, how we use it, and the choices you have. By using AutoCoach you agree to this policy.",
             sections: PrivacyCopy.sections
         )
@@ -28,13 +28,13 @@ struct PrivacyView: View {
 
 // MARK: - Shared chrome
 
-private struct LegalSection: Identifiable {
+struct LegalSection: Sendable, Identifiable {
     let id: String
     let title: String
     let blocks: [LegalBlock]
 }
 
-private enum LegalBlock {
+enum LegalBlock: Sendable {
     case paragraph(String)
     case bullets([String])
 }
@@ -60,7 +60,7 @@ private struct LegalDocumentView: View {
                         .font(ACXFont.mono(13))
                         .foregroundStyle(ACXColor.muted)
                     Text(intro)
-                        .font(ACXFont.body(15))
+                        .font(.body)
                         .foregroundStyle(ACXColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
@@ -69,13 +69,13 @@ private struct LegalDocumentView: View {
 
                 ForEach(sections) { section in
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionLabel("\(section.id) / \(section.title.uppercased())")
+                        Text(section.title).font(.title3.weight(.semibold)).foregroundStyle(ACXColor.ink)
                         Hairline()
                         ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in
                             switch block {
                             case .paragraph(let text):
                                 Text(text)
-                                    .font(ACXFont.body(15))
+                                    .font(.body)
                                     .foregroundStyle(ACXColor.muted)
                                     .fixedSize(horizontal: false, vertical: true)
                             case .bullets(let items):
@@ -83,10 +83,10 @@ private struct LegalDocumentView: View {
                                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                                         HStack(alignment: .top, spacing: 8) {
                                             Text("–")
-                                                .font(ACXFont.body(15))
+                                                .font(.body)
                                                 .foregroundStyle(ACXColor.ink)
                                             Text(item)
-                                                .font(ACXFont.body(15))
+                                                .font(.body)
                                                 .foregroundStyle(ACXColor.muted)
                                                 .fixedSize(horizontal: false, vertical: true)
                                         }
@@ -139,7 +139,7 @@ private enum TermsCopy {
             .paragraph("We may suspend or terminate accounts that violate these terms.")
         ]),
         LegalSection(id: "05", title: "Account & termination", blocks: [
-            .paragraph("You are responsible for safeguarding your account credentials. You may stop using the service at any time and request account deletion by emailing \(contact). We may suspend or terminate accounts for breach of these terms or to protect the service.")
+            .paragraph("You are responsible for safeguarding your account credentials. You may stop using the service at any time and export your data or delete your account in Settings. We may suspend or terminate accounts for breach of these terms or to protect the service.")
         ]),
         LegalSection(id: "06", title: "Disclaimers & liability", blocks: [
             .paragraph("THE SERVICE IS PROVIDED “AS IS” WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY LAW, OUR TOTAL LIABILITY FOR ANY CLAIM ARISING FROM THE SERVICE IS LIMITED TO THE GREATER OF $50 OR THE AMOUNT YOU PAID US IN THE 12 MONTHS BEFORE THE CLAIM. WE ARE NOT LIABLE FOR INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, OR FOR LOSS OF DATA.")
@@ -153,7 +153,7 @@ private enum TermsCopy {
     ]
 }
 
-private enum PrivacyCopy {
+enum PrivacyCopy {
     static let contact = "abhaypadmanabhan98@gmail.com"
 
     static let sections: [LegalSection] = [
@@ -162,7 +162,7 @@ private enum PrivacyCopy {
                 "Account data. Your email address, name, and password (stored as a hash) via our authentication provider, Supabase.",
                 "Uploaded documents. PDF and PPTX files you upload, the text extracted from them, AI-generated titles and concept lists, and vector embeddings derived from that text.",
                 "Study activity. Quiz sessions, questions, your answers, correctness, mastery scores, XP, and daily usage counts.",
-                "Usage analytics. Product events (e.g. “document uploaded”, “quiz started”) collected via PostHog. We strip emails, tokens, and document content from analytics events before they are sent."
+                "Diagnostics. Error reports help us fix problems. The iPhone app does not send product analytics."
             ])
         ]),
         LegalSection(id: "02", title: "How we use your data", blocks: [
@@ -177,26 +177,27 @@ private enum PrivacyCopy {
             .paragraph("To provide the service, your data is processed by the following third parties acting on our behalf:"),
             .bullets([
                 "Supabase — authentication, database, and file storage.",
-                "Qdrant Cloud — stores vector embeddings of your document text for retrieval.",
-                "Moonshot AI (Kimi) and OpenAI — excerpts of your document text and your free-text quiz answers are sent to these LLM providers to generate questions, extract concepts, create embeddings, and grade answers. We do not permit providers to train on this data under their API terms.",
-                "PostHog — product analytics.",
+                "Qdrant Cloud — the search index of your document text.",
+                "OpenRouter — routes document text and answers to AI model hosts that keep nothing and may not train on it.",
+                "Langfuse — timings and costs of AI calls; no document or answer text from the live app.",
+                "Sentry — error reports.",
                 "Vercel and Railway — application hosting."
             ])
         ]),
         LegalSection(id: "04", title: "Retention & deletion", blocks: [
             .bullets([
                 "Deleting a document in the app removes the file, its extracted text chunks, and its vector embeddings.",
-                "Account and study data are kept while your account is active. To delete your account and all associated data, email \(contact) — we will complete deletion within 30 days."
+                "Account and study data are kept while your account is active. Delete account in Settings removes your rows, files, search index and sign-in record. If some files cannot be removed immediately, sign-in is turned off and removal keeps retrying."
             ])
         ]),
         LegalSection(id: "05", title: "Your rights", blocks: [
-            .paragraph("Depending on where you live (e.g. GDPR in the EU/UK, CCPA in California), you may have the right to access, correct, export, or delete your personal data, and to object to or restrict certain processing. To exercise any of these rights, email \(contact).")
+            .paragraph("Depending on where you live (e.g. GDPR in the EU/UK, CCPA in California), you may have the right to access, correct, export, or delete your personal data, and to object to or restrict certain processing. Export your data or delete your account in Settings. For other requests, email \(contact).")
         ]),
         LegalSection(id: "06", title: "Security", blocks: [
             .paragraph("Data is encrypted in transit (TLS) and at rest by our infrastructure providers. Access to your documents and study data is scoped to your account. No method of storage is 100% secure; we cannot guarantee absolute security.")
         ]),
         LegalSection(id: "07", title: "Children", blocks: [
-            .paragraph("AutoCoach is not directed at children under 13 (or the minimum age in your jurisdiction). Do not use the service if you are under that age.")
+            .paragraph("AutoCoach is for people aged 18 and older. You must confirm that you are 18 or older before using the service.")
         ]),
         LegalSection(id: "08", title: "Changes & contact", blocks: [
             .paragraph("We may update this policy and will revise the date above when we do. Material changes will be announced in the app. Questions: \(contact).")

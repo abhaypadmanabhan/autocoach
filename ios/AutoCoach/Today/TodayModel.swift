@@ -279,10 +279,11 @@ final class TodayModel {
     }
 
     private func report(_ error: APIError) {
-        if case .dailyQuota(let limit, _) = error {
+        if case .dailyQuota(let limit, let message) = error {
             // The one authoritative reading of the quota we ever get.
             credits.noteDailyQuotaReached(limit: limit)
             quotaBlocked = true
+            toast = .info(message)
             return
         }
         if case .reviewLimit(let message) = error {

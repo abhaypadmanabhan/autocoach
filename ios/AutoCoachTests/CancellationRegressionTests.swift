@@ -21,7 +21,7 @@ final class CancellationRegressionTests: XCTestCase {
                                       autoRefreshToken: false, emitLocalSessionAsInitialSession: true))
         )
         let api = APIClient(supabase: supabase, baseURL: URL(string: "https://upload-fixture.invalid")!)
-        let controller = DocumentUploadController(api: api, supabase: supabase)
+        let controller = DocumentUploadController(api: api, supabase: supabase, consent: TestNetwork.consent())
         controller.start(with: URL(fileURLWithPath: "/tmp/cancelled-upload.docx"))
         controller.resetToPicking()
         try await Task.sleep(for: .milliseconds(100))

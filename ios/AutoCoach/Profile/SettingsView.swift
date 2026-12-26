@@ -4,8 +4,16 @@ import UserNotifications
 /// Settings (PRD §5.12) — reminders, password reset, analytics, legal, sign out.
 struct SettingsView: View {
     let auth: AuthStore
+    @State private var account: AccountDataController
+    @State private var showDeletion = false
+    @State private var showExport = false
+    @State private var exportTask: Task<Void, Never>?
 
-    @Environment(\.openURL) private var openURL
+    init(auth: AuthStore, api: APIClient) {
+        self.auth = auth
+        _account = State(initialValue: AccountDataController(api: api, auth: auth))
+    }
+
     @ObservedObject private var redo = OnboardingRedo.shared
 
     @State private var studyTime: StudyTime = ProfileSettingsStore.studyTime
@@ -66,6 +74,16 @@ struct SettingsView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .acxToast($toast)
         .task { await refreshPermissionFlag() }
+        .sheet(isPresented: $showDeletion) { AccountDeletionView(account: account) }
+        .sheet(isPresented: $showExport, onDismiss: { account.clearExport() }) {
+            if let url = account.exportURL { AccountExportShareSheet(url: url) }
+        }
+        .onDisappear {
+            if !showExport {
+                exportTask?.cancel()
+                account.clearExport()
+            }
+        }
     }
 
     private var header: some View {
@@ -181,7 +199,7 @@ struct SettingsView: View {
                     Text("Product analytics")
                         .font(ACXFont.bodySemibold(15))
                         .foregroundStyle(ACXColor.ink)
-                    Text("Opt out stops local analytics flags. No PostHog ship on iOS yet.")
+                    Text("The iPhone app does not send product analytics. This preference stays on this device.")
                         .font(ACXFont.body(15))
                         .foregroundStyle(ACXColor.muted)
                 }
@@ -253,19 +271,22 @@ struct SettingsView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Sign out")
 
-            Button {
-                if let url = URL(string: "https://autocoach-rho.vercel.app/settings") {
-                    openURL(url)
+            Button(account.busy ? "Preparing export…" : "Export my data") {
+                exportTask = Task {
+                    await account.exportData()
+                    showExport = account.exportURL != nil
                 }
-            } label: {
-                Text("DELETE ACCOUNT ON WEB →")
-                    .font(ACXFont.body(15))
-                    .foregroundStyle(ACXColor.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: 44)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the web app to request account deletion")
+            .buttonStyle(GhostButtonStyle())
+            .disabled(account.busy)
+
+            Button("Delete account") { showDeletion = true }
+                .buttonStyle(GhostButtonStyle())
+                .disabled(account.busy)
+
+            if let message = account.errorMessage {
+                Text(message).font(.body).foregroundStyle(ACXColor.error)
+            }
         }
     }
 

@@ -58,6 +58,29 @@ actor APIClient {
         _ = try await validated(path: path, method: "DELETE", query: query, body: nil)
     }
 
+    /// JSON-body deletion for account removal. It is deliberately never retried:
+    /// a lost response cannot tell us whether removal was accepted.
+    func delete<Req: Encodable & Sendable, T: Decodable & Sendable>(
+        _ path: String, body: Req
+    ) async throws -> T {
+        try await send(path: path, method: "DELETE", query: [], body: JSONEncoder().encode(body), retryUnauthorized: false)
+    }
+
+    struct Download: Sendable {
+        let data: Data
+        let filename: String
+    }
+
+    func download(_ path: String) async throws -> Download {
+        let (data, response) = try await validated(path: path, method: "GET", query: [], body: nil)
+        let header = response.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let supplied = header.components(separatedBy: "filename=").dropFirst().first?
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        // Never let a server-supplied filename select a directory.
+        let filename = supplied.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "autocoach-export.json"
+        return Download(data: data, filename: filename.isEmpty ? "autocoach-export.json" : filename)
+    }
+
     // MARK: - Core
 
     /// One request, with a single 401 → refresh → retry cycle baked in.
@@ -65,9 +88,10 @@ actor APIClient {
         path: String,
         method: String,
         query: [URLQueryItem],
-        body: Data?
+        body: Data?,
+        retryUnauthorized: Bool = true
     ) async throws -> T {
-        let data = try await validated(path: path, method: method, query: query, body: body)
+        let (data, _) = try await validated(path: path, method: method, query: query, body: body, retryUnauthorized: retryUnauthorized)
         if data.isEmpty {
             throw APIError.decoding("Empty response body")
         }
@@ -85,8 +109,9 @@ actor APIClient {
         path: String,
         method: String,
         query: [URLQueryItem],
-        body: Data?
-    ) async throws -> Data {
+        body: Data?,
+        retryUnauthorized: Bool = true
+    ) async throws -> (Data, HTTPURLResponse) {
         var refreshed = false
         while true {
             let (data, response): (Data, URLResponse)
@@ -110,16 +135,16 @@ actor APIClient {
             }
 
             if http.statusCode == 401 {
-                if !refreshed {
+                if retryUnauthorized, !refreshed {
                     refreshed = true
                     // Defense in depth: the SDK refreshes automatically, but a
                     // backend 401 means our JWT was rejected — force one refresh
                     // and retry the *same* request once.
-                    try? await supabase.auth.refreshSession()
+                    _ = try? await supabase.auth.refreshSession()
                     continue
                 }
                 // Still 401 after refresh — give up and route to login.
-                try? await supabase.auth.signOut()
+                if retryUnauthorized { try? await supabase.auth.signOut() }
                 throw APIError.unauthorized
             }
 
@@ -127,7 +152,7 @@ actor APIClient {
                 throw APIErrorDecoder.decode(status: http.statusCode, body: data)
             }
 
-            return data
+            return (data, http)
         }
     }
 
