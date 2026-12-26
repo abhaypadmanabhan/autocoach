@@ -18,6 +18,7 @@ actor APIClient {
     private let baseURL: URL
     private let session: URLSession
     private let accountDeletionSession: URLSession
+    private let quizStartSession: URLSession
     private let auth: AuthStore?
 
     init(supabase: SupabaseClient, baseURL: URL, session: URLSession? = nil, auth: AuthStore? = nil) {
@@ -35,6 +36,11 @@ actor APIClient {
         deletionConfig.timeoutIntervalForRequest = 30
         deletionConfig.timeoutIntervalForResource = 30
         self.accountDeletionSession = session ?? URLSession(configuration: deletionConfig)
+        let quizStartConfig = URLSessionConfiguration.default
+        quizStartConfig.urlCache = nil
+        quizStartConfig.timeoutIntervalForRequest = 90
+        quizStartConfig.timeoutIntervalForResource = 90
+        self.quizStartSession = session ?? URLSession(configuration: quizStartConfig)
     }
 
     // MARK: - Typed helpers
@@ -204,7 +210,8 @@ actor APIClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         let isAccountDeletion = method == "DELETE" && path == "/me"
-        request.timeoutInterval = isAccountDeletion ? 30 : 15
+        let isQuizStart = method == "POST" && path == "/quiz/sessions/"
+        request.timeoutInterval = isAccountDeletion ? 30 : (isQuizStart ? 90 : 15)
         if body != nil {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
@@ -217,7 +224,8 @@ actor APIClient {
             userID = session.user.id.uuidString.lowercased()
         } else { userID = nil }
 
-        let (data, response) = try await (isAccountDeletion ? accountDeletionSession : session).data(for: request)
+        let networkSession = isAccountDeletion ? accountDeletionSession : (isQuizStart ? quizStartSession : session)
+        let (data, response) = try await networkSession.data(for: request)
         return (data, response, userID)
     }
 }

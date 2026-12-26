@@ -6,18 +6,19 @@ import XCTest
 @testable import AutoCoach
 
 /// A real loopback connection exercises URLSession's resource timeout and cache.
-private final class AccountLoopbackServer: Sendable {
+final class AccountLoopbackServer: Sendable {
     let listener: NWListener
-    init() throws {
+    init(slowRequest: String = "DELETE /me ") throws {
         listener = try NWListener(using: .tcp, on: .any)
         listener.newConnectionHandler = { connection in
             connection.start(queue: .global())
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
                 guard let data else { connection.cancel(); return }
                 let deleting = String(decoding: data, as: UTF8.self).hasPrefix("DELETE /me ")
+                let slow = String(decoding: data, as: UTF8.self).hasPrefix(slowRequest)
                 let body = deleting ? #"{"status":"deleted"}"# : #"{"private":"student answer"}"#
                 let reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: public, max-age=3600\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
-                DispatchQueue.global().asyncAfter(deadline: .now() + (deleting ? 22 : 0)) {
+                DispatchQueue.global().asyncAfter(deadline: .now() + (slow ? 22 : 0)) {
                     connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 }
             }
