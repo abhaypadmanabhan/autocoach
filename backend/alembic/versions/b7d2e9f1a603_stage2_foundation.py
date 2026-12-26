@@ -152,25 +152,28 @@ BEGIN
  PERFORM public.stage2_spend_expire();
  SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';
  INSERT INTO public.model_months(month,budget) VALUES(mon,cap) ON CONFLICT DO NOTHING;
+ -- Month rows are locked oldest first everywhere (expiry does the same), so a quiz start that closes
+ -- one of the account's reservations from last month cannot deadlock with another start.
+ PERFORM 1 FROM public.model_months WHERE month<mon AND month IN (SELECT o.month FROM public.spend_reservations o
+   WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open') ORDER BY month FOR UPDATE;
  SELECT * INTO m FROM public.model_months WHERE month=mon FOR UPDATE;
  -- A lowered budget stops new work without invalidating work already promised.
  UPDATE public.model_months SET budget=greatest(cap,reserved) WHERE month=mon;
  SELECT * INTO r FROM public.spend_reservations WHERE user_id=p_user AND feature=p_feature AND ref=p_ref AND status='open';
  IF FOUND THEN RETURN jsonb_build_object('allowed',r.status='open' AND r.expires_at>now(),'id',r.id,'reserved',r.reserved); END IF;
  IF p_feature='quiz' THEN
-   -- One account holds two open quiz reservations at most: the new one and its most recently used other.
-   -- Older idle ones are closed at what they spent; a resumed quiz reserves again. The month row is locked above.
-   -- A reservation with a call in flight (drawn>0) is counted but never closed under that call, and one
-   -- made in the last two minutes is still being started (parallel starts must each get their first question).
-   -- Whatever their age, no more than four others stay open: five holds an account at most.
+   -- A started quiz keeps its reserved money while it is one of the account's five most recently used
+   -- quiz reservations, whatever month they were made in. A further start closes the least recently used
+   -- beyond those, at what they spent, when they are idle (no call in flight) and older than two minutes
+   -- (a newer one is still being started); a resumed quiz reserves again. If five are still open the
+   -- new one is refused, so one account never holds more than five.
    FOR r IN SELECT * FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place
-       FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open' AND o.month=mon) ranked
-     WHERE place>1 AND drawn=0 AND (created_at<now()-interval '2 minutes' OR place>4) LOOP
+       FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open') ranked
+     WHERE place>4 AND drawn=0 AND created_at<now()-interval '2 minutes' ORDER BY month, id LOOP
      PERFORM public.stage2_spend_close(r.id);
    END LOOP;
-   -- Reservations with a call in flight cannot be closed, so they could pile up past five: refuse instead.
    IF (SELECT count(*) FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz'
-        AND o.status='open' AND o.month=mon) >= 5 THEN
+        AND o.status='open') >= 5 THEN
      RETURN jsonb_build_object('allowed',false);
    END IF;
    SELECT * INTO m FROM public.model_months WHERE month=mon;

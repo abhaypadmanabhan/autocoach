@@ -51,14 +51,19 @@ def test_twelve_paid_failures_are_counted_and_stop_after_five(world):
     assert query(world.url, "SELECT quizzes_used FROM public.user_daily_usage WHERE user_id=%s", (world.uid,)) == [(5,)]
 
 
-def test_older_idle_holds_are_trimmed_and_a_closed_quiz_reserves_again(world):
+def test_five_started_quizzes_keep_their_holds_and_a_closed_quiz_reserves_again(world):
     first = None
     for _ in range(5):
         response = world.start(10)
         assert response.status_code == 200
         first = first or response.json()["session_id"]
         query(world.url, "UPDATE public.spend_reservations SET created_at=now()-interval '3 minutes' WHERE user_id=%s", (world.uid,))
-    assert query(world.url, "SELECT count(*) FROM public.spend_reservations WHERE user_id=%s AND feature='quiz' AND status='open'", (world.uid,)) == [(2,)]
+    open_holds = "SELECT count(*) FROM public.spend_reservations WHERE user_id=%s AND feature='quiz' AND status='open'"
+    assert query(world.url, open_holds, (world.uid,)) == [(5,)]
+    # The foundation closes the least recently used idle hold when a sixth quiz starts.
+    held = query(world.url, "SELECT id::text FROM public.spend_reservations WHERE ref=%s AND status='open'", (first,))[0][0]
+    assert query(world.url, "SELECT public.stage2_spend_close(%s)", (held,)) == [(True,)]
+    assert query(world.url, open_holds, (world.uid,)) == [(4,)]
     q = next(q for q in world.rows("questions") if q["session_id"] == first)
     world.patch_question(q["id"], status="answered", user_answer="true", is_correct=True)
     world.transport.replies.extend([json.dumps({"questions": [QUESTION]}), '{"answer":"true"}'] * 2)
