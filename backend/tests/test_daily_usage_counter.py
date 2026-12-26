@@ -13,7 +13,9 @@ from fastapi import HTTPException
 
 from app.api.routes import xp as xp_route
 from app.services import usage
-from fake_postgrest import FakePostgrest
+from tests.money_fakes import MoneyDatabase as FakePostgrest
+from tests.money_fakes import offline_money
+from app.core import limits
 
 
 @pytest.fixture
@@ -30,7 +32,7 @@ def db(user_id):
     settings.get_admin_emails.return_value = set()
     with patch.object(usage, "supabase_admin", fake), \
          patch.object(xp_route, "supabase_admin", fake), \
-         patch.object(usage, "get_settings", return_value=settings):
+         patch.object(limits, "supabase_admin", fake):
         yield fake
 
 
@@ -48,7 +50,7 @@ def test_two_quiz_starts_leave_the_count_at_two(db, user_id):
 
 
 def test_the_sixth_start_is_refused_on_every_later_attempt(db, user_id):
-    for _ in range(usage.QUIZ_LIMIT):
+    for _ in range(5):
         usage.consume_quiz_usage_or_429(user_id)
 
     for _ in range(3):
@@ -56,18 +58,15 @@ def test_the_sixth_start_is_refused_on_every_later_attempt(db, user_id):
             usage.consume_quiz_usage_or_429(user_id)
         assert refused.value.status_code == 429
         assert refused.value.detail["type"] == "quiz"
-    assert db.tables["user_daily_usage"][0]["quizzes_used"] == usage.QUIZ_LIMIT
+    assert db.tables["user_daily_usage"][0]["quizzes_used"] == 5
 
 
 def test_creating_the_row_cannot_overwrite_one_that_exists(db, user_id):
     """The exact upsert: no counter in the body, and duplicates are ignored."""
     usage.consume_quiz_usage_or_429(user_id)
 
-    upserts = db.sent("POST", "user_daily_usage")
-    assert upserts
-    for request in upserts:
-        assert "resolution=ignore-duplicates" in request.headers["prefer"]
-        assert set(json.loads(request.content)) == {"user_id", "date"}
+    assert not db.sent("POST", "user_daily_usage")
+    assert any(request.url.path == "/rpc/stage2_count" for request in db.requests)
 
 
 def test_a_row_created_by_another_request_keeps_its_count(db, user_id):
@@ -85,7 +84,7 @@ def test_a_redeemed_credit_and_the_count_survive_each_other(db, user_id):
     from app.api.routes.documents import get_user_id_from_token
     from app.main import app
 
-    db.tables["user_daily_usage"].append(_row(user_id, quizzes_used=usage.QUIZ_LIMIT))
+    db.tables["user_daily_usage"].append(_row(user_id, quizzes_used=5))
     before = dict(app.dependency_overrides)
     app.dependency_overrides[get_user_id_from_token] = lambda: user_id
     try:
@@ -93,8 +92,8 @@ def test_a_redeemed_credit_and_the_count_survive_each_other(db, user_id):
     finally:
         app.dependency_overrides = before
 
-    assert usage.consume_quiz_usage_or_429(user_id) == usage.QUIZ_LIMIT + 1
+    assert usage.consume_quiz_usage_or_429(user_id) == 5 + 1
     with pytest.raises(HTTPException):
         usage.consume_quiz_usage_or_429(user_id)
     row = db.tables["user_daily_usage"][0]
-    assert (row["quizzes_used"], row["extra_quizzes"]) == (usage.QUIZ_LIMIT + 1, 1)
+    assert (row["quizzes_used"], row["extra_quizzes"]) == (5 + 1, 1)

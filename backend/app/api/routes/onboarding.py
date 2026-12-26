@@ -3,6 +3,9 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import ValidationError
+
+from app.core.rate_limit import enforce_write_rate_limit
 
 from app.api.routes.documents import get_user_id_from_token
 from app.core.supabase import supabase_admin
@@ -72,9 +75,9 @@ async def get_onboarding(
 
 
 @router.post("", response_model=OnboardingResponse)
-async def save_onboarding(
+def save_onboarding(
     payload: OnboardingCreate,
-    user_id: UUID = Depends(get_user_id_from_token),
+    user_id: UUID = Depends(enforce_write_rate_limit),
 ):
     """Save onboarding responses for the authenticated user (upsert)."""
     try:
@@ -126,6 +129,10 @@ async def save_onboarding(
             "experience_level": experience_level,
         }
 
+        # Validate the merged object too: two individually valid patches
+        # must not grow stored text beyond the same input boundary.
+        OnboardingCreate.model_validate({k: v for k, v in upsert_payload.items() if k != "user_id"})
+
         upsert_res = (
             supabase_admin.table("user_onboarding")
             .upsert(upsert_payload, on_conflict="user_id")
@@ -135,6 +142,8 @@ async def save_onboarding(
             raise HTTPException(
                 status_code=500, detail="Supabase returned None at save_onboarding"
             )
+    except ValidationError:
+        raise HTTPException(422, detail="The saved learning topics exceed the allowed size.")
     except HTTPException:
         raise
     except Exception:

@@ -229,3 +229,6 @@ def test_selector_falls_back_when_all_concepts_deprioritized():
         result = session_manager._select_next_concept(SESSION_ID, USER_ID, DOC_ID)
     assert result is not None
     assert result["id"] in {CORE_A, CORE_B}
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges

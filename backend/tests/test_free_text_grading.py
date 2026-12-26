@@ -412,3 +412,6 @@ def test_mcq_answer_result_leaves_extras_empty():
     assert result.score is None
     assert result.hint is None
     assert result.points_hit is None
+
+
+from tests.money_fakes import offline_money

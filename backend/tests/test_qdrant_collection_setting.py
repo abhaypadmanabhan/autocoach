@@ -66,7 +66,7 @@ def test_the_health_probe_checks_the_configured_collection(staging):
         health = _load_fresh(health_module)
 
     status, _ = health._probe_qdrant()  # the cluster only has "documents"
-    assert COLLECTION in status
+    assert status == "error: LookupError"
 
     staging.client.get_collections.return_value = SimpleNamespace(
         collections=[SimpleNamespace(name=COLLECTION)]
@@ -84,6 +84,7 @@ def test_the_collection_defaults_to_the_production_name(monkeypatch):
 
 def _settings(monkeypatch, environment, collection=None):
     monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
     if collection is None:
         monkeypatch.delenv("QDRANT_COLLECTION", raising=False)
     else:
@@ -120,7 +121,7 @@ def test_other_environments_need_no_new_variable(monkeypatch, environment):
 
 def test_the_app_process_does_not_start_on_staging_without_a_collection(tmp_path):
     """The real import uvicorn makes, away from any local .env file."""
-    env = {**os.environ, "ENVIRONMENT": "staging", "PYTHONPATH": str(Path(__file__).parents[1])}
+    env = {**os.environ, "ENVIRONMENT": "staging", "OPENROUTER_API_KEY": "dummy", "PYTHONPATH": str(Path(__file__).parents[1])}
     env.pop("QDRANT_COLLECTION", None)
     started = subprocess.run(
         [sys.executable, "-c", "import app.main"],

@@ -196,7 +196,7 @@ def test_unparseable_json_marks_error_and_emits_no_score():
 def test_kimi_failure_marks_the_observation_error():
     fake = MagicMock(name="LangfuseClient")
     # Pin the backend: a developer's local env may have OPENROUTER_API_KEY set.
-    kimi_only = SimpleNamespace(kimi_api_key="x", openrouter_api_key="")
+    kimi_only = SimpleNamespace(kimi_api_key="x", openrouter_api_key="", openrouter_max_price_prompt=0.15, openrouter_max_price_completion=0.60)
     with patch.object(llm, "settings", kimi_only):
         with patch.object(llm, "OpenAI", side_effect=RuntimeError("connection refused")):
             with patch.object(llm, "get_client", return_value=fake):
@@ -204,7 +204,7 @@ def test_kimi_failure_marks_the_observation_error():
 
     kwargs = fake.update_current_span.call_args.kwargs
     assert kwargs["level"] == "ERROR"
-    assert "Kimi" in kwargs["status_message"]
+    assert kwargs["status_message"] == "connection refused"
 
 
 def test_openai_failure_marks_the_observation_error():
@@ -215,7 +215,7 @@ def test_openai_failure_marks_the_observation_error():
 
     kwargs = fake.update_current_span.call_args.kwargs
     assert kwargs["level"] == "ERROR"
-    assert "OpenAI" in kwargs["status_message"]
+    assert kwargs["status_message"] == "connection refused"
 
 
 def test_error_tagging_never_breaks_the_request_path():

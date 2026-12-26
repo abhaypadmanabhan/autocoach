@@ -40,6 +40,21 @@ settings = get_settings()
 # Compute allowed origins BEFORE app creation
 cors_origins = settings.get_cors_origins()
 
+def _private_error_event(event, _hint):
+    """Error reports contain stack locations, never request data or locals."""
+    event.pop("request", None)
+    event.pop("user", None)
+    event.pop("breadcrumbs", None)
+    event.pop("extra", None)
+    event.pop("logentry", None)
+    event.pop("message", None)
+    for exception in event.get("exception", {}).get("values", []):
+        exception["value"] = exception.get("type", "Error")
+        for frame in exception.get("stacktrace", {}).get("frames", []):
+            frame.pop("vars", None)
+    return event
+
+
 # Sentry initialization
 sentry_enabled = False
 if settings.sentry_dsn:
@@ -48,6 +63,10 @@ if settings.sentry_dsn:
         sentry_sdk.init(
             dsn=settings.sentry_dsn,
             environment=settings.environment,
+            send_default_pii=False,
+            max_request_body_size="never",
+            include_local_variables=False,
+            before_send=_private_error_event,
         )
         sentry_enabled = True
     except Exception as e:
@@ -108,7 +127,7 @@ app.add_middleware(
     allow_credentials=settings.cors_allow_credentials,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
-    expose_headers=["Content-Length"],
+    expose_headers=["Content-Length", "Content-Disposition"],
     max_age=600,  # Cache preflight for 10 minutes
 )
 
