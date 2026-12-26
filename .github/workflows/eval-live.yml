@@ -1,18 +1,17 @@
 # Live Ragas eval — scheduled + manual. Paid LLM/Qdrant/embedding calls; not a PR gate.
+# The database must be staging or a dedicated eval project, never production.
+# Apply the stage 2 migration before this job reads it.
+# Langfuse text capture and score upload are off; no Langfuse keys are supplied.
 #
 # Required repository secrets (job skips with a notice when any are missing):
 #   QDRANT_URL
 #   QDRANT_API_KEY
 #   KIMI_API_KEY
 #   OPENAI_API_KEY
+#   OPENROUTER_API_KEY
 #   SUPABASE_URL
 #   SUPABASE_SECRET_KEY
 #   SUPABASE_PUBLISHABLE_KEY
-#
-# Optional Langfuse score upload (run continues when absent):
-#   LANGFUSE_PUBLIC_KEY
-#   LANGFUSE_SECRET_KEY
-#   LANGFUSE_HOST
 #
 # Metric gate: disabled by default. Flip on via workflow_dispatch input
 # `enforce_metric_bars` (see job env). Pass bars when enabled:
@@ -56,6 +55,7 @@ jobs:
           [[ -z "${{ secrets.QDRANT_API_KEY }}" ]] && missing+=("QDRANT_API_KEY")
           [[ -z "${{ secrets.KIMI_API_KEY }}" ]] && missing+=("KIMI_API_KEY")
           [[ -z "${{ secrets.OPENAI_API_KEY }}" ]] && missing+=("OPENAI_API_KEY")
+          [[ -z "${{ secrets.OPENROUTER_API_KEY }}" ]] && missing+=("OPENROUTER_API_KEY")
           [[ -z "${{ secrets.SUPABASE_URL }}" ]] && missing+=("SUPABASE_URL")
           [[ -z "${{ secrets.SUPABASE_SECRET_KEY }}" ]] && missing+=("SUPABASE_SECRET_KEY")
           [[ -z "${{ secrets.SUPABASE_PUBLISHABLE_KEY }}" ]] && missing+=("SUPABASE_PUBLISHABLE_KEY")
@@ -100,22 +100,17 @@ jobs:
           QDRANT_API_KEY: ${{ secrets.QDRANT_API_KEY }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-          ENVIRONMENT: production
+          # Operator eval: keep the independent judge and its direct embedding
+          # client; app retrieval uses owner-bound, reserved OpenRouter embeddings.
+          # Synthetic answers exercise the current app primary, not a judge swap.
+          ENVIRONMENT: development
+          LANGFUSE_TRACING_ENABLED: "false"
         run: |
-          LANGFUSE_ARGS=""
-          if [[ -n "${{ secrets.LANGFUSE_PUBLIC_KEY }}" && -n "${{ secrets.LANGFUSE_SECRET_KEY }}" && -n "${{ secrets.LANGFUSE_HOST }}" ]]; then
-            export LANGFUSE_PUBLIC_KEY="${{ secrets.LANGFUSE_PUBLIC_KEY }}"
-            export LANGFUSE_SECRET_KEY="${{ secrets.LANGFUSE_SECRET_KEY }}"
-            export LANGFUSE_HOST="${{ secrets.LANGFUSE_HOST }}"
-            echo "Langfuse secrets present — score upload enabled."
-          else
-            LANGFUSE_ARGS="--no-langfuse"
-            echo "Langfuse secrets absent — skipping score upload (--no-langfuse)."
-          fi
-          .venv-evals/bin/python -m evals.run_ragas --doc all ${LANGFUSE_ARGS}
+          .venv-evals/bin/python -m evals.run_ragas --doc all --no-langfuse
 
       - name: Enforce metric bars (optional gate)
         if: env.ENFORCE_METRIC_BARS == 'true'

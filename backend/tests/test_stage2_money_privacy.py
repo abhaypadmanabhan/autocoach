@@ -103,3 +103,11 @@ def test_fallback_private_http_body(transport):
     assert len(transport.calls) == 2
     assert transport.calls[-1][1]["model"] == "openai/gpt-4o-mini"
     assert_private(transport)
+
+
+def test_grading_fallback_private_http_body(transport):
+    transport.replies.extend([None, json.dumps({"score": 2, "rubric": ["light energy"], "points_hit": ["light energy"], "feedback": "Correct"})])
+    assert answer_evaluator.evaluate_free_text("light energy", FACT, "What is stored?", document_id="doc")["is_correct"]
+    assert len(transport.calls) == 2
+    assert transport.calls[-1][1]["model"] == "openai/gpt-4o-mini"
+    assert_private(transport)
