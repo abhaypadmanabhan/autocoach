@@ -247,6 +247,14 @@ class Stack:
                     self.objects[(bucket, key)] = body
                     return 200, {}, {}
                 return denied
+            if method == "PUT":
+                expected_type = "application/pdf" if bucket == "documents" else "image/png"
+                if headers.get("Content-Type") != expected_type:
+                    return 400, {"message": "This file type is not allowed."}, {}
+                if self.broken == "storage-write" and bucket == "documents":
+                    self.objects[(bucket, key)] = body
+                    return 200, {}, {}
+                return denied
             if method == "GET" and bucket == "avatars":
                 return 200, {}, {}
             if method == "DELETE" and (admin or own_avatar):
@@ -458,6 +466,12 @@ class GatesTests(unittest.TestCase):
 
     def test_gate7_detects_ungraded_keys(self):
         self.assert_gate(7, True)
+
+    def test_gate1_cross_folder_write_probe_uses_a_valid_document_type(self):
+        with Stack(broken="storage-write") as stack:
+            code, output = self.run_gate(stack, "--only", "1")
+            self.assertEqual(code, 1, output)
+            self.assertIn("PUT request returned HTTP 200", output)
 
     def test_gate1_detects_a_key_in_the_unfinished_export(self):
         with Stack(broken="export-key") as stack:

@@ -396,8 +396,10 @@ class Gates:
                     body={"prefix": b["id"], "limit": 100, "offset": 0}, expected=None)
                 require(status in DENIED or (status == 200 and listed == []), "cross-account storage list answered")
             # Updating an existing object tests permission without a duplicate-name refusal.
+            payload = png if bucket == "avatars" else (ROOT / "scripts/fixtures/stage-smoke.pdf").read_bytes()
+            content_type = "image/png" if bucket == "avatars" else "application/pdf"
             self.http("PUT", self.supabase, "/storage/v1/object/" + bucket + "/" + quote(bpath), user=a,
-                      raw=png, headers={"Content-Type": "image/png"}, expected=(400, *DENIED))
+                      raw=payload, headers={"Content-Type": content_type}, expected=(400, *DENIED))
             status, deleted, _ = self.http("DELETE", self.supabase, "/storage/v1/object/" + bucket, user=a,
                                           body={"prefixes": [bpath]}, expected=None)
             require(status in (400, *DENIED) or (status == 200 and deleted == []), "cross-account object deletion answered")
