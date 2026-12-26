@@ -1,4 +1,4 @@
-"""Explicit review gate: run 17 broken migrations in owned disposable copies.
+"""Explicit review gate: run 21 broken migrations in owned disposable copies.
 
 Run from backend: venv/bin/python tests/test_stage2_mutations.py
 Each mutant must fail its named behavior test, not collection or database setup.
@@ -13,9 +13,22 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = Path("backend/alembic/versions/b7d2e9f1a603_stage2_foundation.py")
-OUT = ROOT / "backend/venv/stage2-mutants-fix1"
+OUT = ROOT / "backend/venv/stage2-mutants-deletion"
 MODULE = "tests/test_stage2_regressions.py"
+DELETION_GUARD = " IF EXISTS(SELECT 1 FROM public.account_deletions WHERE user_id=p_user) THEN\n   RETURN jsonb_build_object('allowed',false,'error','account_deleted');\n END IF;\n"
 MUTATIONS = {
+    "count-ignores-account-deletion": (
+        DELETION_GUARD + " IF p_amount <= 0 OR p_day", " IF p_amount <= 0 OR p_day",
+        "test_count_refuses_deleted_account_without_changes"),
+    "reserve-ignores-account-deletion": (
+        DELETION_GUARD + " IF p_amount <= 0 OR p_ttl", " IF p_amount <= 0 OR p_ttl",
+        "test_reserve_refuses_deleted_account_without_changes"),
+    "authorize-ignores-account-deletion": (
+        DELETION_GUARD + " -- Serialize budget snapshots", " -- Serialize budget snapshots",
+        "test_authorize_refuses_deleted_account_without_changes"),
+    "sweep-ignores-renewed-expiry": (
+        " OR (p_expired_only AND r.expires_at>now())", "",
+        "test_sweep_does_not_close_a_reservation_renewed_by_draw"),
     "no-advisory-lock-authorize": (
         " PERFORM pg_advisory_xact_lock(20261225,2);\n v_plan", " v_plan",
         "test_ten_users_share_one_upload_slot"),

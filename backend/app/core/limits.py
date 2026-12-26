@@ -24,10 +24,12 @@ def _rpc(name: str, params: dict) -> object:
         data = supabase_admin.rpc(name, params).execute().data
         if data is None:
             raise ValueError("empty limit response")
-        return data
     except Exception as error:
         logger.error("Limit database call %s failed (%s)", name, type(error).__name__)
         raise _unavailable() from None
+    if isinstance(data, dict) and data.get("error") == "account_deleted":
+        raise HTTPException(401, detail="This account has been deleted.")
+    return data
 
 
 def _day() -> str:
@@ -38,7 +40,7 @@ def plan_of(user_id: str | UUID) -> str:
     row = _rpc("stage2_identity", {"p_user": str(user_id)})
     if not isinstance(row, dict) or row.get("plan") not in {"free", "pro"}:
         raise _unavailable()
-    if str(row.get("email") or "").strip().lower() in get_settings().get_admin_emails():
+    if row.get("email_confirmed") is True and str(row.get("email") or "").strip().lower() in get_settings().get_admin_emails():
         return "admin"
     return row["plan"]
 

@@ -155,12 +155,12 @@ def empty_database(*, storage=True):
                 if time.monotonic() >= deadline:
                     raise RuntimeError("disposable Postgres did not become ready within 90 seconds") from None
                 time.sleep(0.25)
-        # The image owns auth/roles, while Storage API migrations normally own
-        # its tables. Use an explicit DB-only fixture so storage is never silently
-        # skipped in local migration proofs.
-        if storage:
-            fixture_url = url.replace("postgres:db-check-local@", "supabase_admin:db-check-local@", 1)
-            with psycopg2.connect(fixture_url) as connection, connection.cursor() as cursor:
+        # Auth and Storage service migrations normally extend the image's base
+        # catalog. Explicit DB-only fixtures keep those assumptions reviewable.
+        fixture_url = url.replace("postgres:db-check-local@", "supabase_admin:db-check-local@", 1)
+        with psycopg2.connect(fixture_url) as connection, connection.cursor() as cursor:
+            cursor.execute((SCHEMA / "local_auth.sql").read_text())
+            if storage:
                 cursor.execute("GRANT ALL ON SCHEMA storage TO postgres; SET LOCAL ROLE postgres")
                 cursor.execute((SCHEMA / "local_storage.sql").read_text())
         yield url

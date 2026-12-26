@@ -340,10 +340,167 @@ def test_plan_identity_uses_auth_email_and_forget_removes_draws(clean):
     uid = user(clean)
     query(clean, "UPDATE auth.users SET email='real@example.test' WHERE id=%s", (uid,))
     query(clean, "INSERT INTO public.users(id,email,plan_type) VALUES (%s,'forged@example.test','Pro')", (uid,))
-    assert rpc(clean, "stage2_identity", uid) == {"plan": "pro", "email": "real@example.test"}
+    assert rpc(clean, "stage2_identity", uid) == {"plan": "pro", "email": "real@example.test", "email_confirmed": False}
     grant = reserve(clean, uid)
     rpc(clean, "stage2_spend_draw", grant["id"], "0.01")
-    assert rpc(clean, "stage2_spend_forget", uid) == 1
+    assert rpc(clean, "stage2_spend_forget", uid) == 0
     assert query(clean, "SELECT count(*) FROM public.spend_reservations WHERE user_id=%s", (uid,)) == [(0,)]
     assert query(clean, "SELECT count(*) FROM public.spend_draws") == [(0,)]
     assert query(clean, "SELECT spent=0.01 AND reserved=0.01 FROM public.model_months") == [(True,)]
+
+
+@pytest.mark.parametrize("has_grant", [False, True])
+def test_auth_admin_can_delete_user_with_document(clean, has_grant):
+    uid = user(clean)
+    path = "legacy/document.pdf"
+    if has_grant:
+        grant = authorize(clean, uid)
+        path = grant["file_path"]
+    did = document(clean, uid, path)
+    if has_grant:
+        rpc(clean, "stage2_upload_complete", uid, grant["id"], path, did)
+    assert query(clean, "SELECT has_table_privilege('supabase_auth_admin','public.upload_grants','UPDATE')") == [(False,)]
+    admin_url = clean.replace("postgres:db-check-local@", "supabase_admin:db-check-local@", 1)
+    query(admin_url, "DELETE FROM auth.users WHERE id=%s", (uid,), role="supabase_auth_admin")
+    assert query(clean, "SELECT count(*) FROM auth.users WHERE id=%s", (uid,)) == [(0,)]
+    assert query(clean, "SELECT count(*) FROM public.documents WHERE user_id=%s", (uid,)) == [(0,)]
+    assert query(clean, "SELECT count(*) FROM public.upload_grants WHERE user_id=%s", (uid,)) == [(0,)]
+    assert query(clean, "SELECT has_function_privilege('authenticated','public.stage2_upload_document_deleted()','EXECUTE')") == [(False,)]
+
+
+def wait_for_lock(url, application, future):
+    deadline = time.monotonic() + 10
+    while not query(url, "SELECT 1 FROM pg_stat_activity WHERE application_name=%s AND wait_event_type='Lock'", (application,)):
+        if future.done():
+            raise AssertionError(f"operation finished before its lock checkpoint: {future.result()}")
+        if time.monotonic() > deadline:
+            raise AssertionError("operation did not reach its lock checkpoint")
+        time.sleep(0.005)
+
+
+def test_forget_preserves_reservation_committed_during_cleanup(clean):
+    uid = user(clean)
+    first = reserve(clean, uid, ref="old", amount="0.05")
+    starter = psycopg2.connect(clean)
+    forgetter = psycopg2.connect(clean, application_name="stage2-forget-race")
+    def forget():
+        with forgetter, forgetter.cursor() as cur:
+            cur.execute("SELECT public.stage2_spend_forget(%s)", (uid,))
+            return cur.fetchone()[0]
+    try:
+        with starter.cursor() as cur:
+            cur.execute("SELECT public.stage2_spend_reserve(%s,'quiz','new',0.05,7200)", (uid,))
+            new = cur.fetchone()[0]
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(forget)
+            try:
+                wait_for_lock(clean, "stage2-forget-race", future)
+                starter.commit()
+                assert future.result(timeout=10) == 1
+            finally:
+                starter.rollback()
+        assert query(clean, "SELECT id::text,status FROM public.spend_reservations WHERE user_id=%s", (uid,)) == [(new["id"], "open")]
+        assert query(clean, "SELECT reserved=0.05 AND spent=0 FROM public.model_months") == [(True,)]
+        assert rpc(clean, "stage2_spend_forget", uid) == 0
+        assert rpc(clean, "stage2_spend_forget", uid) == 0
+        assert query(clean, "SELECT count(*) FROM public.spend_reservations WHERE user_id=%s", (uid,)) == [(0,)]
+        assert query(clean, "SELECT reserved=0 AND spent=0 FROM public.model_months") == [(True,)]
+    finally:
+        starter.close()
+        forgetter.close()
+
+
+def test_draw_keeps_a_longer_existing_expiry(clean):
+    item = reserve(clean, user(clean), ttl=86400)
+    expiry = query(clean, "SELECT expires_at FROM public.spend_reservations WHERE id=%s", (item["id"],))[0][0]
+    assert rpc(clean, "stage2_spend_draw", item["id"], "0.01")["allowed"]
+    assert query(clean, "SELECT expires_at>=%s FROM public.spend_reservations WHERE id=%s", (expiry, item["id"])) == [(True,)]
+
+
+def test_sweep_does_not_close_a_reservation_renewed_by_draw(clean):
+    item = reserve(clean, user(clean))
+    drawer, blocker = psycopg2.connect(clean), psycopg2.connect(clean)
+    sweeper = psycopg2.connect(clean, application_name="stage2-renew-sweep")
+    def sweep():
+        with sweeper, sweeper.cursor() as cur:
+            cur.execute("SELECT public.stage2_spend_expire()")
+            return cur.fetchone()[0]
+    try:
+        # Drawer starts before expiry. A later sweep sees expiry and waits on
+        # the month; the still-valid older draw transaction renews in between.
+        with drawer.cursor() as cur:
+            cur.execute("SELECT now()")
+            draw_time = cur.fetchone()[0]
+        query(clean, "UPDATE public.spend_reservations SET expires_at=clock_timestamp() WHERE id=%s", (item["id"],))
+        assert query(clean, "SELECT expires_at>%s AND expires_at<clock_timestamp() FROM public.spend_reservations WHERE id=%s", (draw_time, item["id"])) == [(True,)]
+        with blocker.cursor() as cur:
+            cur.execute("SELECT month FROM public.model_months FOR UPDATE")
+        with ThreadPoolExecutor(1) as pool:
+            future = pool.submit(sweep)
+            try:
+                wait_for_lock(clean, "stage2-renew-sweep", future)
+                with drawer.cursor() as cur:
+                    cur.execute("SELECT public.stage2_spend_draw(%s,0.01)", (item["id"],))
+                    assert cur.fetchone()[0]["allowed"]
+                drawer.commit()
+                blocker.commit()
+                assert future.result(timeout=10) == 0
+            finally:
+                blocker.rollback()
+                drawer.rollback()
+        assert query(clean, "SELECT status,spent=0 AND drawn=0.01 AND expires_at>now() FROM public.spend_reservations WHERE id=%s", (item["id"],)) == [("open", True)]
+    finally:
+        drawer.close()
+        blocker.close()
+        sweeper.close()
+
+
+def test_identity_reports_email_confirmation(clean):
+    uid = user(clean)
+    query(clean, "UPDATE auth.users SET email='owner@example.test' WHERE id=%s", (uid,))
+    assert rpc(clean, "stage2_identity", uid)["email_confirmed"] is False
+    query(clean, "UPDATE auth.users SET email_confirmed_at=now() WHERE id=%s", (uid,))
+    assert rpc(clean, "stage2_identity", uid)["email_confirmed"] is True
+
+
+def deletion_snapshot(url):
+    tables = ("account_deletions", "user_daily_usage", "usage_counters", "model_months", "spend_reservations", "spend_draws", "upload_consents", "upload_grants", "documents")
+    return {name: query(url, f"SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) FROM public.{name} t")[0][0] for name in tables}
+
+
+def mark_account_deleted(url, uid, completed):
+    query(url, "INSERT INTO public.account_deletions(user_id,completed_at) VALUES (%s,CASE WHEN %s THEN now() ELSE NULL END)", (uid, completed))
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_count_refuses_deleted_account_without_changes(clean, completed):
+    uid = user(clean)
+    query(clean, "INSERT INTO public.user_daily_usage(user_id,date,quizzes_used) VALUES (%s,current_date,2)", (uid,))
+    mark_account_deleted(clean, uid, completed)
+    before = deletion_snapshot(clean)
+    for key in ("quiz", "review", "upload", "search"):
+        result = rpc(clean, "stage2_count", uid, key, 1, date.today().isoformat(), "admin")
+        assert result == {"allowed": False, "error": "account_deleted"}
+        assert deletion_snapshot(clean) == before
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_reserve_refuses_deleted_account_without_changes(clean, completed):
+    other = reserve(clean, user(clean), ref="expired", amount="1")
+    rpc(clean, "stage2_spend_draw", other["id"], "0.01")
+    query(clean, "UPDATE public.spend_reservations SET expires_at=now()-interval '1 day' WHERE id=%s", (other["id"],))
+    uid = user(clean)
+    mark_account_deleted(clean, uid, completed)
+    before = deletion_snapshot(clean)
+    assert reserve(clean, uid, amount="0.05") == {"allowed": False, "error": "account_deleted"}
+    # Even unrelated expiry reconciliation must not run for a deleted caller.
+    assert deletion_snapshot(clean) == before
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_authorize_refuses_deleted_account_without_changes(clean, completed):
+    uid = user(clean)
+    mark_account_deleted(clean, uid, completed)
+    before = deletion_snapshot(clean)
+    assert authorize(clean, uid, consent=True) == {"allowed": False, "error": "account_deleted"}
+    assert deletion_snapshot(clean) == before
