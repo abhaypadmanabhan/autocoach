@@ -122,11 +122,8 @@ class SqlRpc:
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=query(self.url, statement, tuple(params.values()))[0][0]))
 
     def table(self, name):
-        if name in {"quiz_sessions", "questions"}:
+        if name in {"quiz_sessions", "questions", "spend_reservations", "spend_draws"}:
             return SqlTable(self.url, name)
-        if name == "spend_reservations":
-            self.tables.tables[name] = [dict(zip(("id", "user_id", "feature", "ref", "reserved", "status"), row))
-                for row in query(self.url, "SELECT id::text,user_id::text,feature,ref,reserved::text,status FROM public.spend_reservations")]
         return self.tables.table(name)
 
 
@@ -351,4 +348,4 @@ def test_neutral_failure_is_written_once_in_postgres(world, monkeypatch):
     session_manager._fail_eval_closed(session, world.uid, question, {})
     finalize.assert_called_once()
     stored = world.rows("questions")[0]
-    assert stored["is_correct"] is None and stored["eval_result"]["failed"] is True
+    assert stored["is_correct"] is False and stored["eval_result"]["failed"] is True

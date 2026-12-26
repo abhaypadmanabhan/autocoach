@@ -152,6 +152,7 @@ class AnswerResult(BaseModel):
     score_so_far: int
     total_answered: int
     feedback: str | None = None
+    ungraded: bool = False
     xp_awarded: int = 0
     mastery_delta: float = 0.0
     score: int | None = None
@@ -205,6 +206,7 @@ class SessionQuestionDetail(BaseModel):
     is_correct: bool | None = None
     correct_answer: str | None = None
     explanation: str | None = None
+    ungraded: bool = False
 
 
 class SessionStatus(BaseModel):

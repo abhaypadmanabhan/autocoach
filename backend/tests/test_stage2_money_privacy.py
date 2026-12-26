@@ -54,9 +54,9 @@ def transport(monkeypatch):
 
 def assert_private(transport):
     assert transport.calls
-    for _, body in transport.calls:
-        assert body["provider"] == {"zdr": True, "data_collection": "deny",
-            "max_price": {"prompt": 0.15, "completion": 0.60}}
+    for path, body in transport.calls:
+        price = {"prompt": 0.02} if path.endswith("embeddings") else {"prompt": 0.15, "completion": 0.60}
+        assert body["provider"] == {"zdr": True, "data_collection": "deny", "max_price": price}
 
 
 def test_generation_private_http_body(transport):
