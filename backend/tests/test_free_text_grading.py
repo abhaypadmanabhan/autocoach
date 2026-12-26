@@ -122,7 +122,7 @@ def test_passages_reach_the_prompt_inside_their_tag():
     _, kimi, retrieve = _run(_grade(2), document_id=DOC_ID, chunks=chunks)
 
     retrieve.assert_called_once_with(
-        query=f"{QUESTION}\n{REFERENCE}", document_id=DOC_ID, top_k=4
+        query=f"{QUESTION}\n{REFERENCE}", document_id=DOC_ID, user_id=None, top_k=4
     )
     block = _between(_prompt(kimi), "<source_passages>", "</source_passages>")
     assert "In autumn, trees stop making chlorophyll." in block
@@ -412,3 +412,6 @@ def test_mcq_answer_result_leaves_extras_empty():
     assert result.score is None
     assert result.hint is None
     assert result.points_hit is None
+
+
+from tests.money_fakes import offline_money

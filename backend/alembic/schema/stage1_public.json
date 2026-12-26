@@ -1,0 +1,1935 @@
+{
+ "_meta": {
+  "captured": "2026-12-24",
+  "project": "autocoach (production)",
+  "server_version": "17.12",
+  "alembic_version": "a1c7f4d2e8b9",
+  "query": "introspect_public.sql",
+  "md5_jsonb_text": "040ae513deab6fec77f720c322c09eb3"
+ },
+ "schema": {
+  "enums": [
+   {
+    "name": "question_status_enum",
+    "labels": [
+     "generating",
+     "ready",
+     "answered",
+     "failed"
+    ]
+   },
+   {
+    "name": "question_type_enum",
+    "labels": [
+     "text_free",
+     "text_mcq",
+     "text_tf",
+     "rendered"
+    ]
+   }
+  ],
+  "views": [],
+  "grants": [
+   {
+    "table": "alembic_version",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "alembic_version",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "alembic_version",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "chunks",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "chunks",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "chunks",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "concepts",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "concepts",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "concepts",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "documents",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "documents",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "documents",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "questions",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "questions",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "questions",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "quiz_sessions",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "quiz_sessions",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "quiz_sessions",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_concept_mastery",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_concept_mastery",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_concept_mastery",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_daily_usage",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_daily_usage",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_daily_usage",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_onboarding",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_onboarding",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "user_onboarding",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "users",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "users",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "users",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   }
+  ],
+  "tables": [
+   {
+    "rls": true,
+    "table": "alembic_version",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "chunks",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "concepts",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "documents",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "questions",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "quiz_sessions",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "user_concept_mastery",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "user_daily_usage",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "user_onboarding",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "users",
+    "rls_forced": false
+   }
+  ],
+  "columns": [
+   {
+    "type": "character varying(32)",
+    "table": "alembic_version",
+    "column": "version_num",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "chunks",
+    "column": "chunk_index",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "chunks",
+    "column": "content",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "chunks",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "chunks",
+    "column": "document_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "chunks",
+    "column": "embedding_id",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "chunks",
+    "column": "id",
+    "default": "gen_random_uuid()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "jsonb",
+    "table": "chunks",
+    "column": "metadata",
+    "default": "'{}'::jsonb",
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "uuid[]",
+    "table": "concepts",
+    "column": "chunk_ids",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "concepts",
+    "column": "concept_description",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "concepts",
+    "column": "concept_name",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "concepts",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "concepts",
+    "column": "document_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "concepts",
+    "column": "id",
+    "default": "gen_random_uuid()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "concepts",
+    "column": "importance",
+    "default": "'core'::text",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric(3,2)",
+    "table": "concepts",
+    "column": "importance_score",
+    "default": "0.80",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "concepts",
+    "column": "parent_concept_id",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "documents",
+    "column": "ai_title",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "documents",
+    "column": "chunk_count",
+    "default": "0",
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "documents",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "documents",
+    "column": "error_message",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "documents",
+    "column": "file_path",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "documents",
+    "column": "file_size",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "documents",
+    "column": "file_type",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "documents",
+    "column": "filename",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "documents",
+    "column": "id",
+    "default": "gen_random_uuid()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "documents",
+    "column": "page_count",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "numeric(5,2)",
+    "table": "documents",
+    "column": "progress_core",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "documents",
+    "column": "status",
+    "default": "'pending'::text",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "documents",
+    "column": "updated_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "documents",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "questions",
+    "column": "answered_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "uuid[]",
+    "table": "questions",
+    "column": "concept_ids",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "questions",
+    "column": "correct_answer",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "questions",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "jsonb",
+    "table": "questions",
+    "column": "eval_result",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "questions",
+    "column": "explanation",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "smallint",
+    "table": "questions",
+    "column": "generation_attempts",
+    "default": "'0'::smallint",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "questions",
+    "column": "id",
+    "default": "gen_random_uuid()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "questions",
+    "column": "input_method",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "boolean",
+    "table": "questions",
+    "column": "is_correct",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "jsonb",
+    "table": "questions",
+    "column": "options",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "jsonb",
+    "table": "questions",
+    "column": "question_embedding",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "questions",
+    "column": "question_number",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "questions",
+    "column": "question_text",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "question_type_enum",
+    "table": "questions",
+    "column": "question_type",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "questions",
+    "column": "ready_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "questions",
+    "column": "render_kind",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "jsonb",
+    "table": "questions",
+    "column": "render_payload",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "questions",
+    "column": "session_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "jsonb",
+    "table": "questions",
+    "column": "source_chunks",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "question_status_enum",
+    "table": "questions",
+    "column": "status",
+    "default": "'ready'::question_status_enum",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "questions",
+    "column": "user_answer",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "quiz_sessions",
+    "column": "answered_questions",
+    "default": "0",
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "quiz_sessions",
+    "column": "completed_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "quiz_sessions",
+    "column": "correct_answers",
+    "default": "0",
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "quiz_sessions",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "quiz_sessions",
+    "column": "difficulty",
+    "default": "'medium'::text",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "quiz_sessions",
+    "column": "document_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "quiz_sessions",
+    "column": "id",
+    "default": "gen_random_uuid()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "quiz_sessions",
+    "column": "session_type",
+    "default": "'standard'::text",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "quiz_sessions",
+    "column": "started_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "quiz_sessions",
+    "column": "status",
+    "default": "'active'::text",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "quiz_sessions",
+    "column": "total_questions",
+    "default": "0",
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "quiz_sessions",
+    "column": "updated_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "quiz_sessions",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "user_concept_mastery",
+    "column": "concept_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "user_concept_mastery",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "user_concept_mastery",
+    "column": "id",
+    "default": "gen_random_uuid()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "user_concept_mastery",
+    "column": "last_tested_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "user_concept_mastery",
+    "column": "mastered_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "numeric(5,2)",
+    "table": "user_concept_mastery",
+    "column": "mastery_score",
+    "default": "'0'::numeric",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "user_concept_mastery",
+    "column": "times_correct",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "user_concept_mastery",
+    "column": "times_tested",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "user_concept_mastery",
+    "column": "updated_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "user_concept_mastery",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "date",
+    "table": "user_daily_usage",
+    "column": "date",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "user_daily_usage",
+    "column": "extra_quizzes",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "user_daily_usage",
+    "column": "quizzes_used",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "user_daily_usage",
+    "column": "sprints_used",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "user_daily_usage",
+    "column": "updated_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "user_daily_usage",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "user_onboarding",
+    "column": "completed_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "user_onboarding",
+    "column": "experience_level",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "user_onboarding",
+    "column": "goal",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "jsonb",
+    "table": "user_onboarding",
+    "column": "learning_topics",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "user_onboarding",
+    "column": "study_frequency",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "user_onboarding",
+    "column": "updated_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "user_onboarding",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "users",
+    "column": "avatar_url",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "users",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "users",
+    "column": "email",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "users",
+    "column": "full_name",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "users",
+    "column": "id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "users",
+    "column": "plan_type",
+    "default": "'free'::text",
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "users",
+    "column": "total_xp",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "users",
+    "column": "updated_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   }
+  ],
+  "indexes": [
+   {
+    "def": "CREATE UNIQUE INDEX alembic_version_pkc ON public.alembic_version USING btree (version_num)",
+    "name": "alembic_version_pkc",
+    "table": "alembic_version"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX chunks_pkey ON public.chunks USING btree (id)",
+    "name": "chunks_pkey",
+    "table": "chunks"
+   },
+   {
+    "def": "CREATE INDEX idx_chunks_document_id ON public.chunks USING btree (document_id)",
+    "name": "idx_chunks_document_id",
+    "table": "chunks"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX concepts_pkey ON public.concepts USING btree (id)",
+    "name": "concepts_pkey",
+    "table": "concepts"
+   },
+   {
+    "def": "CREATE INDEX ix_concepts_document_id ON public.concepts USING btree (document_id)",
+    "name": "ix_concepts_document_id",
+    "table": "concepts"
+   },
+   {
+    "def": "CREATE INDEX ix_concepts_parent_concept_id ON public.concepts USING btree (parent_concept_id)",
+    "name": "ix_concepts_parent_concept_id",
+    "table": "concepts"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX documents_pkey ON public.documents USING btree (id)",
+    "name": "documents_pkey",
+    "table": "documents"
+   },
+   {
+    "def": "CREATE INDEX idx_documents_status ON public.documents USING btree (status)",
+    "name": "idx_documents_status",
+    "table": "documents"
+   },
+   {
+    "def": "CREATE INDEX idx_documents_user_id ON public.documents USING btree (user_id)",
+    "name": "idx_documents_user_id",
+    "table": "documents"
+   },
+   {
+    "def": "CREATE INDEX idx_questions_session_id ON public.questions USING btree (session_id)",
+    "name": "idx_questions_session_id",
+    "table": "questions"
+   },
+   {
+    "def": "CREATE INDEX idx_questions_session_status_qnum ON public.questions USING btree (session_id, status, question_number)",
+    "name": "idx_questions_session_status_qnum",
+    "table": "questions"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX questions_pkey ON public.questions USING btree (id)",
+    "name": "questions_pkey",
+    "table": "questions"
+   },
+   {
+    "def": "CREATE INDEX idx_quiz_sessions_document_id ON public.quiz_sessions USING btree (document_id)",
+    "name": "idx_quiz_sessions_document_id",
+    "table": "quiz_sessions"
+   },
+   {
+    "def": "CREATE INDEX idx_quiz_sessions_user_id ON public.quiz_sessions USING btree (user_id)",
+    "name": "idx_quiz_sessions_user_id",
+    "table": "quiz_sessions"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX quiz_sessions_pkey ON public.quiz_sessions USING btree (id)",
+    "name": "quiz_sessions_pkey",
+    "table": "quiz_sessions"
+   },
+   {
+    "def": "CREATE INDEX ix_user_concept_mastery_concept_id ON public.user_concept_mastery USING btree (concept_id)",
+    "name": "ix_user_concept_mastery_concept_id",
+    "table": "user_concept_mastery"
+   },
+   {
+    "def": "CREATE INDEX ix_user_concept_mastery_user_id ON public.user_concept_mastery USING btree (user_id)",
+    "name": "ix_user_concept_mastery_user_id",
+    "table": "user_concept_mastery"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX user_concept_mastery_pkey ON public.user_concept_mastery USING btree (id)",
+    "name": "user_concept_mastery_pkey",
+    "table": "user_concept_mastery"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX user_daily_usage_pkey ON public.user_daily_usage USING btree (user_id, date)",
+    "name": "user_daily_usage_pkey",
+    "table": "user_daily_usage"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX user_daily_usage_user_id_date_key ON public.user_daily_usage USING btree (user_id, date)",
+    "name": "user_daily_usage_user_id_date_key",
+    "table": "user_daily_usage"
+   },
+   {
+    "def": "CREATE INDEX idx_user_onboarding_user_id ON public.user_onboarding USING btree (user_id)",
+    "name": "idx_user_onboarding_user_id",
+    "table": "user_onboarding"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX user_onboarding_pkey ON public.user_onboarding USING btree (user_id)",
+    "name": "user_onboarding_pkey",
+    "table": "user_onboarding"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX user_onboarding_user_id_key ON public.user_onboarding USING btree (user_id)",
+    "name": "user_onboarding_user_id_key",
+    "table": "user_onboarding"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)",
+    "name": "users_pkey",
+    "table": "users"
+   }
+  ],
+  "policies": [
+   {
+    "cmd": "ALL",
+    "name": "no_access",
+    "roles": [
+     "public"
+    ],
+    "table": "alembic_version",
+    "using": "false",
+    "permissive": "RESTRICTIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "INSERT",
+    "name": "Users can insert chunks for own documents",
+    "roles": [
+     "public"
+    ],
+    "table": "chunks",
+    "using": null,
+    "permissive": "PERMISSIVE",
+    "with_check": "(EXISTS ( SELECT 1\n   FROM documents\n  WHERE ((documents.id = chunks.document_id) AND (documents.user_id = auth.uid()))))"
+   },
+   {
+    "cmd": "SELECT",
+    "name": "Users can view chunks of own documents",
+    "roles": [
+     "public"
+    ],
+    "table": "chunks",
+    "using": "(EXISTS ( SELECT 1\n   FROM documents\n  WHERE ((documents.id = chunks.document_id) AND (documents.user_id = auth.uid()))))",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "SELECT",
+    "name": "concepts_select_authenticated",
+    "roles": [
+     "public"
+    ],
+    "table": "concepts",
+    "using": "(auth.role() = 'authenticated'::text)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "DELETE",
+    "name": "Users can delete own documents",
+    "roles": [
+     "public"
+    ],
+    "table": "documents",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "INSERT",
+    "name": "Users can insert own documents",
+    "roles": [
+     "public"
+    ],
+    "table": "documents",
+    "using": null,
+    "permissive": "PERMISSIVE",
+    "with_check": "(auth.uid() = user_id)"
+   },
+   {
+    "cmd": "UPDATE",
+    "name": "Users can update own documents",
+    "roles": [
+     "public"
+    ],
+    "table": "documents",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "SELECT",
+    "name": "Users can view own documents",
+    "roles": [
+     "public"
+    ],
+    "table": "documents",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "INSERT",
+    "name": "Users can insert questions in own sessions",
+    "roles": [
+     "public"
+    ],
+    "table": "questions",
+    "using": null,
+    "permissive": "PERMISSIVE",
+    "with_check": "(EXISTS ( SELECT 1\n   FROM quiz_sessions\n  WHERE ((quiz_sessions.id = questions.session_id) AND (quiz_sessions.user_id = auth.uid()))))"
+   },
+   {
+    "cmd": "UPDATE",
+    "name": "Users can update questions in own sessions",
+    "roles": [
+     "public"
+    ],
+    "table": "questions",
+    "using": "(EXISTS ( SELECT 1\n   FROM quiz_sessions\n  WHERE ((quiz_sessions.id = questions.session_id) AND (quiz_sessions.user_id = auth.uid()))))",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "SELECT",
+    "name": "Users can view questions from own sessions",
+    "roles": [
+     "public"
+    ],
+    "table": "questions",
+    "using": "(EXISTS ( SELECT 1\n   FROM quiz_sessions\n  WHERE ((quiz_sessions.id = questions.session_id) AND (quiz_sessions.user_id = auth.uid()))))",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "INSERT",
+    "name": "Users can insert own quiz sessions",
+    "roles": [
+     "public"
+    ],
+    "table": "quiz_sessions",
+    "using": null,
+    "permissive": "PERMISSIVE",
+    "with_check": "(auth.uid() = user_id)"
+   },
+   {
+    "cmd": "UPDATE",
+    "name": "Users can update own quiz sessions",
+    "roles": [
+     "public"
+    ],
+    "table": "quiz_sessions",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "SELECT",
+    "name": "Users can view own quiz sessions",
+    "roles": [
+     "public"
+    ],
+    "table": "quiz_sessions",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "ALL",
+    "name": "mastery_all_own",
+    "roles": [
+     "public"
+    ],
+    "table": "user_concept_mastery",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "SELECT",
+    "name": "mastery_select_own",
+    "roles": [
+     "public"
+    ],
+    "table": "user_concept_mastery",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "ALL",
+    "name": "usage_all_own",
+    "roles": [
+     "public"
+    ],
+    "table": "user_daily_usage",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "SELECT",
+    "name": "usage_select_own",
+    "roles": [
+     "public"
+    ],
+    "table": "user_daily_usage",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "ALL",
+    "name": "Users can manage own onboarding",
+    "roles": [
+     "public"
+    ],
+    "table": "user_onboarding",
+    "using": "(auth.uid() = user_id)",
+    "permissive": "PERMISSIVE",
+    "with_check": "(auth.uid() = user_id)"
+   },
+   {
+    "cmd": "SELECT",
+    "name": "users_select_own",
+    "roles": [
+     "public"
+    ],
+    "table": "users",
+    "using": "(auth.uid() = id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   },
+   {
+    "cmd": "UPDATE",
+    "name": "users_update_own",
+    "roles": [
+     "public"
+    ],
+    "table": "users",
+    "using": "(auth.uid() = id)",
+    "permissive": "PERMISSIVE",
+    "with_check": null
+   }
+  ],
+  "triggers": [
+   {
+    "def": "CREATE TRIGGER documents_updated_at BEFORE UPDATE ON public.documents FOR EACH ROW EXECUTE FUNCTION update_updated_at()",
+    "name": "documents_updated_at",
+    "table": "documents",
+    "schema": "public"
+   },
+   {
+    "def": "CREATE TRIGGER trg_user_onboarding_updated_at BEFORE UPDATE ON public.user_onboarding FOR EACH ROW EXECUTE FUNCTION set_updated_at()",
+    "name": "trg_user_onboarding_updated_at",
+    "table": "user_onboarding",
+    "schema": "public"
+   }
+  ],
+  "functions": [
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.set_updated_at()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'public'\nAS $function$\nbegin\n  new.updated_at = now();\n  return new;\nend;\n$function$\n",
+    "args": "",
+    "name": "set_updated_at"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.update_updated_at()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'public'\nAS $function$\nBEGIN\n    NEW.updated_at = NOW();\n    RETURN NEW;\nEND;\n$function$\n",
+    "args": "",
+    "name": "update_updated_at"
+   }
+  ],
+  "sequences": [],
+  "constraints": [
+   {
+    "def": "PRIMARY KEY (version_num)",
+    "name": "alembic_version_pkc",
+    "type": "p",
+    "table": "alembic_version"
+   },
+   {
+    "def": "FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE",
+    "name": "chunks_document_id_fkey",
+    "type": "f",
+    "table": "chunks"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "chunks_pkey",
+    "type": "p",
+    "table": "chunks"
+   },
+   {
+    "def": "FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE",
+    "name": "concepts_document_id_fkey",
+    "type": "f",
+    "table": "concepts"
+   },
+   {
+    "def": "FOREIGN KEY (parent_concept_id) REFERENCES concepts(id)",
+    "name": "concepts_parent_concept_id_fkey",
+    "type": "f",
+    "table": "concepts"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "concepts_pkey",
+    "type": "p",
+    "table": "concepts"
+   },
+   {
+    "def": "CHECK ((file_type = ANY (ARRAY['pdf'::text, 'pptx'::text])))",
+    "name": "documents_file_type_check",
+    "type": "c",
+    "table": "documents"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "documents_pkey",
+    "type": "p",
+    "table": "documents"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['pending'::text, 'processing'::text, 'ready'::text, 'failed'::text])))",
+    "name": "documents_status_check",
+    "type": "c",
+    "table": "documents"
+   },
+   {
+    "def": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "name": "documents_user_id_fkey",
+    "type": "f",
+    "table": "documents"
+   },
+   {
+    "def": "CHECK ((input_method = ANY (ARRAY['typed'::text, 'click'::text, 'voice'::text])))",
+    "name": "questions_input_method_check",
+    "type": "c",
+    "table": "questions"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "questions_pkey",
+    "type": "p",
+    "table": "questions"
+   },
+   {
+    "def": "FOREIGN KEY (session_id) REFERENCES quiz_sessions(id) ON DELETE CASCADE",
+    "name": "questions_session_id_fkey",
+    "type": "f",
+    "table": "questions"
+   },
+   {
+    "def": "CHECK ((difficulty = ANY (ARRAY['easy'::text, 'medium'::text, 'hard'::text])))",
+    "name": "quiz_sessions_difficulty_check",
+    "type": "c",
+    "table": "quiz_sessions"
+   },
+   {
+    "def": "FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE",
+    "name": "quiz_sessions_document_id_fkey",
+    "type": "f",
+    "table": "quiz_sessions"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "quiz_sessions_pkey",
+    "type": "p",
+    "table": "quiz_sessions"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['active'::text, 'completed'::text, 'abandoned'::text])))",
+    "name": "quiz_sessions_status_check",
+    "type": "c",
+    "table": "quiz_sessions"
+   },
+   {
+    "def": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "name": "quiz_sessions_user_id_fkey",
+    "type": "f",
+    "table": "quiz_sessions"
+   },
+   {
+    "def": "FOREIGN KEY (concept_id) REFERENCES concepts(id) ON DELETE CASCADE",
+    "name": "user_concept_mastery_concept_id_fkey",
+    "type": "f",
+    "table": "user_concept_mastery"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "user_concept_mastery_pkey",
+    "type": "p",
+    "table": "user_concept_mastery"
+   },
+   {
+    "def": "PRIMARY KEY (user_id, date)",
+    "name": "user_daily_usage_pkey",
+    "type": "p",
+    "table": "user_daily_usage"
+   },
+   {
+    "def": "UNIQUE (user_id, date)",
+    "name": "user_daily_usage_user_id_date_key",
+    "type": "u",
+    "table": "user_daily_usage"
+   },
+   {
+    "def": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "name": "user_daily_usage_user_id_fkey",
+    "type": "f",
+    "table": "user_daily_usage"
+   },
+   {
+    "def": "PRIMARY KEY (user_id)",
+    "name": "user_onboarding_pkey",
+    "type": "p",
+    "table": "user_onboarding"
+   },
+   {
+    "def": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "name": "user_onboarding_user_id_fkey",
+    "type": "f",
+    "table": "user_onboarding"
+   },
+   {
+    "def": "UNIQUE (user_id)",
+    "name": "user_onboarding_user_id_key",
+    "type": "u",
+    "table": "user_onboarding"
+   },
+   {
+    "def": "FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "name": "users_id_fkey",
+    "type": "f",
+    "table": "users"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "users_pkey",
+    "type": "p",
+    "table": "users"
+   }
+  ],
+  "extensions_used": []
+ }
+}

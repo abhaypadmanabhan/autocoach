@@ -1,0 +1,11 @@
+{
+  "status": 429,
+  "body": {
+    "detail": {
+      "error": "daily_limit_reached",
+      "type": "search",
+      "limit": 50,
+      "message": "You've reached today's search limit of 50. It resets at midnight UTC."
+    }
+  }
+}

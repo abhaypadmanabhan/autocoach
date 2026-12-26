@@ -57,8 +57,9 @@ export interface SessionQuestionDetail {
   question_text: string;
   user_answer: string | null;
   is_correct: boolean | null;
-  correct_answer: string;
-  explanation?: string | null;
+  // Both are null until the question is graded (is_correct is not null).
+  correct_answer: string | null;
+  explanation: string | null;
 }
 
 export interface QuizSession {

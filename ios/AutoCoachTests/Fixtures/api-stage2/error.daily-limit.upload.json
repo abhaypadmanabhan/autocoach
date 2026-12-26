@@ -1,0 +1,11 @@
+{
+  "status": 429,
+  "body": {
+    "detail": {
+      "error": "daily_limit_reached",
+      "type": "upload",
+      "limit": 5,
+      "message": "You've reached today's upload limit of 5. It resets at midnight UTC."
+    }
+  }
+}

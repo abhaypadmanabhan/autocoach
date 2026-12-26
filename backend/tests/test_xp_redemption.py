@@ -90,7 +90,7 @@ def test_redeem_xp_success(mocker):
     )
     
     # 3. Update daily usage (add credit)
-    mock_sb.table("user_daily_usage").update().eq().eq().execute.return_value = MagicMock(
+    mock_sb.table("user_daily_usage").update().eq().eq().eq().execute.return_value = MagicMock(
         data=[{"extra_quizzes": 1}]
     )
     
@@ -122,7 +122,7 @@ def test_redeem_xp_refund_on_failure(mocker):
     )
 
     # 3. Update daily usage - Failure
-    mock_sb.table("user_daily_usage").update().eq().eq().execute.side_effect = Exception("DB Error")
+    mock_sb.table("user_daily_usage").update().eq().eq().eq().execute.side_effect = Exception("DB Error")
 
     # Reset the update mock so setup .update() calls above don't inflate the count.
     mock_sb.table("users").update.reset_mock()
@@ -169,3 +169,49 @@ def test_redeem_xp_cas_mismatch_returns_409(mocker):
     grant_credit.assert_not_called()
     # And no update on user_daily_usage was attempted.
     mock_sb.table("user_daily_usage").update.assert_not_called()
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges
+
+
+def test_credit_compare_and_swap_rereads_once_then_succeeds(monkeypatch):
+    from app.services import usage
+    from tests.money_fakes import MoneyDatabase
+    uid = str(uuid4())
+    db = MoneyDatabase(users=[{"id": uid, "total_xp": 150}], user_daily_usage=[{
+        "user_id": uid, "date": usage._get_today_str(), "quizzes_used": 0, "extra_quizzes": 0}])
+    misses = []
+    def race(request):
+        if request.method == "PATCH" and request.url.path == "/user_daily_usage" and not misses:
+            misses.append(True)
+            db.tables["user_daily_usage"][0]["extra_quizzes"] = 1
+    db.before = race
+    monkeypatch.setattr(xp_route, "supabase_admin", db)
+    monkeypatch.setattr(usage, "supabase_admin", db)
+    assert xp_route.redeem_xp(uid).success
+    assert db.tables["users"][0]["total_xp"] == 50
+    assert db.tables["user_daily_usage"][0]["extra_quizzes"] == 2
+    writes = db.sent("PATCH", "user_daily_usage")
+    assert len(writes) == 2
+    assert [r.url.params["extra_quizzes"] for r in writes] == ["eq.0", "eq.1"]
+
+
+def test_credit_compare_and_swap_two_misses_refunds_xp(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    from app.services import usage
+    from tests.money_fakes import MoneyDatabase
+    uid = str(uuid4())
+    db = MoneyDatabase(users=[{"id": uid, "total_xp": 150}], user_daily_usage=[{
+        "user_id": uid, "date": usage._get_today_str(), "quizzes_used": 0, "extra_quizzes": 0}])
+    def race(request):
+        if request.method == "PATCH" and request.url.path == "/user_daily_usage":
+            db.tables["user_daily_usage"][0]["extra_quizzes"] += 1
+    db.before = race
+    monkeypatch.setattr(xp_route, "supabase_admin", db)
+    monkeypatch.setattr(usage, "supabase_admin", db)
+    with pytest.raises(HTTPException) as refused:
+        xp_route.redeem_xp(uid)
+    assert refused.value.status_code == 500
+    assert db.tables["users"][0]["total_xp"] == 150
+    assert len(db.sent("PATCH", "user_daily_usage")) == 2

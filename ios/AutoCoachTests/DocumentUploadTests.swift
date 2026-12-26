@@ -12,6 +12,7 @@ final class UploadURLProtocol: URLProtocol, @unchecked Sendable {
         var status = 200
         var body = Data("{}".utf8)
         var delay: TimeInterval = 0
+        var headers: [String: String] = [:]
     }
 
     struct State {
@@ -47,7 +48,7 @@ final class UploadURLProtocol: URLProtocol, @unchecked Sendable {
         DispatchQueue.global().asyncAfter(deadline: .now() + reply.delay) { [self] in
             guard !stopped.withLock({ $0 }) else { return }
             let response = HTTPURLResponse(url: request.url!, statusCode: reply.status,
-                                           httpVersion: nil, headerFields: nil)!
+                                           httpVersion: nil, headerFields: reply.headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: reply.body)
             client?.urlProtocolDidFinishLoading(self)
@@ -58,61 +59,81 @@ final class UploadURLProtocol: URLProtocol, @unchecked Sendable {
 }
 
 /// A synthetic SDK session in memory only. Never signs in or reads Keychain.
-struct UploadSessionStorage: AuthLocalStorage {
-    let data: Data
-    func store(key: String, value: Data) throws {}
-    func retrieve(key: String) throws -> Data? { data }
-    func remove(key: String) throws {}
+final class UploadSessionStorage: AuthLocalStorage, Sendable {
+    private let value: OSAllocatedUnfairLock<[String: Data]>
+    init(data: Data) { value = OSAllocatedUnfairLock(initialState: ["fixture-session": data]) }
+    func store(key: String, value: Data) throws { self.value.withLock { $0[key] = value } }
+    func retrieve(key: String) throws -> Data? { value.withLock { $0[key] } }
+    func remove(key: String) throws { value.withLock { _ = $0.removeValue(forKey: key) } }
 }
 
+
 @MainActor
-final class DocumentUploadTests: XCTestCase {
-    nonisolated static let userID = "11111111-1111-1111-1111-111111111111"
-    nonisolated static let documentID = "22222222-2222-2222-2222-222222222222"
+enum TestNetwork {
+    static let userID = "11111111-1111-1111-1111-111111111111"
+    static let documentID = "22222222-2222-2222-2222-222222222222"
 
-    private var files: [URL] = []
-    private var controllers: [DocumentUploadController] = []
-
-    override func setUp() async throws {
-        UploadURLProtocol.state.withLock { $0 = .init() }
-    }
-
-    override func tearDown() async throws {
-        controllers.forEach { $0.cancelInFlight() }
-        files.forEach { try? FileManager.default.removeItem(at: $0.deletingLastPathComponent()) }
-    }
-
-    func makeController(
-        timing: DocumentUploadController.Timing = .init(pollInterval: .milliseconds(10),
-                                                       processingTimeout: .seconds(2),
-                                                       retryDelay: .milliseconds(10), registerRetryLimit: 2)
-    ) throws -> DocumentUploadController {
+    static func clients(metadata: [String: AnyJSON] = [:], apple: Bool = false) throws -> (SupabaseClient, APIClient, URLSessionConfiguration) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [UploadURLProtocol.self]
-        let user = User(id: UUID(uuidString: Self.userID)!, appMetadata: [:],
-                        userMetadata: [:], aud: "authenticated", createdAt: Date(), updatedAt: Date())
+        let user = User(id: UUID(uuidString: userID)!, appMetadata: apple ? ["provider": .string("apple")] : [:],
+                        userMetadata: metadata, aud: "authenticated", createdAt: Date(), updatedAt: Date())
         let session = Session(accessToken: "fixture-access", tokenType: "bearer", expiresIn: 3600,
                               expiresAt: Date().timeIntervalSince1970 + 3600,
                               refreshToken: "fixture-refresh", user: user)
         let supabase = SupabaseClient(
-            supabaseURL: URL(string: "https://storage.autocoach.test")!,
-            supabaseKey: "fixture-publishable",
-            options: .init(auth: .init(storage: UploadSessionStorage(data: try JSONEncoder().encode(session)),
+            supabaseURL: URL(string: "https://storage.autocoach.test")!, supabaseKey: "fixture-publishable",
+            options: .init(auth: .init(storage: UploadSessionStorage(data: try JSONEncoder().encode(session)), storageKey: "fixture-session",
                                       autoRefreshToken: false, emitLocalSessionAsInitialSession: true),
                            global: .init(session: URLSession(configuration: configuration)))
         )
         let api = APIClient(supabase: supabase, baseURL: URL(string: "https://backend.autocoach.test")!,
                             session: URLSession(configuration: configuration))
-        let controller = DocumentUploadController(
-            api: api, supabase: supabase,
-            uploader: .init(baseURL: URL(string: "https://storage.autocoach.test")!,
-                            apiKey: "fixture-publishable", configuration: configuration), timing: timing
-        )
+        return (supabase, api, configuration)
+    }
+
+    nonisolated static func document(status: String, filename: String = "Study notes.pdf") -> Data {
+        try! JSONEncoder().encode(Document(id: "22222222-2222-2222-2222-222222222222", filename: filename, file_type: "pdf",
+                                          file_size: 16, status: status, ai_title: nil, session_id: nil,
+                                          concept_count: nil, created_at: "2026-12-07T00:00:00Z"))
+    }
+
+    static func consent(accepted: Bool = true) -> UploadConsent {
+        let defaults = UserDefaults(suiteName: "stage2-test-\(UUID())")!
+        let consent = UploadConsent(defaults: defaults)
+        if accepted { consent.agree(for: TestNetwork.userID) }
+        return consent
+    }
+
+    static func wait(until condition: @escaping @MainActor () -> Bool, seconds: Double = 4) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition(), "State did not reach the expectation before the deadline")
+    }
+}
+
+@MainActor
+final class DocumentUploadTests: XCTestCase {
+    private var files: [URL] = []
+    private var controllers: [DocumentUploadController] = []
+
+    override func setUp() async throws { UploadURLProtocol.state.withLock { $0 = .init() } }
+    override func tearDown() async throws {
+        controllers.forEach { $0.cancelInFlight() }
+        files.forEach { try? FileManager.default.removeItem(at: $0.deletingLastPathComponent()) }
+    }
+
+    private func controller(consent: UploadConsent? = nil, timing: DocumentUploadController.Timing = .init(
+        pollInterval: .milliseconds(10), processingTimeout: .seconds(2), retryDelay: .milliseconds(10)
+    )) throws -> DocumentUploadController {
+        let (supabase, api, configuration) = try TestNetwork.clients()
+        let controller = DocumentUploadController(api: api, supabase: supabase, consent: consent ?? TestNetwork.consent(),
+                                                  uploader: .init(configuration: configuration), timing: timing)
         controllers.append(controller)
         return controller
     }
 
-    func file(_ name: String = "Study notes.pdf", data: Data = Data("%PDF-1.4 fixture".utf8)) throws -> URL {
+    private func file(_ name: String = "Study notes.pdf", data: Data = Data("%PDF-1.4 fixture".utf8)) throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent(name)
@@ -121,42 +142,266 @@ final class DocumentUploadTests: XCTestCase {
         return url
     }
 
-    func wait(until condition: @escaping @MainActor () -> Bool, seconds: Double = 4) async throws {
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        while !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertTrue(condition(), "Upload did not reach the expected state before the test deadline")
-    }
-
-    nonisolated static func document(status: String, filename: String = "Study notes.pdf") -> Data {
-        try! JSONEncoder().encode(Document(id: documentID, filename: filename, file_type: "pdf",
-                                          file_size: 16, status: status, ai_title: nil, session_id: nil,
-                                          concept_count: nil, created_at: "2026-12-07T00:00:00Z"))
-    }
-
-    func testResetDoesNotPublishCancelledUploadFailure() async throws {
+    private func respond(status: String = "ready", delay: TimeInterval = 0) throws {
+        let grant = try Stage2ContractTests.fixture("upload-url.response")
         UploadURLProtocol.state.withLock { state in
-            state.respond = { _ in .init(delay: 0.5) }
+            state.respond = { request in
+                switch request.url!.path {
+                case "/documents/upload-url": return .init(body: grant)
+                case "/documents/register": return .init(body: TestNetwork.document(status: "pending"))
+                case "/documents/22222222-2222-2222-2222-222222222222":
+                    return .init(body: TestNetwork.document(status: status), delay: delay)
+                default: return .init()
+                }
+            }
         }
-        let controller = try makeController()
-        controller.start(with: try file())
-        try await wait {
-            controller.phase == .uploading && UploadURLProtocol.state.withLock { !$0.requests.isEmpty }
-        }
-        controller.resetToPicking()
-        // Wait past the fixture's upload reply, so a late completion would try
-        // to register if cancellation or the current-run guard regressed.
-        try await Task.sleep(for: .milliseconds(600))
-        XCTAssertEqual(controller.phase, .picking)
-        XCTAssertNil(controller.failure)
-        XCTAssertNil(controller.pickedFilename)
-        XCTAssertFalse(UploadURLProtocol.state.withLock {
-            $0.requests.contains { $0.url!.path == "/documents/register" }
-        })
     }
 
-    func testEveryFailureMessageMatchesItsRecoveryAction() {
+    func testSignedUploadOrderHeadersAndRegistration() async throws {
+        try respond()
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .ready || model.phase == .failed }
+        XCTAssertEqual(model.phase, .ready, "\(String(describing: model.failure))")
+        let requests = UploadURLProtocol.state.withLock { $0.requests }
+        guard requests.count == 4 else { return XCTFail("Expected grant, PUT, register and poll; got \(requests)") }
+        XCTAssertEqual(requests.map { $0.httpMethod }, ["POST", "PUT", "POST", "GET"])
+        XCTAssertEqual(requests[0].url?.path, "/documents/upload-url")
+        let ask = try JSONDecoder().decode(UploadURLRequest.self, from: XCTUnwrap(requests[0].httpBody))
+        XCTAssertEqual(ask.filename, "Study notes.pdf")
+        XCTAssertEqual(ask.file_type, "pdf")
+        XCTAssertEqual(ask.file_size, Data("%PDF-1.4 fixture".utf8).count)
+        XCTAssertTrue(ask.consent)
+        let grant = try JSONDecoder().decode(UploadGrant.self, from: Stage2ContractTests.fixture("upload-url.response"))
+        XCTAssertEqual(requests[1].url, grant.signed_url)
+        for (header, value) in grant.headers { XCTAssertEqual(requests[1].value(forHTTPHeaderField: header), value) }
+        XCTAssertNil(requests[1].value(forHTTPHeaderField: "Authorization"), "Do not leak the app's bearer to a signed host")
+        XCTAssertNil(requests[1].value(forHTTPHeaderField: "apikey"))
+        XCTAssertEqual(requests[2].url?.path, "/documents/register")
+        let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: XCTUnwrap(requests[2].httpBody))
+        XCTAssertEqual(body.upload_id, grant.upload_id)
+        XCTAssertEqual(body.file_path, grant.file_path)
+        XCTAssertEqual(body.filename, ask.filename)
+        XCTAssertEqual(body.file_size, ask.file_size)
+        XCTAssertFalse(requests.contains { $0.url!.path.hasPrefix("/storage/v1/object/documents/") })
+    }
+
+    func testFailedPUTNeverRegistersOrResends() async throws {
+        let grant = try Stage2ContractTests.fixture("upload-url.response")
+        UploadURLProtocol.state.withLock { state in
+            state.respond = { $0.url!.path == "/documents/upload-url" ? .init(body: grant) : .init(status: 500, body: Data(#"{"detail":"private internal diagnostic"}"#.utf8)) }
+        }
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .failed }
+        XCTAssertEqual(model.failure, .generic)
+        XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.map { $0.httpMethod } }, ["POST", "PUT"])
+    }
+
+    func testCancelDuringPUTNeverRegistersAndIgnoresLateCompletion() async throws {
+        let grant = try Stage2ContractTests.fixture("upload-url.response")
+        UploadURLProtocol.state.withLock { state in
+            state.respond = { $0.httpMethod == "PUT" ? .init(delay: 0.3) : .init(body: grant) }
+        }
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { UploadURLProtocol.state.withLock { $0.requests.contains { $0.httpMethod == "PUT" } } }
+        model.resetToPicking()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(model.phase, .picking)
+        XCTAssertNil(model.failure)
+        XCTAssertNil(model.pickedFilename)
+        XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.count }, 2)
+    }
+
+    func testConsentBlocksAllRequestsAndIsRemembered() async throws {
+        let consent = TestNetwork.consent(accepted: false)
+        let model = try controller(consent: consent)
+        XCTAssertEqual(model.phase, .consent)
+        model.start(with: try file())
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(UploadURLProtocol.state.withLock { $0.requests.isEmpty })
+        model.agreeToUpload()
+        XCTAssertTrue(consent.accepted(for: TestNetwork.userID))
+        XCTAssertEqual(try controller(consent: consent).phase, .picking)
+        try respond()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .ready }
+    }
+
+    func testConsentRequiredReturnsToConsentBeforePUT() async throws {
+        let refusal = try JSONDecoder().decode(ErrorFixture.self, from: Stage2ContractTests.fixture("error.consent-required"))
+        let body = try JSONEncoder().encode(refusal.body)
+        UploadURLProtocol.state.withLock { $0.respond = { _ in .init(status: 403, body: body) } }
+        let consent = TestNetwork.consent()
+        let model = try controller(consent: consent)
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .consent }
+        XCTAssertFalse(consent.accepted(for: TestNetwork.userID))
+        XCTAssertTrue(model.failure!.message.contains("They may not train on it"))
+        XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.count }, 1)
+        model.agreeToUpload()
+        try respond()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .ready }
+    }
+
+    func testOriginalFilenamesAndPPTXTypeReachBackendUnchanged() async throws {
+        struct Vector: Decodable { let filename: String; let slug: String }
+        let vectors = try JSONDecoder().decode([Vector].self, from: Stage2ContractTests.fixture("upload-filenames"))
+        for name in vectors.map(\.filename).filter({ !$0.contains("/") }) + ["Week 2 ?#%+ slides.PPTX"] {
+            try respond()
+            UploadURLProtocol.state.withLock { $0.requests = [] }
+            let model = try controller()
+            model.start(with: try file(name))
+            try await TestNetwork.wait { model.phase == .ready || model.phase == .failed }
+            XCTAssertEqual(model.phase, .ready, name)
+            let requests = UploadURLProtocol.state.withLock { $0.requests }
+            guard requests.count == 4 else { XCTFail("Expected four requests for \(name), got \(requests.count)"); continue }
+            let ask = try JSONDecoder().decode(UploadURLRequest.self, from: XCTUnwrap(requests[0].httpBody))
+            let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: XCTUnwrap(requests[2].httpBody))
+            XCTAssertEqual(ask.filename, name)
+            XCTAssertEqual(body.filename, name)
+            XCTAssertEqual(body.file_type, name.hasSuffix("PPTX") ? "pptx" : "pdf")
+            XCTAssertEqual(body.file_path, "11111111-1111-4111-8111-111111111111/44444444-4444-4444-8444-444444444444/lecture-3-cells.pdf", "The backend owns the storage path")
+        }
+    }
+
+    func testUnsupportedTypeAndOversizedFileNeverRequestGrant() async throws {
+        let model = try controller()
+        model.start(with: try file("notes.docx"))
+        try await TestNetwork.wait { model.phase == .failed }
+        XCTAssertEqual(model.failure, .registerRejected(kind: .invalidType))
+        let size = 20 * 1024 * 1024 + 1
+        model.start(with: try file(data: Data(repeating: 0, count: size)))
+        try await TestNetwork.wait { model.phase == .failed }
+        XCTAssertEqual(model.failure, .oversized(bytes: size))
+        XCTAssertEqual(model.oversizedDisplayBytes, size)
+        XCTAssertTrue(UploadURLProtocol.state.withLock { $0.requests.isEmpty })
+    }
+
+    func testProcessingFailedNeverBecomesReady() async throws {
+        try respond(status: "failed")
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .failed }
+        XCTAssertEqual(model.failure, .processingFailed)
+        XCTAssertNil(model.readyDocumentID)
+    }
+
+    func testPendingAndProcessingArePolledUntilReady() async throws {
+        let polls = OSAllocatedUnfairLock(initialState: 0)
+        let grant = try Stage2ContractTests.fixture("upload-url.response")
+        UploadURLProtocol.state.withLock { state in
+            state.respond = { request in
+                if request.url!.path == "/documents/upload-url" { return .init(body: grant) }
+                if request.httpMethod == "GET" {
+                    let count = polls.withLock { $0 += 1; return $0 }
+                    return .init(body: TestNetwork.document(status: count == 1 ? "pending" : count == 2 ? "processing" : "ready"))
+                }
+                return .init(body: TestNetwork.document(status: "pending"))
+            }
+        }
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .ready }
+        XCTAssertEqual(polls.withLock { $0 }, 3)
+    }
+
+    func testTimeoutAndCheckStatusKeepSameRegisteredDocument() async throws {
+        try respond(status: "processing")
+        let model = try controller(timing: .init(pollInterval: .milliseconds(10), processingTimeout: .milliseconds(100)))
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .failed }
+        XCTAssertEqual(model.failure, .processingTimedOut)
+        try respond()
+        model.retry()
+        try await TestNetwork.wait { model.phase == .ready }
+        XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.filter { $0.httpMethod != "GET" }.count }, 3)
+    }
+
+    func testDeadlineCancelsStalledGET() async throws {
+        try respond(delay: 5)
+        let model = try controller(timing: .init(processingTimeout: .milliseconds(100)))
+        model.start(with: try file())
+        try await TestNetwork.wait(until: { model.phase == .failed }, seconds: 1)
+        XCTAssertEqual(model.failure, .processingTimedOut)
+    }
+
+    func testTransientPollingErrorsRetryWithinDeadline() async throws {
+        let polls = OSAllocatedUnfairLock(initialState: 0)
+        let grant = try Stage2ContractTests.fixture("upload-url.response")
+        UploadURLProtocol.state.withLock { state in
+            state.respond = { request in
+                if request.url!.path == "/documents/upload-url" { return .init(body: grant) }
+                if request.httpMethod == "GET" {
+                    let count = polls.withLock { $0 += 1; return $0 }
+                    if count <= 2 { return .init(status: count == 1 ? 503 : 429, body: Data(#"{"detail":"Slow down"}"#.utf8)) }
+                    return .init(body: TestNetwork.document(status: "ready"))
+                }
+                return .init(body: TestNetwork.document(status: "pending"))
+            }
+        }
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .ready }
+        XCTAssertEqual(polls.withLock { $0 }, 3)
+    }
+
+    func testRegisterMinuteRefusalStopsAfterThreeTries() async throws {
+        let grant = try Stage2ContractTests.fixture("upload-url.response")
+        UploadURLProtocol.state.withLock { state in
+            state.respond = { request in
+                if request.url!.path == "/documents/upload-url" { return .init(body: grant) }
+                return request.url!.path == "/documents/register"
+                    ? .init(status: 429, body: Data(#"{"detail":"Rate limit exceeded. Please slow down and try again."}"#.utf8)) : .init()
+            }
+        }
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .failed }
+        XCTAssertEqual(model.failure?.message, "Rate limit exceeded. Please slow down and try again.")
+        XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.filter { $0.url!.path == "/documents/register" }.count }, 3)
+    }
+
+    func testDocumentLimitPausesBeforePUTWithoutDeletionAdvice() async throws {
+        let example = try JSONDecoder().decode(ErrorFixture.self, from: Stage2ContractTests.fixture("error.document-limit"))
+        let data = try JSONEncoder().encode(example.body)
+        UploadURLProtocol.state.withLock { $0.respond = { _ in .init(status: 429, body: data) } }
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .failed }
+        XCTAssertEqual(model.failure, .documentQuota)
+        XCTAssertFalse(model.failure!.message.contains("Delete"))
+        XCTAssertEqual(UploadURLProtocol.state.withLock { $0.requests.count }, 1)
+    }
+
+    func testRegister400sKeepTheirDesignedRecoveryAndRaw500StaysPrivate() async throws {
+        let grant = try Stage2ContractTests.fixture("upload-url.response")
+        let cases: [(Int, String, UploadFailure)] = [
+            (400, "Invalid file path", .registerRejected(kind: .invalidPath)),
+            (400, "File type mismatch", .registerRejected(kind: .mismatch)),
+            (400, "File not found in storage", .registerRejected(kind: .notFoundInStorage)),
+            (400, "Registration rejected", .registerRejected(kind: .other)),
+            (500, "private internal diagnostic", .registrationUncertain)
+        ]
+        for (status, detail, expected) in cases {
+            let body = try JSONEncoder().encode(["detail": detail])
+            UploadURLProtocol.state.withLock { state in
+                state.respond = { request in
+                    if request.url!.path == "/documents/upload-url" { return .init(body: grant) }
+                    return request.url!.path == "/documents/register" ? .init(status: status, body: body) : .init()
+                }
+            }
+            let model = try controller()
+            model.start(with: try file())
+            try await TestNetwork.wait { model.phase == .failed }
+            XCTAssertEqual(model.failure, expected)
+            XCTAssertFalse(model.failure!.message.contains("diagnostic"))
+        }
+    }
+
+    func testEveryLocalFailureMessageMatchesItsRecoveryAction() {
         let failures: [UploadFailure] = [
             .oversized(bytes: 21 * 1024 * 1024), .documentQuota,
             .registerRejected(kind: .invalidType), .registerRejected(kind: .invalidPath),
@@ -164,291 +409,22 @@ final class DocumentUploadTests: XCTestCase {
             .registerRejected(kind: .other), .processingFailed, .processingTimedOut,
             .fileUnavailable, .interrupted, .generic
         ]
+        // Server refusals use the sentences in the shared examples, checked separately.
         for failure in failures {
-            let copy = failure.message.lowercased()
-            XCTAssertFalse(copy.contains("try again"), "\(failure): \(failure.message)")
-            XCTAssertFalse(copy.contains("try uploading again"), "\(failure): \(failure.message)")
+            XCTAssertFalse(failure.message.lowercased().contains("try again"))
+            XCTAssertFalse(failure.message.lowercased().contains("try uploading again"))
         }
-        XCTAssertFalse(UploadFailure.interrupted.message.contains("not registered"),
-                       "An interrupted register response cannot prove the server did not accept it")
+        XCTAssertFalse(UploadFailure.interrupted.message.contains("not registered"))
     }
 
-    func testPDFStoragePathAndRegisterThenReady() async throws {
-        UploadURLProtocol.state.withLock { state in
-            state.respond = { request in
-                if request.url!.path == "/documents/register" {
-                    return .init(body: Self.document(status: "pending"))
-                }
-                if request.httpMethod == "GET" {
-                    return .init(body: Self.document(status: "ready"))
-                }
-                return .init()
-            }
-        }
-        let controller = try makeController()
-        controller.start(with: try file())
-        try await wait { controller.phase == .ready || controller.phase == .failed }
-        XCTAssertEqual(controller.phase, .ready, "\(String(describing: controller.failure))")
-        XCTAssertEqual(controller.readyDocumentID, Self.documentID)
-        let requests = UploadURLProtocol.state.withLock { $0.requests }
-        XCTAssertEqual(requests.count, 3)
-        let storage = try XCTUnwrap(requests.first)
-        XCTAssertEqual(storage.httpMethod, "POST")
-        XCTAssertEqual(storage.value(forHTTPHeaderField: "Content-Type"), "application/pdf")
-        XCTAssertEqual(storage.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-access")
-        XCTAssertEqual(storage.value(forHTTPHeaderField: "x-upsert"), "false")
-        let path = storage.url!.path.replacingOccurrences(of: "/storage/v1/object/documents/", with: "")
-        let components = path.split(separator: "/")
-        XCTAssertEqual(components.count, 3)
-        XCTAssertEqual(components.first.map(String.init), Self.userID)
-        XCTAssertNotNil(UUID(uuidString: String(components[1])))
-        XCTAssertEqual(String(components[2]), "Study notes.pdf")
-        let registration = try XCTUnwrap(requests.first { $0.url!.path == "/documents/register" })
-        XCTAssertEqual(registration.httpMethod, "POST")
-        XCTAssertEqual(registration.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-access")
-        let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: try XCTUnwrap(registration.httpBody))
-        XCTAssertEqual(body.file_path, path)
-        XCTAssertEqual(body.filename, "Study notes.pdf")
-        XCTAssertEqual(body.file_type, "pdf")
-        XCTAssertEqual(body.file_size, Data("%PDF-1.4 fixture".utf8).count)
-        XCTAssertEqual(requests.last?.url?.path, "/documents/\(Self.documentID)")
-    }
-
-    func respondWithTerminalStatus(_ status: String, getDelay: TimeInterval = 0) {
-        UploadURLProtocol.state.withLock { state in
-            state.respond = { request in
-                switch request.url!.path {
-                case "/documents/register": return .init(body: Self.document(status: "pending"))
-                case "/documents/\(Self.documentID)":
-                    return .init(body: Self.document(status: status), delay: getDelay)
-                default: return .init()
-                }
-            }
-        }
-    }
-
-    func testPPTXAndReservedFilenameStayInOneObjectComponent() async throws {
-        respondWithTerminalStatus("ready")
-        let controller = try makeController()
-        let filename = "Week 2 ?#%+ slides.PPTX"
-        controller.start(with: try file(filename))
-        try await wait { controller.phase == .ready || controller.phase == .failed }
-        XCTAssertEqual(controller.phase, .ready)
-        let requests = UploadURLProtocol.state.withLock { $0.requests }
-        let storage = try XCTUnwrap(requests.first)
-        XCTAssertEqual(storage.url?.lastPathComponent, "Week 2 -+ slides.PPTX")
-        XCTAssertNil(storage.url?.query)
-        XCTAssertNil(storage.url?.fragment)
-        XCTAssertEqual(storage.value(forHTTPHeaderField: "Content-Type"),
-                       "application/vnd.openxmlformats-officedocument.presentationml.presentation")
-        let registration = try XCTUnwrap(requests.first { $0.url!.path == "/documents/register" })
-        let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: try XCTUnwrap(registration.httpBody))
-        XCTAssertEqual(body.file_type, "pptx")
-        XCTAssertEqual(body.filename, filename)
-        XCTAssertTrue(body.file_path.hasSuffix("/Week 2 -+ slides.PPTX"))
-    }
-
-    func testStorageSafeFilenamesKeepOriginalRegistrationNames() async throws {
-        struct Vector: Decodable { let filename: String; let slug: String }
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "upload-filenames", withExtension: "json"))
-        let vectors = try JSONDecoder().decode([Vector].self, from: Data(contentsOf: url))
-        for vector in vectors {
-            XCTAssertEqual(DocumentUploadController.storageFilename(vector.filename), vector.slug, vector.filename)
-        }
-        // A native URL cannot have '/' inside a filename; the pure producer check
-        // above covers those shared vectors, while real uploads cover every native name.
-        let cases = vectors.filter { !$0.filename.contains("/") }.map { ($0.filename, $0.slug) }
-        var paths: Set<String> = []
-        for (filename, slug) in cases + [cases[0]] {
-            UploadURLProtocol.state.withLock { state in
-                state.requests = []
-                state.respond = { request in
-                    if request.url!.path.hasPrefix("/storage/") {
-                        let valid = request.url!.lastPathComponent.range(
-                            of: #"^[A-Za-z0-9!.*'() &$=@;:+,?-]+$"#, options: .regularExpression
-                        ) != nil
-                        return .init(status: valid ? 200 : 400)
-                    }
-                    return .init(body: Self.document(status: "ready", filename: filename))
-                }
-            }
-            let controller = try makeController()
-            controller.start(with: try file(filename))
-            try await wait { controller.phase == .ready || controller.phase == .failed }
-            XCTAssertEqual(controller.phase, .ready, filename)
-            let requests = UploadURLProtocol.state.withLock { $0.requests }
-            let storage = try XCTUnwrap(requests.first { $0.url!.path.hasPrefix("/storage/") }, filename)
-            XCTAssertEqual(storage.url?.lastPathComponent, slug, filename)
-            XCTAssertNil(storage.url?.query)
-            XCTAssertNil(storage.url?.fragment)
-            let registration = try XCTUnwrap(requests.first { $0.url!.path == "/documents/register" }, filename)
-            let body = try JSONDecoder().decode(RegisterDocumentRequest.self, from: try XCTUnwrap(registration.httpBody))
-            XCTAssertEqual(body.filename, filename)
-            XCTAssertEqual(storage.url?.path, "/storage/v1/object/documents/\(body.file_path)", filename)
-            XCTAssertTrue(body.file_path.hasSuffix("/\(slug)"))
-            XCTAssertTrue(paths.insert(body.file_path).inserted, "Every upload must retain a unique UUID")
-        }
-    }
-
-    func testUnsupportedTypeNeverUploadsAndExplainsAllowedTypes() async throws {
-        let controller = try makeController()
-        controller.start(with: try file("notes.docx"))
-        try await wait { controller.phase == .failed }
-        XCTAssertEqual(controller.failure, .registerRejected(kind: .invalidType))
-        XCTAssertTrue(controller.failure!.message.contains("PDF or PPTX"))
-        XCTAssertTrue(UploadURLProtocol.state.withLock { $0.requests.isEmpty })
-    }
-
-    func testOversizedFileNeverUploads() async throws {
-        let controller = try makeController()
-        let size = 20 * 1024 * 1024 + 1
-        controller.start(with: try file(data: Data(repeating: 0, count: size)))
-        try await wait { controller.phase == .failed }
-        XCTAssertEqual(controller.failure, .oversized(bytes: size))
-        XCTAssertEqual(controller.oversizedDisplayBytes, size)
-        XCTAssertTrue(UploadURLProtocol.state.withLock { $0.requests.isEmpty })
-    }
-
-    func testProcessingFailedNeverBecomesReady() async throws {
-        respondWithTerminalStatus("failed")
-        let controller = try makeController()
-        controller.start(with: try file())
-        try await wait { controller.phase == .failed }
-        XCTAssertEqual(controller.failure, .processingFailed)
-        XCTAssertNil(controller.readyDocumentID)
-    }
-
-    func testPendingAndProcessingArePolledUntilReady() async throws {
-        let polls = OSAllocatedUnfairLock(initialState: 0)
-        UploadURLProtocol.state.withLock { state in
-            state.respond = { request in
-                if request.httpMethod == "GET" {
-                    let count = polls.withLock { $0 += 1; return $0 }
-                    return .init(body: Self.document(status: count == 1 ? "pending" : count == 2 ? "processing" : "ready"))
-                }
-                return .init(body: Self.document(status: "pending"))
-            }
-        }
-        let controller = try makeController()
-        controller.start(with: try file())
-        try await wait { controller.phase == .ready }
-        XCTAssertEqual(polls.withLock { $0 }, 3)
-    }
-
-    func testProcessingTimeoutAndRetryUseSameRegisteredDocument() async throws {
-        respondWithTerminalStatus("processing")
-        let controller = try makeController(timing: .init(pollInterval: .milliseconds(10),
-                                                          processingTimeout: .milliseconds(150)))
-        controller.start(with: try file())
-        try await wait { controller.phase == .failed }
-        XCTAssertEqual(controller.failure, .processingTimedOut)
-        XCTAssertTrue(controller.failure!.message.contains("Library"))
-        respondWithTerminalStatus("ready")
-        controller.retry()
-        try await wait { controller.phase == .ready }
-        let requests = UploadURLProtocol.state.withLock { $0.requests }
-        XCTAssertEqual(requests.filter { $0.httpMethod == "POST" }.count, 2,
-                       "Retry must not upload or register another document")
-        XCTAssertEqual(controller.readyDocumentID, Self.documentID)
-    }
-
-    func testProcessingDeadlineCancelsStalledGET() async throws {
-        respondWithTerminalStatus("ready", getDelay: 5)
-        let controller = try makeController(timing: .init(processingTimeout: .milliseconds(150)))
-        controller.start(with: try file())
-        try await wait(until: { controller.phase == .failed }, seconds: 1)
-        XCTAssertEqual(controller.failure, .processingTimedOut)
-    }
-
-    func testTransientPollingErrorsRetryWithinDeadline() async throws {
-        let polls = OSAllocatedUnfairLock(initialState: 0)
-        UploadURLProtocol.state.withLock { state in
-            state.respond = { request in
-                if request.httpMethod == "GET" {
-                    let count = polls.withLock { $0 += 1; return $0 }
-                    if count <= 2 {
-                        return .init(status: count == 1 ? 503 : 429,
-                                     body: Data(#"{"detail":"Slow down"}"#.utf8))
-                    }
-                    return .init(body: Self.document(status: "ready"))
-                }
-                return .init(body: Self.document(status: "pending"))
-            }
-        }
-        let controller = try makeController()
-        controller.start(with: try file())
-        try await wait { controller.phase == .ready }
-        XCTAssertEqual(polls.withLock { $0 }, 3)
-    }
-
-    func testRegisterRateLimitRetriesAreBounded() async throws {
-        UploadURLProtocol.state.withLock { state in
-            state.respond = { request in
-                request.url!.path == "/documents/register"
-                    ? .init(status: 429, body: Data(#"{"detail":"Slow down"}"#.utf8)) : .init()
-            }
-        }
-        let controller = try makeController()
-        controller.start(with: try file())
-        try await wait { controller.phase == .failed }
-        XCTAssertEqual(controller.failure, .generic)
-        XCTAssertEqual(UploadURLProtocol.state.withLock {
-            $0.requests.filter { $0.url!.path == "/documents/register" }.count
-        }, 3)
-    }
-
-    func testRegisterQuotaShowsDesignedFailureAndFetchesDocumentList() async throws {
-        UploadURLProtocol.state.withLock { state in
-            state.respond = { request in
-                if request.url!.path == "/documents/register" {
-                    return .init(status: 429, body: Data(#"{"detail":"Document limit reached (2). Please delete a document."}"#.utf8))
-                }
-                if request.httpMethod == "GET" {
-                    return .init(body: Data(#"{"documents":[]}"#.utf8))
-                }
-                return .init()
-            }
-        }
-        let controller = try makeController()
-        controller.start(with: try file())
-        try await wait {
-            UploadURLProtocol.state.withLock {
-                $0.requests.contains { $0.url!.absoluteString == "https://backend.autocoach.test/documents/" }
-            }
-        }
-        XCTAssertEqual(controller.failure, .documentQuota)
-        XCTAssertEqual(UploadURLProtocol.state.withLock {
-            $0.requests.filter { $0.url!.path == "/documents/register" }.count
-        }, 1)
-    }
-
-    func testRawStorageAndRegisterPayloadsNeverReachFailureCopy() async throws {
-        for endpoint in ["storage", "register"] {
-            UploadURLProtocol.state.withLock { state in
-                state.requests = []
-                state.respond = { request in
-                    let reject = endpoint == "storage" || request.url!.path == "/documents/register"
-                    return reject ? .init(status: 500, body: Data(#"{"detail":"private internal diagnostic"}"#.utf8)) : .init()
-                }
-            }
-            let controller = try makeController()
-            controller.start(with: try file())
-            try await wait { controller.phase == .failed }
-            XCTAssertEqual(controller.failure, .generic)
-            XCTAssertFalse(controller.failure!.message.contains("diagnostic"))
-            let requests = UploadURLProtocol.state.withLock { $0.requests }
-            XCTAssertEqual(requests.count, endpoint == "storage" ? 1 : 2)
-        }
-    }
-
-    func testReplacementUploadCannotInheritOldFailure() async throws {
-        respondWithTerminalStatus("ready", getDelay: 0.3)
-        let controller = try makeController()
-        controller.start(with: try file())
-        try await wait { controller.phase == .processing }
-        controller.start(with: try file("second.pdf"))
-        try await wait { controller.phase == .ready }
-        XCTAssertNil(controller.failure)
-        XCTAssertEqual(controller.pickedFilename, "second.pdf")
+    func testReplacementCannotInheritOldFailure() async throws {
+        try respond(delay: 0.2)
+        let model = try controller()
+        model.start(with: try file())
+        try await TestNetwork.wait { model.phase == .processing }
+        model.start(with: try file("second.pdf"))
+        try await TestNetwork.wait { model.phase == .ready }
+        XCTAssertNil(model.failure)
+        XCTAssertEqual(model.pickedFilename, "second.pdf")
     }
 }

@@ -24,7 +24,7 @@ def test_search_vectors_includes_stable_point_id():
         "query_points",
         return_value=SimpleNamespace(points=points),
     ):
-        results = qdrant_module.search_vectors([0.1] * 3, "doc-id", top_k=2)
+        results = qdrant_module.search_vectors([0.1] * 3, "doc-id", top_k=2, user_id="u")
 
     assert results == [
         {

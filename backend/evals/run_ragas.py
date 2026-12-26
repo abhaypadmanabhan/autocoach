@@ -125,9 +125,19 @@ def retrieval_hit_at_k(source_chunk_text: str, contexts: list[str]) -> bool:
 
 def live_retrieve(query: str, document_id: str, top_k: int) -> list[dict[str, Any]]:
     """Live retrieval adapter — returns content + stable Qdrant point ID per chunk."""
+    from uuid import uuid4
+    from app.core import spend
+    from app.core.supabase import supabase_admin
     from app.services.retrieval import retrieve_relevant_chunks  # lazy
 
-    chunks = retrieve_relevant_chunks(query=query, document_id=document_id, top_k=top_k)
+    owners = supabase_admin.table("documents").select("user_id").eq("id", document_id).execute().data or []
+    if len(owners) != 1 or not owners[0].get("user_id"):
+        raise ValueError("Eval document has no trusted owner")
+    user_id = str(owners[0]["user_id"])
+    # One bounded query embedding; the live adapter never borrows another
+    # feature's allocation or trusts a user id from the golden set.
+    with spend.reservation(user_id, "eval_retrieval", str(uuid4()), "0.01"):
+        chunks = retrieve_relevant_chunks(query=query, document_id=document_id, top_k=top_k, user_id=user_id)
     return [{"id": c.get("id"), "content": c["content"]} for c in chunks] if chunks else []
 
 

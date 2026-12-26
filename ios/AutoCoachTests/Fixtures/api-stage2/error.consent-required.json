@@ -1,0 +1,9 @@
+{
+  "status": 403,
+  "body": {
+    "detail": {
+      "error": "consent_required",
+      "message": "Before your first upload, confirm that AutoCoach may send this file to outside AI companies. They may not train on it."
+    }
+  }
+}

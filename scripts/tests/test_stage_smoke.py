@@ -27,8 +27,9 @@ class Stack:
     def __init__(self, *, never_ready=False, quiz_status=200, confirmation=False,
                  broken_results=False, redirect=False, signup_failure=False,
                  free_text_second=False, document_survives_delete=False, signin_after_delete=False,
-                 health_commits=None, health_faults=None, address_refused=False):
+                 health_commits=None, health_faults=None, address_refused=False, signin_failure=False):
         self.address_refused = address_refused
+        self.signin_failure = signin_failure
         self.never_ready = never_ready
         self.quiz_status = quiz_status
         self.confirmation = confirmation
@@ -63,6 +64,9 @@ class Stack:
                 self.handle_request()
 
             def do_POST(self):
+                self.handle_request()
+
+            def do_PUT(self):
                 self.handle_request()
 
             def do_DELETE(self):
@@ -143,17 +147,29 @@ class Stack:
             return 200, {"id": USER}
         if path == "/auth/v1/token":
             assert query == {"grant_type": ["password"]}
+            if self.signin_failure and not self.user_deleted:
+                return 401, error
             if self.user_deleted and not self.signin_after_delete:
                 return 400, error
             return 200, {"user": {"id": USER}, "access_token": TOKEN}
-        if path.startswith("/storage/v1/object/documents/") and method == "POST":
-            self.storage_path = path.removeprefix("/storage/v1/object/documents/")
+        if path == "/documents/upload-url" and method == "POST":
+            assert body["consent"] is True
+            self.storage_path = f"{USER}/{DOCUMENT}/stage-smoke.pdf"
+            return 200, {"upload_id": DOCUMENT, "file_path": self.storage_path,
+                "signed_url": self.url + "/storage/v1/object/upload/sign/documents/" + self.storage_path + "?token=signed-token",
+                "method": "PUT", "headers": {"content-type": "application/pdf", "x-upsert": "false"}}
+        if path.startswith("/storage/v1/object/upload/sign/documents/") and method == "PUT":
+            assert query == {"token": ["signed-token"]}
             self.uploaded = body
             return 200, {"Key": self.storage_path}
-        if path == "/storage/v1/object/documents" and method == "DELETE":
-            return 200, []
+        if path == "/me" and method == "DELETE":
+            assert body == {"confirm": "DELETE"}
+            self.user_deleted = True
+            return 200, {"status": "deleted"}
+        if path == "/documents/" and self.user_deleted:
+            return 401, error
         if path == "/documents/register":
-            assert body == {"filename": "stage-smoke.pdf", "file_path": self.storage_path,
+            assert body == {"upload_id": DOCUMENT, "filename": "stage-smoke.pdf", "file_path": self.storage_path,
                             "file_type": "pdf", "file_size": len(self.uploaded)}
             return 200, {"id": DOCUMENT, "status": "processing"}
         if path == f"/documents/{DOCUMENT}":
@@ -252,7 +268,9 @@ class SmokeTests(unittest.TestCase):
             self.assertLess(len(stack.uploaded), 50_000)
             self.assertTrue(stack.storage_path.startswith(USER + "/"))
             upload = next(request for request in stack.requests if isinstance(request[2], bytes) and request[2])
-            self.assertEqual(upload[3]["Authorization"], "Bearer " + TOKEN)
+            self.assertNotIn("Authorization", upload[3])
+            self.assertNotIn("Apikey", upload[3])
+            self.assertEqual(upload[0], "PUT")
             self.assertEqual(upload[3]["Content-Type"], "application/pdf")
             self.assertIn("fetch next question: PASS (", output)
 
@@ -381,6 +399,23 @@ class SmokeTests(unittest.TestCase):
             self.assertTrue(stack.user_deleted)
             self.assertIn("confirm deleted user: PASS (", output)
             self.assertEqual(stack.requests[-1][1], "/auth/v1/token")
+
+    def test_account_delete_uses_own_token_without_an_admin_key(self):
+        with Stack() as stack:
+            result, output = self.run_smoke(stack, "--delete-user")
+            self.assertEqual(result.returncode, 0, output)
+            self.assertTrue(stack.user_deleted)
+            self.assertTrue(any(request[:2] == ("DELETE", "/me") for request in stack.requests))
+            self.assertFalse(any(request[:2] == ("DELETE", f"/auth/v1/admin/users/{USER}") for request in stack.requests))
+            self.assertTrue(any(request[:2] == ("GET", "/documents/") for request in stack.requests))
+
+    def test_signin_failure_still_uses_admin_fallback_cleanup(self):
+        with Stack(signin_failure=True) as stack:
+            result, output = self.run_smoke(stack, "--delete-user", secret=True)
+            self.assertEqual(result.returncode, 1, output)
+            self.assertIn("FAIL at sign in: HTTP 401", output)
+            self.assertTrue(stack.user_deleted)
+            self.assertTrue(any(request[:2] == ("DELETE", f"/auth/v1/admin/users/{USER}") for request in stack.requests))
 
     def test_delete_user_also_runs_on_quiz_failure(self):
         with Stack(quiz_status=429) as stack:

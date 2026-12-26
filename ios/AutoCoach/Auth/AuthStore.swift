@@ -39,25 +39,26 @@ enum AuthEmailOutcome: Equatable, Sendable {
 ///
 /// `@MainActor` so all mutations happen on the main actor (required for
 /// `@Observable` + SwiftUI under Swift 6 strict concurrency). The
-/// `APIClient` actor does **not** touch this class — it calls `signOut()` on the
-/// Supabase client directly, and the `authStateChanges` stream flips state here.
+/// `APIClient` reports refused and successful requests here to resolve a lost
+/// deletion reply; ordinary sign-out still arrives through `authStateChanges`.
 @MainActor
 @Observable
 final class AuthStore {
     private(set) var state: AuthState = .loading
     var signInErrorMessage: String?
+    private(set) var accountNotice: String?
+    private(set) var needsAppleAgeConfirmation = false
 
     let supabase: SupabaseClient
-    // `nonisolated(unsafe)`: cancelled from `deinit` (a nonisolated context).
-    // `Task.cancel()` is thread-safe; the value is only assigned on the main actor.
-    nonisolated(unsafe) private var listenerTask: Task<Void, Never>?
+    private let localData: AccountLocalData
+    @ObservationIgnored private var listenerTask: Task<Void, Never>?
 
-    init(supabase: SupabaseClient) {
+    init(supabase: SupabaseClient, localData: AccountLocalData = .init()) {
         self.supabase = supabase
-        // `authStateChanges` is an actor-isolated property on AuthClient → `await`.
-        // The Task inherits MainActor isolation, so `handle()` runs on main.
+        self.localData = localData
+        // The Task inherits MainActor isolation, so auth events update UI state on main.
         listenerTask = Task { [weak self] in
-            for await (event, session) in await supabase.auth.authStateChanges {
+            for await (event, session) in supabase.auth.authStateChanges {
                 self?.handle(event: event, session: session)
             }
         }
@@ -67,16 +68,37 @@ final class AuthStore {
         listenerTask?.cancel()
     }
 
+    private func signedIn(as user: User) {
+        let usesApple = user.appMetadata["provider"] == .string("apple") || user.identities?.contains { $0.provider == "apple" } == true
+        needsAppleAgeConfirmation = usesApple && user.userMetadata["age_confirmed_18"] != .bool(true)
+        accountNotice = nil
+        state = .signedIn
+    }
+
     private func handle(event: AuthChangeEvent, session: Session?) {
         switch event {
         case .initialSession:
-            state = session != nil ? .signedIn : .signedOut
+            if let user = session?.user { signedIn(as: user) }
+            else {
+                state = .signedOut
+                finishUnknownDeletion()
+            }
         case .signedIn, .tokenRefreshed, .userUpdated:
-            state = .signedIn
+            if let user = session?.user { signedIn(as: user) }
         case .signedOut, .userDeleted:
+            needsAppleAgeConfirmation = false
             state = .signedOut
-        default:
-            break
+            finishUnknownDeletion()
+        default: break
+        }
+    }
+
+    /// The SDK can remove the session before a screen-owned request can retry.
+    private func finishUnknownDeletion() {
+        guard userID == nil, let id = localData.pendingUnknownDeletion else { return }
+        Task {
+            guard userID == nil, localData.hasUnknownDeletion(userID: id) else { return }
+            await accountDeleted(userID: id, notice: AccountDataController.unknownDeletionOutcome)
         }
     }
 
@@ -91,9 +113,8 @@ final class AuthStore {
         }
         signInErrorMessage = nil
         do {
-            _ = try await supabase.auth.signIn(email: trimmedEmail, password: password)
-            // The `.signedIn` event updates `state`; set defensively too.
-            state = .signedIn
+            let session = try await supabase.auth.signIn(email: trimmedEmail, password: password)
+            signedIn(as: session.user)
         } catch {
             signInErrorMessage = friendlyMessage(error)
         }
@@ -105,13 +126,14 @@ final class AuthStore {
     /// designed state. Errors are **not** written to ``signInErrorMessage`` here —
     /// that property belongs to the login form and reusing it leaks a stale signup
     /// error onto the sign-in screen.
-    func signUp(email: String, password: String) async -> SignUpOutcome {
+    func signUp(email: String, password: String, ageConfirmed: Bool) async -> SignUpOutcome {
+        guard ageConfirmed else { return .failed("Confirm that you are 18 or older.") }
         let trimmedEmail = AuthValidation.normalized(email)
         do {
-            let response = try await supabase.auth.signUp(email: trimmedEmail, password: password)
+            let response = try await supabase.auth.signUp(email: trimmedEmail, password: password, data: AgeConfirmation.metadata())
             switch response {
-            case .session:
-                state = .signedIn
+            case .session(let session):
+                signedIn(as: session.user)
                 return .signedIn
             case .user(let user):
                 // Supabase deliberately obfuscates "this email is taken": rather
@@ -175,16 +197,16 @@ final class AuthStore {
     /// - Returns: `nil` on success, otherwise a message to render inline.
     func signInWithApple(_ identity: AppleIdentity, rawNonce: String) async -> String? {
         do {
-            _ = try await supabase.auth.signInWithIdToken(
+            let session = try await supabase.auth.signInWithIdToken(
                 credentials: .init(provider: .apple, idToken: identity.idToken, nonce: rawNonce)
             )
-            state = .signedIn
+            signedIn(as: session.user)
 
             // Apple hands over the display name exactly once, on the first ever
             // authorization for this Apple ID. If we don't persist it here it is
             // unrecoverable — there is no API to ask for it again.
             if let fullName = identity.fullName {
-                try? await supabase.auth.update(
+                _ = try? await supabase.auth.update(
                     user: UserAttributes(data: ["full_name": .string(fullName)])
                 )
             }
@@ -194,11 +216,65 @@ final class AuthStore {
         }
     }
 
+    func confirmAppleAge() async throws {
+        _ = try await supabase.auth.update(user: UserAttributes(data: AgeConfirmation.metadata()))
+        needsAppleAgeConfirmation = false
+    }
+
+    var userID: String? { supabase.auth.currentUser?.id.uuidString.lowercased() }
+
+    func discardDeletionIfAccountChanged(userID: String) -> Bool {
+        guard let current = self.userID, current != userID.lowercased() else { return false }
+        localData.clearAccountMarks(userID: userID)
+        return true
+    }
+
+    func deletionOutcomeUnknown(userID: String) {
+        guard !discardDeletionIfAccountChanged(userID: userID) else { return }
+        localData.markUnknownDeletion(userID: userID)
+    }
+
+    func accountRequestSucceeded(userID: String) {
+        localData.clearDeletionMark(userID: userID)
+    }
+
+    /// A refusal resolves a previous lost deletion reply, even after Cancel or relaunch.
+    func accountRequestRefused(userID: String) async -> Bool {
+        guard localData.hasUnknownDeletion(userID: userID) else { return false }
+        await accountDeleted(userID: userID, notice: AccountDataController.unknownDeletionOutcome)
+        return true
+    }
+
+    func accountDeleted(notice: String) async {
+        guard let userID else { return }
+        await accountDeleted(userID: userID, notice: notice)
+    }
+
+    func accountDeleted(userID: String, notice: String) async {
+        guard !discardDeletionIfAccountChanged(userID: userID) else { return }
+        let needsSignOut = self.userID == userID.lowercased()
+        localData.clearCaches(userID: userID)
+        accountNotice = notice
+        signInErrorMessage = nil
+        needsAppleAgeConfirmation = false
+        state = .signedOut
+        // The SDK already removed an unknown-deletion session. Starting another
+        // asynchronous sign-out here could capture the next account's session.
+        if !needsSignOut {
+            await localData.cancelReminders()
+            return
+        }
+        // System notification services must not hold the saved sign-in open.
+        async let reminders: Void = localData.cancelReminders()
+        try? await supabase.auth.signOut(scope: .local)
+        await reminders
+    }
+
     func signOut() async {
         signInErrorMessage = nil
-        try? await supabase.auth.signOut()
-        // The `.signedOut` event updates `state`; set defensively too.
+        accountNotice = nil
         state = .signedOut
+        try? await supabase.auth.signOut()
     }
 
     /// Best-effort display email for settings/account affordances.

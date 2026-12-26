@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { AI_PROMISE, DATA_COMPANIES } from "@/lib/dataCompanies";
+
 export const metadata: Metadata = {
   title: "Privacy Policy — AutoCoach",
   description: "How AutoCoach collects, uses, and protects your data.",
 };
 
-const LAST_UPDATED = "June 11, 2026";
+const LAST_UPDATED = "December 25, 2026";
 const CONTACT_EMAIL = "abhaypadmanabhan98@gmail.com";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -44,7 +46,8 @@ export default function PrivacyPolicyPage() {
           <ul>
             <li>
               <strong>Account data.</strong> Your email address, name, and password (stored as a
-              hash) via our authentication provider, Supabase.
+              hash) via our authentication provider, Supabase. We also keep when you confirmed that
+              you are 18 or older, and when you agreed to send files to outside AI companies.
             </li>
             <li>
               <strong>Uploaded documents.</strong> PDF and PPTX files you upload, the text extracted
@@ -57,7 +60,7 @@ export default function PrivacyPolicyPage() {
             </li>
             <li>
               <strong>Usage analytics.</strong> Product events (e.g. &ldquo;document uploaded&rdquo;,
-              &ldquo;quiz started&rdquo;) collected via PostHog. We strip emails, tokens, and
+              &ldquo;quiz started&rdquo;) collected via PostHog and linked to your account ID. We strip emails, tokens, and
               document content from analytics events before they are sent.
             </li>
           </ul>
@@ -72,48 +75,41 @@ export default function PrivacyPolicyPage() {
           </ul>
         </Section>
 
-        <Section title="AI processing & subprocessors">
-          <p>
-            To provide the service, your data is processed by the following third parties acting on
-            our behalf:
-          </p>
+        <Section title="Companies that handle your data">
+          <p>These companies process data for us so that AutoCoach works:</p>
           <ul>
-            <li>
-              <strong>Supabase</strong> — authentication, database, and file storage.
-            </li>
-            <li>
-              <strong>Qdrant Cloud</strong> — stores vector embeddings of your document text for
-              retrieval.
-            </li>
-            <li>
-              <strong>Moonshot AI (Kimi)</strong> and <strong>OpenAI</strong> — excerpts of your
-              document text and your free-text quiz answers are sent to these LLM providers to
-              generate questions, extract concepts, create embeddings, and grade answers. We do not
-              permit providers to train on this data under their API terms.
-            </li>
-            <li>
-              <strong>PostHog</strong> — product analytics.
-            </li>
-            <li>
-              <strong>Vercel</strong> and <strong>Railway</strong> — application hosting.
-            </li>
+            {DATA_COMPANIES.map((company) => (
+              <li key={company.name}>
+                <strong>{company.name}</strong> {company.handles}
+              </li>
+            ))}
           </ul>
+          <p>
+            {AI_PROMISE} We send this data only to AI hosts that have agreed to that, and we rely on
+            their agreements.
+          </p>
         </Section>
 
-        <Section title="Retention & deletion">
+        <Section title="Export, deletion & retention">
           <ul>
             <li>
-              Deleting a document in the app removes the file, its extracted text chunks, and its
-              vector embeddings.
+              <strong>Export.</strong> In Settings, &ldquo;Export my data&rdquo; downloads your
+              account details, documents list, quizzes, answers and progress as one file.
             </li>
             <li>
-              Account and study data are kept while your account is active. To delete your account
-              and all associated data, email{" "}
-              <a className="text-[var(--accent-text)]" href={`mailto:${CONTACT_EMAIL}`}>
-                {CONTACT_EMAIL}
-              </a>{" "}
-              — we will complete deletion within 30 days.
+              <strong>Delete a document.</strong> This removes the file, its extracted text, and its
+              entries in the search index.
             </li>
+            <li>
+              <strong>Delete your account.</strong> In Settings, &ldquo;Delete account&rdquo; removes
+              your documents, files, search index entries, questions, answers, progress and your
+              sign-in. If one part fails, your account is still closed and we keep retrying until it
+              is done. We keep your account number and the time it was deleted, with nothing else,
+              so that old sign-ins stay refused. Usage events already sent to PostHog, error
+              reports already sent to Sentry and records of AI calls already sent to Langfuse are
+              not removed by this.
+            </li>
+            <li>We keep account and study data for as long as your account exists.</li>
           </ul>
         </Section>
 
@@ -121,7 +117,8 @@ export default function PrivacyPolicyPage() {
           <p>
             Depending on where you live (e.g. GDPR in the EU/UK, CCPA in California), you may have
             the right to access, correct, export, or delete your personal data, and to object to or
-            restrict certain processing. To exercise any of these rights, email{" "}
+            restrict certain processing. You can export and delete your data yourself in Settings. For
+            anything else, email{" "}
             <a className="text-[var(--accent-text)]" href={`mailto:${CONTACT_EMAIL}`}>
               {CONTACT_EMAIL}
             </a>
@@ -137,11 +134,8 @@ export default function PrivacyPolicyPage() {
           </p>
         </Section>
 
-        <Section title="Children">
-          <p>
-            AutoCoach is not directed at children under 13 (or the minimum age in your
-            jurisdiction). Do not use the service if you are under that age.
-          </p>
+        <Section title="Age">
+          <p>AutoCoach is for people who are 18 or older. You confirm this when you sign up.</p>
         </Section>
 
         <Section title="Changes & contact">

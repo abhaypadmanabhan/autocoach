@@ -26,6 +26,44 @@ loader = importlib.machinery.SourceFileLoader("db_check_integration", str(ROOT /
 spec = importlib.util.spec_from_loader(loader.name, loader)
 db_check = importlib.util.module_from_spec(spec)
 loader.exec_module(db_check)
+LEGACY_HEAD = "a1c7f4d2e8b9"
+
+
+@pytest.fixture(scope="module")
+def legacy_build(tmp_path_factory):
+    """Keep the stage 1 runner's actual chain and frozen shape under test."""
+    backend = tmp_path_factory.mktemp("stage1-build") / "backend"
+    (backend / "scripts").mkdir(parents=True)
+    shutil.copytree(BACKEND / "alembic", backend / "alembic", ignore=shutil.ignore_patterns("__pycache__"))
+    config = Config(str(BACKEND / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND / "alembic"))
+    allowed = {Path(r.path).name for r in ScriptDirectory.from_config(config).walk_revisions(head=LEGACY_HEAD)}
+    for path in (backend / "alembic/versions").glob("*.py"):
+        if path.name not in allowed and path.name != "__init__.py":
+            path.unlink()
+    for name in ("alembic.ini", "production_hosts.txt", "scripts/migrate.py"):
+        shutil.copy(BACKEND / name, backend / name)
+    return backend
+
+
+@pytest.fixture(scope="module")
+def legacy_database(database, legacy_build):
+    # Separate container: historical bootstrap must not restore obsolete grants
+    # onto the current schema used by the other integration proofs.
+    with db_check.empty_database(storage=False) as url:
+        result = runner(url, build=legacy_build)
+        assert result.returncode == 0, result.stdout + result.stderr
+        yield url
+
+
+def assert_stage1_shape(actual):
+    for key, filename in (("schema", "stage1_public.json"), ("storage", "stage1_storage.json")):
+        if actual[key] is None:
+            continue
+        expected = json.loads((db_check.SCHEMA / filename).read_text())[key]
+        # Stage 1's capture predates the added ACL sections; every section that
+        # its original proof compared is still compared without normalization.
+        assert db_check.diff(expected, {name: actual[key][name] for name in expected}) == []
 
 
 @pytest.fixture(scope="module")
@@ -48,10 +86,11 @@ def environment(url):
     return env
 
 
-def runner(url, **overrides):
+def runner(url, *, build=BACKEND, **overrides):
     env = environment(url)
     env.update(overrides)
-    return subprocess.run([sys.executable, "scripts/migrate.py"], cwd=BACKEND,
+    env["PYTHONPATH"] = str(BACKEND)
+    return subprocess.run([sys.executable, "scripts/migrate.py"], cwd=build,
                           env=env, text=True, capture_output=True)
 
 
@@ -65,6 +104,7 @@ def test_bootstrap_matches_live_and_replays_without_change(database):
     result = runner(database)
     assert result.returncode == 0, result.stdout + result.stderr
     before = db_check.fingerprint(database)
+    assert before["storage"] is not None
     assert db_check.compare(before) == 0
     assert execute(database, "SELECT version_num FROM public.alembic_version") == [(db_check.HEAD,)]
     for _ in range(2):
@@ -86,7 +126,8 @@ def test_database_ahead_of_build_is_skipped_and_untouched(database):
         execute(database, f"UPDATE public.alembic_version SET version_num = '{db_check.HEAD}'")
 
 
-def test_baseline_statements_are_idempotent(database):
+def test_baseline_statements_are_idempotent(legacy_database):
+    database = legacy_database
     before = db_check.fingerprint(database)
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
@@ -102,16 +143,36 @@ def test_baseline_statements_are_idempotent(database):
     assert db_check.fingerprint(database) == before
 
 
-def test_bootstrap_can_resume_from_a_historical_revision(database):
+def test_bootstrap_can_resume_from_a_historical_revision(legacy_database, legacy_build):
+    database = legacy_database
     before = db_check.fingerprint(database)
     execute(database, "UPDATE public.alembic_version SET version_num = '361a250772af'")
     try:
-        result = runner(database)
+        result = runner(database, build=legacy_build)
         assert result.returncode == 0, result.stdout + result.stderr
-        assert execute(database, "SELECT version_num FROM public.alembic_version") == [(db_check.HEAD,)]
+        assert execute(database, "SELECT version_num FROM public.alembic_version") == [(LEGACY_HEAD,)]
         assert db_check.fingerprint(database) == before
     finally:
-        execute(database, f"UPDATE public.alembic_version SET version_num = '{db_check.HEAD}'")
+        execute(database, f"UPDATE public.alembic_version SET version_num = '{LEGACY_HEAD}'")
+
+
+def test_stage1_bootstrap_matches_frozen_shape_and_replays(legacy_database, legacy_build):
+    before = db_check.fingerprint(legacy_database)
+    assert_stage1_shape(before)
+    assert execute(legacy_database, "SELECT version_num FROM public.alembic_version") == [(LEGACY_HEAD,)]
+    for _ in range(2):
+        result = runner(legacy_database, build=legacy_build)
+        assert result.returncode == 0, result.stderr
+        assert db_check.fingerprint(legacy_database) == before
+
+
+def test_new_head_can_resume_from_a_historical_revision(database):
+    before = db_check.fingerprint(database)
+    execute(database, "UPDATE public.alembic_version SET version_num = '361a250772af'")
+    result = runner(database)
+    assert result.returncode == 0, result.stderr
+    assert execute(database, "SELECT version_num FROM public.alembic_version") == [(db_check.HEAD,)]
+    assert db_check.fingerprint(database) == before
 
 
 def test_compare_reads_without_changing_database_or_printing_url(database):
@@ -205,7 +266,14 @@ def test_runner_applies_both_timeouts_to_the_migration_session(monkeypatch):
     assert module.main([]) == 0
 
 
-def test_storage_bootstrap_and_comparison_when_storage_is_available(database):
+def test_storage_bootstrap_and_comparison_when_storage_is_available(legacy_database, legacy_build):
+    with db_check.empty_database(storage=False) as database:
+        result = runner(database, build=legacy_build)
+        assert result.returncode == 0, result.stderr
+        _assert_storage_bootstrap(database)
+
+
+def _assert_storage_bootstrap(database):
     # The Postgres image omits the Storage service's migrations. Supply its minimal
     # catalog in this disposable database to exercise the Supabase-only branch.
     # The image reserves storage for supabase_admin; the app's postgres role
@@ -249,7 +317,7 @@ def test_storage_bootstrap_and_comparison_when_storage_is_available(database):
     after = db_check.fingerprint(database)
     assert after["schema"] == public_before
     assert after["storage"] is not None
-    assert db_check.compare(after) == 0
+    assert_stage1_shape(after)
 
 
 
@@ -279,23 +347,25 @@ def test_real_container_is_removed_when_sigterm_arrives_during_launch(database, 
             real_run(["docker", "rm", "--force", "--volumes", name], capture_output=True)
 
 
-def test_marked_database_refuses_real_downgrade_without_schema_or_revision_change(database):
+def test_marked_database_refuses_real_downgrade_without_schema_or_revision_change(legacy_database):
+    database = legacy_database
     before = db_check.fingerprint(database)
     try:
         result = subprocess.run([sys.executable, "-m", "alembic", "downgrade", "-1"],
                                 cwd=BACKEND, env=environment(database), text=True, capture_output=True)
         assert result.returncode != 0
         assert "live baseline is retained" in result.stderr
-        assert execute(database, "SELECT version_num FROM public.alembic_version") == [(db_check.HEAD,)]
+        assert execute(database, "SELECT version_num FROM public.alembic_version") == [(LEGACY_HEAD,)]
         assert db_check.fingerprint(database) == before
     finally:
         # Restore the disposable fixture even when running this regression on the old code.
         execute(database, "ALTER TABLE public.user_onboarding ADD COLUMN IF NOT EXISTS "
                           "updated_at timestamptz NOT NULL DEFAULT now()")
-        execute(database, f"UPDATE public.alembic_version SET version_num = '{db_check.HEAD}'")
+        execute(database, f"UPDATE public.alembic_version SET version_num = '{LEGACY_HEAD}'")
 
 
-def test_unmarked_database_retains_legacy_downgrade_and_upgrade_behavior(database):
+def test_unmarked_database_retains_legacy_downgrade_and_upgrade_behavior(legacy_database, legacy_build):
+    database = legacy_database
     before = db_check.fingerprint(database)
     execute(database, "COMMENT ON TABLE public.alembic_version IS NULL")
     try:
@@ -305,11 +375,41 @@ def test_unmarked_database_retains_legacy_downgrade_and_upgrade_behavior(databas
         assert execute(database, "SELECT version_num FROM public.alembic_version") == [("c4e8b2a1f9d3",)]
         assert not any(column["table"] == "user_onboarding" and column["column"] == "updated_at"
                        for column in db_check.fingerprint(database)["schema"]["columns"])
-        result = runner(database)
+        result = runner(database, build=legacy_build)
         assert result.returncode == 0, result.stderr
         assert db_check.fingerprint(database) == before
     finally:
         execute(database, "ALTER TABLE public.user_onboarding ADD COLUMN IF NOT EXISTS "
                           "updated_at timestamptz NOT NULL DEFAULT now()")
-        execute(database, f"UPDATE public.alembic_version SET version_num = '{db_check.HEAD}'")
+        execute(database, f"UPDATE public.alembic_version SET version_num = '{LEGACY_HEAD}'")
         execute(database, "COMMENT ON TABLE public.alembic_version IS 'autocoach:live-baseline-20261224'")
+
+
+def test_new_head_downgrade_keeps_security_boundary(database):
+    before = db_check.fingerprint(database)
+    result = subprocess.run([sys.executable, "-m", "alembic", "downgrade", "-1"],
+                            cwd=BACKEND, env=environment(database), text=True, capture_output=True)
+    assert result.returncode != 0
+    assert "redeploy the previous service-role build" in result.stderr
+    assert execute(database, "SELECT version_num FROM public.alembic_version") == [(db_check.HEAD,)]
+    assert db_check.fingerprint(database) == before
+
+
+def test_stage2_table_lock_timeout_rolls_back_cleanly(legacy_database):
+    import time
+    before = db_check.fingerprint(legacy_database)
+    blocker = psycopg2.connect(legacy_database)
+    try:
+        with blocker.cursor() as cursor:
+            cursor.execute("LOCK TABLE public.questions IN ACCESS SHARE MODE")
+        started = time.monotonic()
+        result = runner(legacy_database, MIGRATION_LOCK_TIMEOUT="5s", MIGRATION_STATEMENT_TIMEOUT="60s")
+        elapsed = time.monotonic() - started
+        assert result.returncode != 0
+        assert "migrations failed: OperationalError" in result.stderr
+        assert 4.5 <= elapsed < 15
+        assert execute(legacy_database, "SELECT version_num FROM public.alembic_version") == [(LEGACY_HEAD,)]
+        assert db_check.fingerprint(legacy_database) == before
+    finally:
+        blocker.rollback()
+        blocker.close()

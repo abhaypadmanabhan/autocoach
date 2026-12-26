@@ -71,6 +71,13 @@ final class SpeechRecognizer {
         }
     }
 
+    static func recognitionRequest(supportsOnDeviceRecognition: Bool) -> SFSpeechAudioBufferRecognitionRequest {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = supportsOnDeviceRecognition
+        return request
+    }
+
     /// Begin dictating. Appends recognized text to ``transcript`` live.
     func start() {
         guard recognizer?.isAvailable == true else {
@@ -80,8 +87,7 @@ final class SpeechRecognizer {
         cancel()
 
         let engine = AVAudioEngine()
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
+        let request = Self.recognitionRequest(supportsOnDeviceRecognition: recognizer?.supportsOnDeviceRecognition == true)
 
         // Stop any prior task before starting a new one (one active task at a time).
         do {

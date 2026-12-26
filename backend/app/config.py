@@ -1,7 +1,8 @@
+import os
 from functools import lru_cache
 from typing import List
 
-from pydantic import model_validator
+from pydantic import model_validator, PositiveInt
 from pydantic_settings import BaseSettings
 
 PRODUCTION_QDRANT_COLLECTION = "documents"
@@ -68,6 +69,18 @@ class Settings(BaseSettings):
     environment: str = "development"
 
     # Abuse controls
+    # Money lane settings: all production text leaves through OpenRouter.
+    openrouter_fallback_model: str = "openai/gpt-4o-mini"
+    health_deep_token: str = ""
+    # One validated question has at most 2,000 chars each for question, key,
+    # explanation and quote, plus four 500-char options: <= 10,000 chars.
+    # 2,048 output tokens covers the single-question test fixtures; the
+    # response validator rejects an incomplete response rather than retrying forever.
+    quiz_model_max_tokens: int = 2048
+    quiz_prompt_max_tokens: int = 50_000
+    openrouter_max_price_embedding: float = 0.02
+    quiz_request_timeout_seconds: float = 20.0
+    model_request_timeout_seconds: float = 180.0
     admin_emails: str = ""
     max_document_mb: int = 20
     max_documents_per_user: int = 2
@@ -108,6 +121,27 @@ class Settings(BaseSettings):
     # Sentry
     sentry_dsn: str | None = None
 
+    # Parser memory is budgeted per child; excess callers wait for a slot.
+    extraction_children_limit: PositiveInt = 1
+
+    @model_validator(mode="after")
+    def _hosted_models_use_openrouter(self):
+        if "RAILWAY_ENVIRONMENT_NAME" in os.environ and not self.is_hosted:
+            raise ValueError("RAILWAY_ENVIRONMENT_NAME forbids test/development mode")
+        if self.is_hosted and not self.openrouter_api_key.strip():
+            raise ValueError("OPENROUTER_API_KEY is required in hosted environments")
+        if self.openrouter_max_price_prompt < 0 or self.openrouter_max_price_completion < 0:
+            raise ValueError("Model price ceilings must be nonnegative")
+        if self.quiz_model_max_tokens < 1 or self.quiz_prompt_max_tokens < 1:
+            raise ValueError("Quiz model bounds must be positive")
+        if self.openrouter_max_price_embedding < 0 or self.model_request_timeout_seconds <= 0 or self.quiz_request_timeout_seconds <= 0:
+            raise ValueError("Embedding price and model timeout must be valid")
+        return self
+
+    @property
+    def is_hosted(self) -> bool:
+        return str(getattr(self, "environment", "development")).strip().lower() not in {"test", "development"}
+
     @model_validator(mode="after")
     def _staging_has_its_own_collection(self):
         """Refuse to start rather than read, overwrite and delete production's
@@ -124,7 +158,7 @@ class Settings(BaseSettings):
         return self
 
     def get_admin_emails(self) -> set[str]:
-        """Return normalized emails with unlimited access."""
+        """Return normalized emails eligible for the counted admin plan."""
         return {
             email.strip().lower()
             for email in self.admin_emails.split(",")

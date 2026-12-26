@@ -140,11 +140,13 @@ def test_is_pro_helper():
     assert is_pro("") is False
 
 
-def test_consume_quiz_usage_bypasses_limit_for_pro_user(mocker):
-    # Mock user as Pro
-    mocker.patch("app.services.usage.is_pro_user", return_value=True)
-    
+def test_quiz_usage_for_pro_is_counted(mocker):
+    from app.core import limits
+    consume = mocker.patch.object(limits, "consume", return_value=1)
     from app.services.usage import consume_quiz_usage_or_429
-    
-    val = consume_quiz_usage_or_429(uuid4())
-    assert val == 0
+    uid = uuid4()
+    assert consume_quiz_usage_or_429(uid) == 1
+    consume.assert_called_once_with(uid, "quiz", day=None)
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges

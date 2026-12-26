@@ -25,7 +25,7 @@ class OnboardingCreate(BaseModel):
     def _cap_topics_size(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         if v is None:
             return v
-        if len(json.dumps(v)) > MAX_LEARNING_TOPICS_BYTES:
+        if len(json.dumps(v, ensure_ascii=False).encode("utf-8")) > MAX_LEARNING_TOPICS_BYTES:
             raise ValueError(
                 f"learning_topics exceeds {MAX_LEARNING_TOPICS_BYTES}-byte cap"
             )

@@ -9,11 +9,14 @@ import type { User } from "@supabase/supabase-js";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { recoveryRedirectUrl } from "@/lib/passwordRecovery";
 import { analytics } from "@/lib/analytics";
-import { useAvatar } from "@/hooks/useAvatar";
+import { FREE_PLAN, PASSES_NOTE } from "@/lib/freePlan";
+import { AVATAR_TYPES, useAvatar } from "@/hooks/useAvatar";
 import { useToast } from "@/hooks/useToast";
 import { cn } from "@/lib/utils";
 
 import { AppShell, PageContainer } from "@/components/layout/AppShell";
+import { DeleteAccount } from "@/components/settings/DeleteAccount";
+import { ExportData } from "@/components/settings/ExportData";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -154,6 +157,8 @@ export default function SettingsPage() {
                         alt="Avatar"
                         width={96}
                         height={96}
+                        // Straight from storage: Next's optimiser refuses hosts it is not configured for.
+                        unoptimized
                         className="object-cover"
                       />
                     ) : (
@@ -170,7 +175,7 @@ export default function SettingsPage() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept={AVATAR_TYPES.join(",")}
                     className="hidden"
                     onChange={onPickFile}
                   />
@@ -222,24 +227,15 @@ export default function SettingsPage() {
             </SettingsRow>
 
             <SettingsRow label="Subscription">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <p className="text-[14px] font-medium text-[var(--fg-primary)]">
-                      Free plan
-                    </p>
-                    <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] px-1.5 py-px rounded-sm border border-[var(--line-default)] text-[var(--fg-tertiary)]">
-                      Current
-                    </span>
-                  </div>
-                  <p className="text-[13px] text-[var(--fg-secondary)] mt-0.5">
-                    Unlimited uploads, adaptive sessions, smart review.
-                  </p>
-                </div>
-                <Button variant="secondary" disabled aria-disabled="true">
-                  Coming soon
-                </Button>
-              </div>
+              <p className="text-[14px] font-medium text-[var(--fg-primary)]">
+                You are on the free plan
+              </p>
+              <ul className="mt-2 grid list-none gap-x-6 gap-y-1 p-0 text-[14px] text-[var(--fg-secondary)] sm:grid-cols-2">
+                {FREE_PLAN.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+              <p className="mt-4 text-[14px] text-[var(--fg-secondary)]">{PASSES_NOTE}</p>
             </SettingsRow>
 
             <SettingsRow label="Privacy">
@@ -247,8 +243,8 @@ export default function SettingsPage() {
                 <div>
                   <Label>Analytics</Label>
                   <p className="text-[13px] text-[var(--fg-secondary)] mt-0.5">
-                    Share anonymous usage events to help improve AutoCoach. No
-                    document content or personal data is included.
+                    Share usage events to help improve AutoCoach. They carry your
+                    account ID, never your name, email or document content.
                   </p>
                 </div>
                 <Checkbox
@@ -263,8 +259,12 @@ export default function SettingsPage() {
               </div>
             </SettingsRow>
 
+            <SettingsRow label="Your data">
+              <ExportData />
+            </SettingsRow>
+
             <SettingsRow label="Danger zone" danger>
-              <div className="flex items-center justify-between gap-4 border-2 border-[var(--danger)] p-4">
+              <div className="mb-4 flex items-center justify-between gap-4 border-2 border-[var(--danger)] p-4">
                 <div>
                   <p className="text-[14px] font-medium text-[var(--danger)]">
                     Sign out
@@ -296,6 +296,7 @@ export default function SettingsPage() {
                   </AlertDialogContent>
                 </AlertDialog>
               </div>
+              <DeleteAccount userId={user?.id ?? null} />
             </SettingsRow>
           </div>
         )}

@@ -5,13 +5,13 @@ import UniformTypeIdentifiers
 /// Files-path upload sheet (PRD §5.7). Camera scan is Phase 3 — not here.
 ///
 /// Present as `.sheet`. Requires the authenticated ``SupabaseClient`` (same
-/// instance as ``AuthStore``) so Storage uploads share the live JWT.
+/// instance as ``AuthStore``); the API client authorises each upload grant.
 struct UploadSheet: View {
     let onDocumentReady: (String) -> Void
 
     @State private var controller: DocumentUploadController
     @State private var showImporter = false
-    @State private var confirmDelete: Document?
+    @State private var showPrivacy = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -41,18 +41,11 @@ struct UploadSheet: View {
                 }
             }
 
-            if let doc = confirmDelete {
-                ACXConfirmDialog(
-                    title: "Delete document",
-                    message: "Remove “\(doc.displayTitle)” so you can upload a new one? This cannot be undone.",
-                    confirmLabel: "Delete",
-                    onConfirm: {
-                        let id = doc.id
-                        confirmDelete = nil
-                        Task { await controller.deleteDocument(id: id) }
-                    },
-                    onCancel: { confirmDelete = nil }
-                )
+        }
+        .sheet(isPresented: $showPrivacy) {
+            NavigationStack {
+                PrivacyView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showPrivacy = false } } }
             }
         }
         .fileImporter(
@@ -121,6 +114,8 @@ struct UploadSheet: View {
     @ViewBuilder
     private var content: some View {
         switch controller.phase {
+        case .consent:
+            consentBody
         case .picking:
             pickingBody
         case .uploading:
@@ -143,6 +138,26 @@ struct UploadSheet: View {
         case .failed:
             failedBody
         }
+    }
+
+    private var consentBody: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Before you upload")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(ACXColor.ink)
+            Text(controller.failure?.message ?? "AutoCoach sends your file to outside AI companies to make questions. They may not train on it.")
+                .font(.body)
+                .foregroundStyle(ACXColor.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Read the privacy policy") { showPrivacy = true }
+                .font(.body)
+                .frame(minHeight: 44)
+            Button("Agree and continue") { controller.agreeToUpload() }
+                .buttonStyle(PrimaryButtonStyle())
+            Button("Go back") { dismiss() }
+                .buttonStyle(GhostButtonStyle())
+        }
+        .padding(20)
     }
 
     private var pickingBody: some View {
@@ -221,57 +236,17 @@ struct UploadSheet: View {
                     .accessibilityLabel("File size \(Self.formatBytes(bytes))")
             }
 
-            if case .documentQuota = failure {
-                quotaList
+            if failure == .registrationUncertain {
+                Button("Open Library") { dismiss() }
+                    .buttonStyle(PrimaryButtonStyle())
+            } else {
+                Button(failure == .registrationRetryable ? "Try again" : failure == .processingTimedOut ? "Check status" : "Choose another file") {
+                    controller.retry()
+                }
+                .buttonStyle(PrimaryButtonStyle())
             }
-
-            Button(failure == .processingTimedOut ? "Check status" : "Choose another file") {
-                controller.retry()
-            }
-            .buttonStyle(PrimaryButtonStyle())
         }
         .padding(20)
-    }
-
-    private var quotaList: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Your documents")
-                .font(.headline)
-                .padding(.bottom, 10)
-            Hairline()
-            if controller.existingDocuments.isEmpty {
-                Text("Loading…")
-                    .font(.callout)
-                    .foregroundStyle(ACXColor.muted)
-                    .padding(.vertical, 14)
-            } else {
-                ForEach(controller.existingDocuments) { doc in
-                    HStack(alignment: .center, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(doc.displayTitle)
-                                .font(.body)
-                                .foregroundStyle(ACXColor.ink)
-                                .lineLimit(2)
-                            Text(doc.file_type.uppercased())
-                                .font(.callout)
-                                .foregroundStyle(ACXColor.muted)
-                        }
-                        Spacer(minLength: 8)
-                        Button("Delete") {
-                            confirmDelete = doc
-                        }
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(ACXColor.error)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .disabled(controller.isDeleting)
-                        .accessibilityLabel("Delete \(doc.displayTitle)")
-                    }
-                    .padding(.vertical, 12)
-                    Hairline()
-                }
-            }
-        }
-        .padding(.vertical, 4)
     }
 
     private static func formatBytes(_ bytes: Int) -> String {

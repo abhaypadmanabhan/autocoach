@@ -68,6 +68,10 @@ export const analytics = {
                 api_host: host,
                 capture_pageview: false, // We'll manage this if needed
                 disable_session_recording: true,
+                // Automatic click events would otherwise carry the words on screen:
+                // question text, document titles, the student's email.
+                mask_all_text: true,
+                mask_all_element_attributes: true,
             });
             isInitialized = true;
             (window as Window & { posthog?: typeof posthog }).posthog = posthog;

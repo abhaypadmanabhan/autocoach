@@ -36,6 +36,14 @@ test("a reached spend cap shows a sentence, not a code", async () => {
   });
 });
 
+test("the document limit never tells a student to delete a document or to pay", async () => {
+  const body = { detail: "Document limit reached (2). Please delete a document or upgrade your plan." };
+  assert.deepEqual(await refusal(429, body), {
+    status: 429, details: body,
+    message: "You've reached your limit of 2 documents. Everything you already added still works.",
+  });
+});
+
 for (const [name, status, body, message] of [
   ["a string detail", 404, { detail: "Document not found" }, "Document not found"],
   ["a top-level message", 400, { message: "Bad input" }, "Bad input"],

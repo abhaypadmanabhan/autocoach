@@ -159,10 +159,14 @@ struct SessionQuestionDetail: Codable, Sendable, Identifiable {
     let user_answer: String?
     /// Tri-state: `nil` if the answer was never graded (still pending / errored).
     let is_correct: Bool?
-    let correct_answer: String
+    let correct_answer: String?
     let explanation: String?
     var id: String { question_id }
     var kind: QuestionKind { QuestionKind(apiValue: question_type) }
+    // Never reveal a key from an ungraded row, even from an older server.
+    var gradedAnswer: String? { is_correct == nil ? nil : correct_answer }
+    var gradedExplanation: String? { is_correct == nil ? nil : explanation }
+    var pendingLabel: String { user_answer?.isEmpty == false ? "Not graded yet" : "Not answered" }
 }
 
 // MARK: - Free-form JSON

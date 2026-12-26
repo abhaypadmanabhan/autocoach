@@ -22,17 +22,31 @@ def test_diff_names_column_policy_and_grant_drift():
     actual = deepcopy(expected)
     column = next(item for item in actual["columns"] if item["table"] == "documents" and item["column"] == "file_size")
     column["type"] = "bigint"
-    actual["policies"] = [p for p in actual["policies"] if p["name"] != "no_access"]
+    actual["policies"] = [p for p in actual["policies"] if p["name"] != "users_select_own"]
     actual["grants"].append({"table": "documents", "grantee": "PUBLIC", "privileges": ["SELECT"]})
     assert db_check.diff(expected, actual) == [
         "columns: documents.file_size changed", "grants: documents.PUBLIC added",
-        "policies: alembic_version.no_access removed",
+        "policies: users.users_select_own removed",
     ]
 
 
 def test_identical_fingerprint_has_no_differences():
     expected = json.loads((db_check.SCHEMA / "live_public.json").read_text())["schema"]
     assert db_check.diff(expected, deepcopy(expected)) == []
+
+
+def test_diff_names_function_grants_and_default_privileges():
+    expected = {
+        "function_grants": [{"name": "stage2_count", "args": "p_user uuid", "grantee": "PUBLIC", "privileges": []}],
+        "default_privileges": [{"owner": "postgres", "schema": "public", "kind": "f", "grantee": "authenticated", "privileges": []}],
+    }
+    actual = deepcopy(expected)
+    actual["function_grants"][0]["privileges"] = ["EXECUTE"]
+    actual["default_privileges"][0]["privileges"] = ["EXECUTE"]
+    assert db_check.diff(expected, actual) == [
+        "default_privileges: postgres.public.f.authenticated changed",
+        "function_grants: stage2_count.p_user uuid.PUBLIC changed",
+    ]
 
 
 @pytest.mark.parametrize("missing_container", [False, True])

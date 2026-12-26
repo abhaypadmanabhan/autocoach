@@ -1,0 +1,6 @@
+{
+  "status": 429,
+  "body": {
+    "detail": "Rate limit exceeded. Please slow down and try again."
+  }
+}

@@ -11,10 +11,12 @@ import {
   ArrowRight,
   CheckCircle2,
 } from "lucide-react";
-import { useForm, Controller } from "react-hook-form";
+import { useForm, Controller, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
 import { createBrowserClient } from "@/lib/supabase/client";
+import { FORGOT_PASSWORD_PATH } from "@/lib/passwordRecovery";
+import { createAccount } from "@/lib/signup";
 import { signupSchema, type SignupFormData } from "@/lib/validation/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,7 +47,7 @@ function getPasswordStrength(password: string): {
 
 export default function SignupPage() {
   const [serverError, setServerError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [outcome, setOutcome] = useState<"created" | "exists" | null>(null);
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [socialLoading, setSocialLoading] = useState<"google" | "apple" | null>(null);
@@ -59,7 +61,7 @@ export default function SignupPage() {
     formState: { errors },
   } = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
-    defaultValues: { agreedToTerms: false },
+    defaultValues: { agreedToTerms: false, isAdult: false },
   });
 
   const watchedPassword = watch("password", "");
@@ -68,18 +70,9 @@ export default function SignupPage() {
   const onSubmit = async (data: SignupFormData) => {
     setLoading(true);
     setServerError(null);
-    const supabase = createBrowserClient();
-    const { error } = await supabase.auth.signUp({
-      email: data.email,
-      password: data.password,
-      options: { data: { full_name: data.name } },
-    });
-    if (error) {
-      setServerError(error.message);
-      setLoading(false);
-      return;
-    }
-    setSuccess(true);
+    const result = await createAccount(createBrowserClient(), data);
+    if (result.kind === "failed") setServerError(result.message);
+    else setOutcome(result.kind);
     setLoading(false);
   };
 
@@ -92,7 +85,36 @@ export default function SignupPage() {
     }, 800);
   };
 
-  if (success) {
+  if (outcome === "exists") {
+    return (
+      <div role="status">
+        <h1 className="font-display text-[28px] leading-[1.15] font-medium tracking-[-0.02em] text-[var(--fg-primary)]">
+          That email already has an account
+        </h1>
+        <p className="mt-3 text-[15px] text-[var(--fg-secondary)]">
+          Sign in as <strong className="break-all font-medium text-[var(--fg-primary)]">{getValues("email")}</strong>,
+          or reset the password if you don&apos;t remember it.
+        </p>
+        <div className="mt-6 space-y-4">
+          <Button size="lg" block asChild>
+            <Link href="/login">Sign in</Link>
+          </Button>
+          <Button size="lg" variant="outline" block asChild>
+            <Link href={FORGOT_PASSWORD_PATH}>Reset password</Link>
+          </Button>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOutcome(null)}
+          className="mt-6 text-[14px] text-[var(--accent-text)] underline underline-offset-4 hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink)]"
+        >
+          Use a different email
+        </button>
+      </div>
+    );
+  }
+
+  if (outcome === "created") {
     return (
       <div className="text-center py-4">
         <div className="mx-auto h-14 w-14 grid place-items-center bg-[color-mix(in_oklab,var(--success)_8%,var(--bg-elev))] border border-[color-mix(in_oklab,var(--success)_30%,var(--line-default))] mb-5">
@@ -238,38 +260,19 @@ export default function SignupPage() {
           )}
         </div>
 
-        <div className="flex items-start gap-2.5 pt-1">
-          <Controller
-            name="agreedToTerms"
-            control={control}
-            render={({ field }) => (
-              <Checkbox
-                id="terms"
-                checked={field.value}
-                onCheckedChange={(c) => field.onChange(c === true)}
-                className="mt-0.5"
-              />
-            )}
-          />
-          <label
-            htmlFor="terms"
-            className="text-[12px] text-[var(--fg-secondary)] leading-relaxed cursor-pointer"
-          >
-            I agree to the{" "}
-            <Link href="/terms" className="text-[var(--accent-text)] hover:text-[var(--ink)]">
-              Terms
-            </Link>{" "}
-            and{" "}
-            <Link href="/privacy" className="text-[var(--accent-text)] hover:text-[var(--ink)]">
-              Privacy Policy
-            </Link>
-          </label>
-        </div>
-        {errors.agreedToTerms && (
-          <p className="text-[12px] text-[var(--danger)] -mt-3">
-            {errors.agreedToTerms.message}
-          </p>
-        )}
+        <CheckRow name="agreedToTerms" control={control} error={errors.agreedToTerms?.message}>
+          I agree to the{" "}
+          <Link href="/terms" className="text-[var(--accent-text)] hover:text-[var(--ink)]">
+            Terms
+          </Link>{" "}
+          and{" "}
+          <Link href="/privacy" className="text-[var(--accent-text)] hover:text-[var(--ink)]">
+            Privacy Policy
+          </Link>
+        </CheckRow>
+        <CheckRow name="isAdult" control={control} error={errors.isAdult?.message}>
+          I am 18 or older
+        </CheckRow>
 
         <Button
           type="submit"
@@ -300,6 +303,49 @@ export default function SignupPage() {
           Sign in
         </Link>
       </p>
+    </div>
+  );
+}
+
+function CheckRow({
+  name,
+  control,
+  error,
+  children,
+}: {
+  name: "agreedToTerms" | "isAdult";
+  control: Control<SignupFormData>;
+  error?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div>
+      <div className="flex items-start gap-2.5">
+        <Controller
+          name={name}
+          control={control}
+          render={({ field }) => (
+            <Checkbox
+              id={name}
+              ref={field.ref}
+              checked={field.value}
+              onCheckedChange={(checked) => field.onChange(checked === true)}
+              aria-required="true"
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? `${name}-error` : undefined}
+              className="mt-0.5"
+            />
+          )}
+        />
+        <label htmlFor={name} className="cursor-pointer text-[14px] leading-relaxed text-[var(--fg-secondary)]">
+          {children}
+        </label>
+      </div>
+      {error && (
+        <p id={`${name}-error`} className="mt-1 text-[14px] text-[var(--danger)]">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

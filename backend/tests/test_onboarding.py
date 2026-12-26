@@ -151,3 +151,6 @@ def test_post_onboarding_partial_update_merges_existing(client, mocker):
     assert body["goal"] == "Pass my exams"  # preserved
     assert body["study_frequency"] == "Once a week"  # updated
     assert body["experience_level"] == "intermediate"  # preserved
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges

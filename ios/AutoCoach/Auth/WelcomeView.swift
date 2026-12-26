@@ -51,6 +51,14 @@ struct WelcomeView: View {
 
                 Spacer(minLength: 48)
 
+                if let notice = auth.accountNotice {
+                    Text(notice)
+                        .font(.body)
+                        .foregroundStyle(ACXColor.ink)
+                        .padding(.top, 24)
+                        .accessibilityIdentifier("account-deleted-notice")
+                }
+
                 actions
                     .padding(.top, 48)
             }
@@ -83,7 +91,7 @@ struct WelcomeView: View {
                 .buttonStyle(GhostButtonStyle())
 
             Button(action: onSignIn) {
-                Text("ALREADY HAVE AN ACCOUNT? → SIGN IN")
+                Text("Already have an account? Sign in")
                     .font(ACXFont.bodySemibold(15))
                     .kerning(1.0)
                     .foregroundStyle(ACXColor.ink)
@@ -92,11 +100,13 @@ struct WelcomeView: View {
 
             Hairline()
 
-            Text("BY CONTINUING YOU AGREE TO OUR TERMS / PRIVACY")
-                .font(ACXFont.body(15))
-                .kerning(0.6)
+            Text("By continuing, you agree to our terms and privacy policy.")
+                .font(.callout)
                 .foregroundStyle(ACXColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
+            NavigationLink("Terms of service") { TermsView() }
+                .font(.body).frame(minHeight: 44)
+            NavigationLink("Privacy policy") { PrivacyView() }
+                .font(.body).frame(minHeight: 44)
         }
     }
 }

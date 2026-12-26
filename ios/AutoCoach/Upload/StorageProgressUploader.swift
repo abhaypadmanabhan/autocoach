@@ -1,55 +1,28 @@
 import Foundation
-import Supabase
 
-/// Direct Supabase Storage upload with **real** URLSession byte progress.
-///
-/// supabase-swift 2.x `storage.upload` is fire-and-forget (no progress API yet;
-/// StorageTransferTask lands in an unreleased major). The PRD requires a
-/// determinate `ProgressHairline` driven by actual bytes sent, so this helper
-/// posts to the Storage REST endpoint and observes `URLSessionTask` progress.
+/// Sends bytes once to the backend's signed address. Progress never determines
+/// whether a request succeeded or can be sent again.
 struct StorageProgressUploader {
     static let maxBytes = 20 * 1024 * 1024
 
-    private let baseURL: URL?
-    private let apiKey: String?
     private let configuration: URLSessionConfiguration
 
-    init(
-        baseURL: URL? = AppConfig.supabaseURL,
-        apiKey: String? = AppConfig.supabaseKey,
-        configuration: URLSessionConfiguration = .default
-    ) {
-        self.baseURL = baseURL
-        self.apiKey = apiKey
+    init(configuration: URLSessionConfiguration = .default) {
         self.configuration = configuration
     }
 
-    /// Upload `data` to bucket `documents` at `objectPath`.
-    /// - Parameter onProgress: 0…1 fraction on the main actor.
     func upload(
-        supabase: SupabaseClient,
-        objectPath: String,
+        grant: UploadGrant,
         data: Data,
-        contentType: String,
         onProgress: @MainActor @escaping (Double) -> Void
     ) async throws {
-        let session = try await supabase.auth.session
-        guard let baseURL,
-              let apiKey
-        else {
-            throw APIError.configMissing("Supabase is not configured.")
+        guard grant.method == "PUT", grant.bucket == "documents",
+              grant.signed_url.scheme == "https", grant.signed_url.host != nil else {
+            throw APIError.decoding("The upload link was not valid. Choose the file again.")
         }
-
-        // URL owns escaping, so ?, # and % in a filename remain filename bytes.
-        let url = baseURL.appendingPathComponent("storage/v1/object/documents")
-            .appendingPathComponent(objectPath)
-
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        request.setValue(apiKey, forHTTPHeaderField: "apikey")
-        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        request.setValue("false", forHTTPHeaderField: "x-upsert")
+        var request = URLRequest(url: grant.signed_url)
+        request.httpMethod = "PUT"
+        for (name, value) in grant.headers { request.setValue(value, forHTTPHeaderField: name) }
         request.timeoutInterval = 120
 
         let delegate = UploadProgressDelegate(onProgress: onProgress)

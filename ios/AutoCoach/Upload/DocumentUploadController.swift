@@ -3,16 +3,55 @@ import SwiftUI
 import Supabase
 import UniformTypeIdentifiers
 
-/// Local register body — kept in Upload/ because Networking/ is owned by another lane.
+struct UploadURLRequest: Codable, Sendable {
+    let filename: String
+    let file_type: String
+    let file_size: Int
+    let consent: Bool
+}
+
+struct UploadGrant: Codable, Sendable {
+    let upload_id: String
+    let bucket: String
+    let file_path: String
+    let signed_url: URL
+    let token: String
+    let method: String
+    let headers: [String: String]
+    let expires_in: Int
+}
+
 struct RegisterDocumentRequest: Codable, Sendable {
+    let upload_id: String
     let filename: String
     let file_path: String
     let file_type: String
     let file_size: Int
 }
 
+/// An agreement belongs to one account on this device.
+@MainActor
+final class UploadConsent {
+    private let defaults: UserDefaults
+    private let prefix = "aiUploadConsent."
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    func accepted(for userID: String?) -> Bool {
+        guard let userID else { return false }
+        return defaults.bool(forKey: prefix + userID.lowercased())
+    }
+    func agree(for userID: String?) {
+        guard let userID else { return }
+        defaults.set(true, forKey: prefix + userID.lowercased())
+    }
+    func requireAgain(for userID: String?) {
+        guard let userID else { return }
+        defaults.removeObject(forKey: prefix + userID.lowercased())
+    }
+}
+
 /// Upload flow phases (PRD §5.7).
 enum UploadPhase: Equatable, Sendable {
+    case consent
     case picking
     case uploading
     case registering
@@ -21,7 +60,7 @@ enum UploadPhase: Equatable, Sendable {
     case failed
 }
 
-/// Designed failure surfaces — never a raw FastAPI `detail` string.
+/// Local recovery states plus safe, typed refusal messages from the backend.
 enum UploadFailure: Equatable, Sendable {
     case oversized(bytes: Int)
     case documentQuota
@@ -30,7 +69,10 @@ enum UploadFailure: Equatable, Sendable {
     case processingTimedOut
     case fileUnavailable
     case interrupted
+    case registrationUncertain
+    case registrationRetryable
     case generic
+    case server(String)
 
     enum RegisterRejectKind: Equatable, Sendable {
         case invalidType
@@ -43,13 +85,16 @@ enum UploadFailure: Equatable, Sendable {
     var title: String {
         switch self {
         case .oversized: return "File too large"
-        case .documentQuota: return "Document credits"
+        case .documentQuota: return "Document limit reached"
         case .registerRejected: return "Could not register"
         case .processingFailed: return "Processing failed"
         case .processingTimedOut: return "Still processing"
         case .fileUnavailable: return "Could not open file"
         case .interrupted: return "Upload interrupted"
+        case .registrationUncertain: return "Check Library"
+        case .registrationRetryable: return "Registration paused"
         case .generic: return "Upload failed"
+        case .server: return "Upload paused"
         }
     }
 
@@ -58,7 +103,7 @@ enum UploadFailure: Equatable, Sendable {
         case .oversized:
             return "That file is over 20 MB."
         case .documentQuota:
-            return "You can keep 2 documents. Delete one to add another."
+            return APIError.documentLimit.errorDescription!
         case .registerRejected(let kind):
             switch kind {
             case .invalidType: return "That file type is not supported. Choose a PDF or PPTX."
@@ -75,41 +120,46 @@ enum UploadFailure: Equatable, Sendable {
             return "Download the file to your device, then choose it again."
         case .interrupted:
             return "The connection was interrupted. Choose a file to start a new upload."
+        case .registrationUncertain:
+            return "We got no answer about registration. Your document may already be in Library. Check there before uploading again."
+        case .registrationRetryable:
+            return "Registration is unavailable right now. Try again to register the file you already uploaded."
         case .generic:
             return "Something went wrong. Choose a file to start a new upload."
+        case .server(let message): return message
         }
     }
 }
 
-/// `@MainActor` state machine for the Files → Storage → register → poll path.
+/// Files → upload grant → signed PUT → register → poll, on the main actor.
 @MainActor
 @Observable
 final class DocumentUploadController {
-    private(set) var phase: UploadPhase = .picking
+    private(set) var phase: UploadPhase
     private(set) var uploadProgress: Double = 0
     private(set) var failure: UploadFailure?
-    private(set) var existingDocuments: [Document] = []
     private(set) var readyDocumentID: String?
     private(set) var pickedFilename: String?
     private(set) var oversizedDisplayBytes: Int?
 
-    /// True while a delete-from-quota-list request is in flight.
-    private(set) var isDeleting = false
-
     private let api: APIClient
     private let supabase: SupabaseClient
+    private var userID: String? { supabase.auth.currentUser?.id.uuidString.lowercased() }
+    private let consent: UploadConsent
     private let uploader: StorageProgressUploader
     private let timing: Timing
     private var flowTask: Task<Void, Never>?
     private var flowID = UUID()
     private var registeredDocumentID: String?
+    private var registration: RegisterDocumentRequest?
+    private var registrationUserID: String?
+    private var registrationAttempts = 0
     private var wasBackgroundedDuringTransfer = false
 
     struct Timing: Sendable {
         var pollInterval: Duration = .seconds(2)
         var processingTimeout: Duration = .seconds(120)
         var retryDelay: Duration = .seconds(1)
-        var registerRetryLimit = 3
     }
 
     private enum PipelineError: Error { case processingTimedOut }
@@ -129,11 +179,14 @@ final class DocumentUploadController {
     init(
         api: APIClient,
         supabase: SupabaseClient,
+        consent: UploadConsent = .init(),
         uploader: StorageProgressUploader = .init(),
         timing: Timing = .init()
     ) {
         self.api = api
         self.supabase = supabase
+        self.consent = consent
+        self.phase = consent.accepted(for: supabase.auth.currentUser?.id.uuidString) ? .picking : .consent
         self.uploader = uploader
         self.timing = timing
     }
@@ -163,20 +216,36 @@ final class DocumentUploadController {
 
     func resetToPicking() {
         cancelInFlight()
-        phase = .picking
+        phase = consent.accepted(for: supabase.auth.currentUser?.id.uuidString) ? .picking : .consent
         uploadProgress = 0
         failure = nil
-        existingDocuments = []
         readyDocumentID = nil
         pickedFilename = nil
         oversizedDisplayBytes = nil
         registeredDocumentID = nil
+        registration = nil
+        registrationUserID = nil
+        registrationAttempts = 0
         wasBackgroundedDuringTransfer = false
-        isDeleting = false
     }
 
     func retry() {
-        if failure == .processingTimedOut, let documentID = registeredDocumentID {
+        if failure == .registrationRetryable, let registration, registrationAttempts < 3 {
+            guard userID == registrationUserID else { resetToPicking(); return }
+            cancelInFlight()
+            let id = flowID
+            failure = nil
+            phase = .registering
+            flowTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let document = try await self.register(registration)
+                    try self.checkCurrentRun(id)
+                    self.registeredDocumentID = document.id
+                    await self.finishProcessing(documentID: document.id, runID: id)
+                } catch { await self.fail(error, runID: id) }
+            }
+        } else if failure == .processingTimedOut, let documentID = registeredDocumentID {
             cancelInFlight()
             let id = flowID
             failure = nil
@@ -195,25 +264,18 @@ final class DocumentUploadController {
         failure = .fileUnavailable
     }
 
+    func agreeToUpload() {
+        consent.agree(for: userID)
+        resetToPicking()
+    }
+
     /// Start the full pipeline for a security-scoped file URL from `.fileImporter`.
     func start(with url: URL) {
         resetToPicking()
+        guard consent.accepted(for: userID) else { return }
         let id = flowID
         flowTask = Task { [weak self] in
             await self?.run(url: url, runID: id)
-        }
-    }
-
-    func deleteDocument(id: String) async {
-        guard !isDeleting else { return }
-        isDeleting = true
-        defer { isDeleting = false }
-        do {
-            try await api.delete("/documents/\(id)")
-            existingDocuments.removeAll { $0.id == id }
-        } catch {
-            // Keep quota UI up; surface a soft failure without raw detail.
-            failure = .documentQuota
         }
     }
 
@@ -252,18 +314,16 @@ final class DocumentUploadController {
                 return
             }
 
-            let userId = try await currentUserID()
-            try checkCurrentRun(runID)
-            let documentFolderID = UUID().uuidString.lowercased()
-            let objectPath = "\(userId)/\(documentFolderID)/\(Self.storageFilename(filename))"
-
+            guard consent.accepted(for: userID) else { phase = .consent; return }
             phase = .uploading
             uploadProgress = 0
+            let grant: UploadGrant = try await api.post("/documents/upload-url", body: UploadURLRequest(
+                filename: filename, file_type: fileType, file_size: data.count, consent: consent.accepted(for: userID)
+            ))
+            try checkCurrentRun(runID)
             try await uploader.upload(
-                supabase: supabase,
-                objectPath: objectPath,
+                grant: grant,
                 data: data,
-                contentType: fileType.contentType,
                 onProgress: { [weak self] fraction in
                     guard let self, self.flowID == runID, self.phase == .uploading else { return }
                     self.uploadProgress = fraction
@@ -272,20 +332,38 @@ final class DocumentUploadController {
             try checkCurrentRun(runID)
 
             phase = .registering
-            let registered = try await registerWithRetry(
-                RegisterDocumentRequest(
+            let body = RegisterDocumentRequest(
+                    upload_id: grant.upload_id,
                     filename: filename,
-                    file_path: objectPath,
-                    file_type: fileType.apiValue,
+                    file_path: grant.file_path,
+                    file_type: fileType,
                     file_size: data.count
-                )
             )
+            registration = body
+            registrationUserID = userID
+            let registered = try await register(body)
             try checkCurrentRun(runID)
             registeredDocumentID = registered.id
             await finishProcessing(documentID: registered.id, runID: runID)
         } catch {
             await fail(error, runID: runID)
         }
+    }
+
+    /// Per-minute refusals retry automatically; a 503 waits for the student's tap.
+    /// All attempts share the same body and the same three-request budget.
+    private func register(_ body: RegisterDocumentRequest) async throws -> Document {
+        var backoff = timing.retryDelay
+        while registrationAttempts < 3 {
+            registrationAttempts += 1
+            do { return try await api.post("/documents/register", body: body) }
+            catch let error as APIError {
+                guard case .rateLimited = error, registrationAttempts < 3 else { throw error }
+                try await Task.sleep(for: backoff)
+                backoff *= 2
+            }
+        }
+        preconditionFailure("All registration attempts return or throw")
     }
 
     private func checkCurrentRun(_ id: UUID) throws {
@@ -313,7 +391,23 @@ final class DocumentUploadController {
 
     private func fail(_ error: Error, runID: UUID) async {
         guard flowID == runID, !Task.isCancelled else { return }
+        let wasRegistering = phase == .registering
         phase = .failed
+        if wasRegistering, let apiError = error as? APIError {
+            switch apiError {
+            case .http(503, _), .spendStopped:
+                failure = registrationAttempts < 3 ? .registrationRetryable
+                    : .server("Registration is still unavailable. Please try uploading later.")
+                return
+            case .network, .decoding:
+                failure = .registrationUncertain
+                return
+            case .http(let status, _) where status >= 500:
+                failure = .registrationUncertain
+                return
+            default: break
+            }
+        }
         if error is PipelineError {
             failure = .processingTimedOut
             return
@@ -328,14 +422,15 @@ final class DocumentUploadController {
             failure = .oversized(bytes: bytes)
             oversizedDisplayBytes = bytes
             _ = detail // never surface raw detail
-        case .rateLimited(let detail):
-            if Self.isDocumentQuota(detail) {
-                failure = .documentQuota
-                await refreshDocumentsForQuota(runID: runID)
-            } else {
-                // The bounded per-minute retries have been exhausted.
-                failure = .generic
-            }
+        case .consentRequired:
+            consent.requireAgain(for: userID)
+            phase = .consent
+            failure = .server(apiError.errorDescription ?? "Please confirm before uploading.")
+        case .documentLimit:
+            failure = .documentQuota
+        case .rateLimited, .dailyQuota, .reviewLimit, .uploadLimit, .searchLimit,
+             .storageFull, .uploadNotAuthorised, .spendStopped:
+            failure = .server(apiError.errorDescription ?? "Uploads are paused.")
         case .http(let status, let detail) where status == 400:
             failure = .registerRejected(kind: Self.classifyRegister400(detail))
         case .unauthorized:
@@ -344,28 +439,6 @@ final class DocumentUploadController {
             failure = .interrupted
         default:
             failure = .generic
-        }
-    }
-
-    private func registerWithRetry(_ body: RegisterDocumentRequest) async throws -> Document {
-        var backoff = timing.retryDelay
-        var retries = 0
-        while true {
-            try Task.checkCancellation()
-            do {
-                let doc: Document = try await api.post("/documents/register", body: body)
-                return doc
-            } catch let err as APIError {
-                if case .rateLimited(let detail) = err, !Self.isDocumentQuota(detail),
-                   retries < timing.registerRetryLimit {
-                    // Per-minute limiter — silent backoff, no user-facing error.
-                    try await Task.sleep(for: backoff)
-                    backoff = min(backoff * 2, .seconds(8))
-                    retries += 1
-                    continue
-                }
-                throw err
-            }
         }
     }
 
@@ -408,56 +481,12 @@ final class DocumentUploadController {
         }
     }
 
-    private func refreshDocumentsForQuota(runID: UUID) async {
-        do {
-            let list: DocumentListResponse = try await api.get("/documents/")
-            try checkCurrentRun(runID)
-            existingDocuments = list.documents
-        } catch {
-            if flowID == runID { existingDocuments = [] }
-        }
-    }
-
-    private func currentUserID() async throws -> String {
-        let session = try await supabase.auth.session
-        return session.user.id.uuidString.lowercased()
-    }
-
     // MARK: - Helpers
 
-    private struct FileKind {
-        let apiValue: String
-        let contentType: String
-    }
-
-    // Keep this component rule aligned with the web hook and its test vectors.
-    // The extension is validated; exclude slashes and URL query/fragment/escape markers.
-    static func storageFilename(_ filename: String) -> String {
-        guard let dot = filename.lastIndex(of: ".") else { return "document" }
-        let stem = String(filename[..<dot]).decomposedStringWithCanonicalMapping
-            .replacingOccurrences(of: "[\u{0300}-\u{036f}]", with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"[^A-Za-z0-9!.*'() &$=@;:+,-]+"#, with: "-", options: .regularExpression)
-            .trimmingCharacters(in: CharacterSet(charactersIn: ". -"))
-        return "\(stem.isEmpty ? "document" : stem)\(filename[dot...])"
-    }
-
-    private static func fileType(for filename: String) -> FileKind? {
+    private static func fileType(for filename: String) -> String? {
         guard let dot = filename.lastIndex(of: ".") else { return nil }
         let ext = filename[filename.index(after: dot)...].lowercased()
-        switch ext {
-        case "pdf": return FileKind(apiValue: "pdf", contentType: "application/pdf")
-        case "pptx":
-            return FileKind(
-                apiValue: "pptx",
-                contentType: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-            )
-        default: return nil
-        }
-    }
-
-    private static func isDocumentQuota(_ detail: String) -> Bool {
-        let lower = detail.lowercased()
-        return lower.contains("document limit") || lower.contains("delete a document")
+        return ["pdf", "pptx"].contains(ext) ? ext : nil
     }
 
     private static func classifyRegister400(_ detail: String) -> UploadFailure.RegisterRejectKind {

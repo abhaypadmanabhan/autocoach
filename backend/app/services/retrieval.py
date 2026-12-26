@@ -7,9 +7,11 @@ import threading
 from collections import Counter, OrderedDict
 
 from app.core.supabase import supabase_admin
+from app.services.work_stops import propagate_stop
 from app.observability.langfuse import observe
 from app.services.embeddings import get_embeddings
-from app.core.qdrant import search_vectors
+from app.services.llm import SpendCapReached
+from app.core.qdrant import search_vectors, owner_filter
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +22,7 @@ logger = logging.getLogger(__name__)
     capture_input=False,
     capture_output=False,
 )
-def retrieve_relevant_chunks(query: str, document_id: str, top_k: int = 5) -> list[dict]:
+def retrieve_relevant_chunks(query: str, document_id: str, top_k: int = 5, *, user_id: str) -> list[dict]:
     """
     Retrieve relevant chunks from a document based on a query.
 
@@ -34,6 +36,8 @@ def retrieve_relevant_chunks(query: str, document_id: str, top_k: int = 5) -> li
         [{"id": str, "content": str, "chunk_index": int, "score": float}]
         where "id" is the stable Qdrant point ID.
     """
+    owner_filter(user_id, document_id)
+    _owned_document(document_id, user_id)
     try:
         # Get embedding for the query
         embeddings = get_embeddings([query])
@@ -47,13 +51,17 @@ def retrieve_relevant_chunks(query: str, document_id: str, top_k: int = 5) -> li
         results = search_vectors(
             query_embedding=query_embedding,
             document_id=document_id,
+            user_id=user_id,
             top_k=top_k
         )
         
         logger.info(f"Retrieved {len(results)} relevant chunks for document {document_id}")
         return results
+    except SpendCapReached:
+        raise
     except Exception as e:
-        logger.error(f"Failed to retrieve relevant chunks: {e}")
+        propagate_stop(e)
+        logger.error("Retrieval failed (%s)", type(e).__name__)
         return []
 
 
@@ -113,7 +121,7 @@ class _Bm25Index:
         return [pos for _, pos in scored]
 
 
-_index_cache: "OrderedDict[str, tuple[int, _Bm25Index]]" = OrderedDict()
+_index_cache: "OrderedDict[tuple[str, str], tuple[int, _Bm25Index]]" = OrderedDict()
 _index_lock = threading.Lock()
 
 
@@ -132,50 +140,53 @@ def _load_chunks(document_id: str) -> list[dict]:
     """Every chunk row of a document in order, paging past Supabase's
     1000-row response limit."""
     rows: list[dict] = []
+    last = None
     while True:
-        res = (
-            supabase_admin.table("chunks")
-            .select("id, content, chunk_index, metadata")
-            .eq("document_id", document_id)
-            .order("chunk_index")
-            .range(len(rows), len(rows) + _PAGE_ROWS - 1)
-            .execute()
-        )
+        query = (supabase_admin.table("chunks").select("id, content, chunk_index, metadata")
+                 .eq("document_id", document_id).order("id").limit(_PAGE_ROWS))
+        if last is not None:
+            query = query.gt("id", last)
+        res = query.execute()
         page = res.data or []
         rows.extend(page)
         if len(page) < _PAGE_ROWS:
-            return rows
+            return sorted(rows, key=lambda row: row["chunk_index"])
+        last = page[-1]["id"]
 
 
-def _document_index(document_id: str) -> _Bm25Index:
+def _document_index(document_id: str, user_id: str) -> _Bm25Index:
     """BM25 index for a document, cached per (document, chunk count) so a
     re-ingested document is rebuilt rather than served stale."""
+    key = (user_id, document_id)
     count = _chunk_count(document_id)
     with _index_lock:
-        cached = _index_cache.get(document_id)
+        cached = _index_cache.get(key)
         if cached and cached[0] == count:
-            _index_cache.move_to_end(document_id)
+            _index_cache.move_to_end(key)
             return cached[1]
     index = _Bm25Index(_load_chunks(document_id) if count else [])
     with _index_lock:
-        _index_cache[document_id] = (count, index)
-        _index_cache.move_to_end(document_id)
+        _index_cache[key] = (count, index)
+        _index_cache.move_to_end(key)
         while len(_index_cache) > _CACHE_DOCUMENTS:
             _index_cache.popitem(last=False)
     return index
 
 
-def _dense_ranking(query: str, document_id: str, limit: int) -> list[int]:
+def _dense_ranking(query: str, document_id: str, limit: int, user_id: str) -> list[int]:
     """chunk_index values from the vector search, best first; [] when the
     embedding or vector service is down."""
     try:
         embeddings = get_embeddings([query])
         if not embeddings:
             return []
-        hits = search_vectors(query_embedding=embeddings[0], document_id=document_id, top_k=limit)
+        hits = search_vectors(query_embedding=embeddings[0], document_id=document_id, top_k=limit, user_id=user_id)
         return [h["chunk_index"] for h in hits]
+    except SpendCapReached:
+        raise
     except Exception as e:
-        logger.warning("Dense search failed for document %s, using BM25 only: %s", document_id, e)
+        propagate_stop(e)
+        logger.warning("Dense search failed for document %s, using BM25 only: %s", document_id, type(e).__name__)
         return []
 
 
@@ -185,7 +196,7 @@ def _dense_ranking(query: str, document_id: str, limit: int) -> list[int]:
     capture_input=False,
     capture_output=False,
 )
-def retrieve_for_concept(document_id: str, concept: dict, top_k: int = 6) -> list[dict]:
+def retrieve_for_concept(document_id: str, concept: dict, top_k: int = 6, *, user_id: str) -> list[dict]:
     """Passages that explain one concept of a document.
 
     Dense search on "name: description" and in-process BM25 over the
@@ -200,24 +211,27 @@ def retrieve_for_concept(document_id: str, concept: dict, top_k: int = 6) -> lis
     Degrades to BM25 alone when dense search fails and to dense alone when
     the chunk rows cannot be read; `[]` when nothing matches.
     """
+    owner_filter(user_id, document_id)
+    _owned_document(document_id, user_id)
     name = concept.get("concept_name") or concept.get("name") or ""
     description = concept.get("concept_description") or concept.get("description") or ""
     query = f"{name}: {description}" if description else name
 
     try:
-        index = _document_index(document_id)
+        index = _document_index(document_id, user_id)
     except Exception as e:
+        propagate_stop(e)
         # No chunk rows to rank lexically; the vector search holds its own
         # copy of each passage, so serve those rather than no question.
-        logger.warning("Lexical index failed for document %s, using dense search only: %s", document_id, e)
-        return retrieve_relevant_chunks(query=query, document_id=document_id, top_k=top_k)
+        logger.warning("Lexical index failed for document %s, using dense search only: %s", document_id, type(e).__name__)
+        return retrieve_relevant_chunks(query=query, document_id=document_id, top_k=top_k, user_id=user_id)
     if not index.chunks:
         return []
     by_chunk_index = {c["chunk_index"]: c for c in index.chunks}
 
     fused: dict[int, float] = {}
     lexical = [index.chunks[pos]["chunk_index"] for pos in index.rank(query)[: top_k * 2]]
-    dense = [i for i in _dense_ranking(query, document_id, top_k * 2) if i in by_chunk_index]
+    dense = [i for i in _dense_ranking(query, document_id, top_k * 2, user_id) if i in by_chunk_index]
     for ranking in (dense, lexical):
         for rank, chunk_index in enumerate(ranking):
             fused[chunk_index] = fused.get(chunk_index, 0.0) + 1.0 / (_RRF_K + rank + 1)
@@ -250,3 +264,15 @@ def retrieve_for_concept(document_id: str, concept: dict, top_k: int = 6) -> lis
         }
         for i in sorted(chosen)
     ]
+
+
+def _owned_document(document_id: str, user_id: str) -> None:
+    owner_filter(user_id, document_id)
+    rows = supabase_admin.table("documents").select("id").eq("id", document_id).eq("user_id", str(user_id)).execute().data
+    if not rows:
+        raise PermissionError("Document not found for owner")
+
+
+def drop_document_cache(document_id: str, user_id: str) -> None:
+    with _index_lock:
+        _index_cache.pop((str(user_id), str(document_id)), None)

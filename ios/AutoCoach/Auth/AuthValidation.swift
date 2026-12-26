@@ -30,8 +30,8 @@ enum AuthValidation {
         return nil
     }
 
-    static func isValidSignup(email: String, password: String) -> Bool {
-        emailProblem(email) == nil && passwordProblem(password) == nil
+    static func isValidSignup(email: String, password: String, ageConfirmed: Bool) -> Bool {
+        ageConfirmed && emailProblem(email) == nil && passwordProblem(password) == nil
     }
 
     static func isValidLogin(email: String, password: String) -> Bool {

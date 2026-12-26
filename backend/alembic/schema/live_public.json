@@ -1,11 +1,9 @@
 {
  "_meta": {
-  "captured": "2026-12-24",
-  "project": "autocoach (production)",
-  "server_version": "17.12",
-  "alembic_version": "a1c7f4d2e8b9",
-  "query": "introspect_public.sql",
-  "md5_jsonb_text": "040ae513deab6fec77f720c322c09eb3"
+  "captured": "2026-12-26",
+  "source": "disposable supabase/postgres:17.12.0.013",
+  "alembic_version": "b7d2e9f1a603",
+  "query": "introspect_public.sql"
  },
  "schema": {
   "enums": [
@@ -31,22 +29,8 @@
   "views": [],
   "grants": [
    {
-    "table": "alembic_version",
-    "grantee": "anon",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "alembic_version",
-    "grantee": "authenticated",
+    "table": "account_deletions",
+    "grantee": "service_role",
     "privileges": [
      "DELETE",
      "INSERT",
@@ -74,63 +58,7 @@
    },
    {
     "table": "chunks",
-    "grantee": "anon",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "chunks",
-    "grantee": "authenticated",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "chunks",
     "grantee": "service_role",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "concepts",
-    "grantee": "anon",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "concepts",
-    "grantee": "authenticated",
     "privileges": [
      "DELETE",
      "INSERT",
@@ -158,34 +86,6 @@
    },
    {
     "table": "documents",
-    "grantee": "anon",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "documents",
-    "grantee": "authenticated",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "documents",
     "grantee": "service_role",
     "privileges": [
      "DELETE",
@@ -199,8 +99,8 @@
     ]
    },
    {
-    "table": "questions",
-    "grantee": "anon",
+    "table": "model_months",
+    "grantee": "service_role",
     "privileges": [
      "DELETE",
      "INSERT",
@@ -213,8 +113,8 @@
     ]
    },
    {
-    "table": "questions",
-    "grantee": "authenticated",
+    "table": "plan_limits",
+    "grantee": "service_role",
     "privileges": [
      "DELETE",
      "INSERT",
@@ -242,34 +142,6 @@
    },
    {
     "table": "quiz_sessions",
-    "grantee": "anon",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "quiz_sessions",
-    "grantee": "authenticated",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "quiz_sessions",
     "grantee": "service_role",
     "privileges": [
      "DELETE",
@@ -283,8 +155,8 @@
     ]
    },
    {
-    "table": "user_concept_mastery",
-    "grantee": "anon",
+    "table": "shared_rate_windows",
+    "grantee": "service_role",
     "privileges": [
      "DELETE",
      "INSERT",
@@ -297,8 +169,64 @@
     ]
    },
    {
-    "table": "user_concept_mastery",
-    "grantee": "authenticated",
+    "table": "spend_draws",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "spend_reservations",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "upload_consents",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "upload_grants",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "table": "usage_counters",
+    "grantee": "service_role",
     "privileges": [
      "DELETE",
      "INSERT",
@@ -326,63 +254,14 @@
    },
    {
     "table": "user_daily_usage",
-    "grantee": "anon",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "user_daily_usage",
     "grantee": "authenticated",
     "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
+     "SELECT"
     ]
    },
    {
     "table": "user_daily_usage",
     "grantee": "service_role",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "user_onboarding",
-    "grantee": "anon",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "user_onboarding",
-    "grantee": "authenticated",
     "privileges": [
      "DELETE",
      "INSERT",
@@ -410,30 +289,9 @@
    },
    {
     "table": "users",
-    "grantee": "anon",
-    "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
-    ]
-   },
-   {
-    "table": "users",
     "grantee": "authenticated",
     "privileges": [
-     "DELETE",
-     "INSERT",
-     "MAINTAIN",
-     "REFERENCES",
-     "SELECT",
-     "TRIGGER",
-     "TRUNCATE",
-     "UPDATE"
+     "SELECT"
     ]
    },
    {
@@ -454,6 +312,11 @@
   "tables": [
    {
     "rls": true,
+    "table": "account_deletions",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
     "table": "alembic_version",
     "rls_forced": false
    },
@@ -474,12 +337,52 @@
    },
    {
     "rls": true,
+    "table": "model_months",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "plan_limits",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
     "table": "questions",
     "rls_forced": false
    },
    {
     "rls": true,
     "table": "quiz_sessions",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "shared_rate_windows",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "spend_draws",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "spend_reservations",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "upload_consents",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "upload_grants",
+    "rls_forced": false
+   },
+   {
+    "rls": true,
+    "table": "usage_counters",
     "rls_forced": false
    },
    {
@@ -504,6 +407,60 @@
    }
   ],
   "columns": [
+   {
+    "type": "integer",
+    "table": "account_deletions",
+    "column": "attempts",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "account_deletions",
+    "column": "completed_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "account_deletions",
+    "column": "last_error",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "jsonb",
+    "table": "account_deletions",
+    "column": "parts_done",
+    "default": "'{}'::jsonb",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "account_deletions",
+    "column": "requested_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "account_deletions",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
    {
     "type": "character varying(32)",
     "table": "alembic_version",
@@ -778,6 +735,96 @@
     "type": "uuid",
     "table": "documents",
     "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "model_months",
+    "column": "alert50_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "model_months",
+    "column": "alert80_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "model_months",
+    "column": "budget",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "date",
+    "table": "model_months",
+    "column": "month",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "model_months",
+    "column": "reserved",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "model_months",
+    "column": "spent",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "model_months",
+    "column": "stopped_at",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "plan_limits",
+    "column": "key",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "plan_limits",
+    "column": "plan",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "plan_limits",
+    "column": "value",
     "default": null,
     "identity": "",
     "not_null": true,
@@ -1099,6 +1146,312 @@
     "generated": ""
    },
    {
+    "type": "bigint",
+    "table": "shared_rate_windows",
+    "column": "hits",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "shared_rate_windows",
+    "column": "key",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "shared_rate_windows",
+    "column": "started_at",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "integer",
+    "table": "shared_rate_windows",
+    "column": "window_seconds",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "spend_draws",
+    "column": "actual",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "spend_draws",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "spend_draws",
+    "column": "id",
+    "default": "gen_random_uuid()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "spend_draws",
+    "column": "maximum",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "spend_draws",
+    "column": "reservation_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "spend_reservations",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "spend_reservations",
+    "column": "drawn",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "spend_reservations",
+    "column": "expires_at",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "spend_reservations",
+    "column": "feature",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "spend_reservations",
+    "column": "id",
+    "default": "gen_random_uuid()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "date",
+    "table": "spend_reservations",
+    "column": "month",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "spend_reservations",
+    "column": "ref",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "spend_reservations",
+    "column": "reserved",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "numeric",
+    "table": "spend_reservations",
+    "column": "spent",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "spend_reservations",
+    "column": "status",
+    "default": "'open'::text",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "spend_reservations",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "upload_consents",
+    "column": "consented_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "upload_consents",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "upload_grants",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "bigint",
+    "table": "upload_grants",
+    "column": "declared_bytes",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "upload_grants",
+    "column": "document_id",
+    "default": null,
+    "identity": "",
+    "not_null": false,
+    "generated": ""
+   },
+   {
+    "type": "timestamp with time zone",
+    "table": "upload_grants",
+    "column": "expires_at",
+    "default": "(now() + '02:00:00'::interval)",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "upload_grants",
+    "column": "file_path",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "upload_grants",
+    "column": "id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "upload_grants",
+    "column": "status",
+    "default": "'pending'::text",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "upload_grants",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "date",
+    "table": "usage_counters",
+    "column": "day",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "text",
+    "table": "usage_counters",
+    "column": "key",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "bigint",
+    "table": "usage_counters",
+    "column": "used",
+    "default": "0",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
+    "type": "uuid",
+    "table": "usage_counters",
+    "column": "user_id",
+    "default": null,
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
     "type": "uuid",
     "table": "user_concept_mastery",
     "column": "concept_id",
@@ -1380,6 +1733,11 @@
   ],
   "indexes": [
    {
+    "def": "CREATE UNIQUE INDEX account_deletions_pkey ON public.account_deletions USING btree (user_id)",
+    "name": "account_deletions_pkey",
+    "table": "account_deletions"
+   },
+   {
     "def": "CREATE UNIQUE INDEX alembic_version_pkc ON public.alembic_version USING btree (version_num)",
     "name": "alembic_version_pkc",
     "table": "alembic_version"
@@ -1425,6 +1783,16 @@
     "table": "documents"
    },
    {
+    "def": "CREATE UNIQUE INDEX model_months_pkey ON public.model_months USING btree (month)",
+    "name": "model_months_pkey",
+    "table": "model_months"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX plan_limits_pkey ON public.plan_limits USING btree (plan, key)",
+    "name": "plan_limits_pkey",
+    "table": "plan_limits"
+   },
+   {
     "def": "CREATE INDEX idx_questions_session_id ON public.questions USING btree (session_id)",
     "name": "idx_questions_session_id",
     "table": "questions"
@@ -1453,6 +1821,56 @@
     "def": "CREATE UNIQUE INDEX quiz_sessions_pkey ON public.quiz_sessions USING btree (id)",
     "name": "quiz_sessions_pkey",
     "table": "quiz_sessions"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX shared_rate_windows_pkey ON public.shared_rate_windows USING btree (key)",
+    "name": "shared_rate_windows_pkey",
+    "table": "shared_rate_windows"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX spend_draws_pkey ON public.spend_draws USING btree (id)",
+    "name": "spend_draws_pkey",
+    "table": "spend_draws"
+   },
+   {
+    "def": "CREATE INDEX spend_reservations_expiry ON public.spend_reservations USING btree (expires_at) WHERE (status = 'open'::text)",
+    "name": "spend_reservations_expiry",
+    "table": "spend_reservations"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX spend_reservations_open_ref ON public.spend_reservations USING btree (user_id, feature, ref) WHERE (status = 'open'::text)",
+    "name": "spend_reservations_open_ref",
+    "table": "spend_reservations"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX spend_reservations_pkey ON public.spend_reservations USING btree (id)",
+    "name": "spend_reservations_pkey",
+    "table": "spend_reservations"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX upload_consents_pkey ON public.upload_consents USING btree (user_id)",
+    "name": "upload_consents_pkey",
+    "table": "upload_consents"
+   },
+   {
+    "def": "CREATE INDEX upload_grants_active ON public.upload_grants USING btree (user_id, expires_at) WHERE (status <> 'expired'::text)",
+    "name": "upload_grants_active",
+    "table": "upload_grants"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX upload_grants_file_path_key ON public.upload_grants USING btree (file_path)",
+    "name": "upload_grants_file_path_key",
+    "table": "upload_grants"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX upload_grants_pkey ON public.upload_grants USING btree (id)",
+    "name": "upload_grants_pkey",
+    "table": "upload_grants"
+   },
+   {
+    "def": "CREATE UNIQUE INDEX usage_counters_pkey ON public.usage_counters USING btree (user_id, key, day)",
+    "name": "usage_counters_pkey",
+    "table": "usage_counters"
    },
    {
     "def": "CREATE INDEX ix_user_concept_mastery_concept_id ON public.user_concept_mastery USING btree (concept_id)",
@@ -1502,233 +1920,24 @@
   ],
   "policies": [
    {
-    "cmd": "ALL",
-    "name": "no_access",
-    "roles": [
-     "public"
-    ],
-    "table": "alembic_version",
-    "using": "false",
-    "permissive": "RESTRICTIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "INSERT",
-    "name": "Users can insert chunks for own documents",
-    "roles": [
-     "public"
-    ],
-    "table": "chunks",
-    "using": null,
-    "permissive": "PERMISSIVE",
-    "with_check": "(EXISTS ( SELECT 1\n   FROM documents\n  WHERE ((documents.id = chunks.document_id) AND (documents.user_id = auth.uid()))))"
-   },
-   {
-    "cmd": "SELECT",
-    "name": "Users can view chunks of own documents",
-    "roles": [
-     "public"
-    ],
-    "table": "chunks",
-    "using": "(EXISTS ( SELECT 1\n   FROM documents\n  WHERE ((documents.id = chunks.document_id) AND (documents.user_id = auth.uid()))))",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "SELECT",
-    "name": "concepts_select_authenticated",
-    "roles": [
-     "public"
-    ],
-    "table": "concepts",
-    "using": "(auth.role() = 'authenticated'::text)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "DELETE",
-    "name": "Users can delete own documents",
-    "roles": [
-     "public"
-    ],
-    "table": "documents",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "INSERT",
-    "name": "Users can insert own documents",
-    "roles": [
-     "public"
-    ],
-    "table": "documents",
-    "using": null,
-    "permissive": "PERMISSIVE",
-    "with_check": "(auth.uid() = user_id)"
-   },
-   {
-    "cmd": "UPDATE",
-    "name": "Users can update own documents",
-    "roles": [
-     "public"
-    ],
-    "table": "documents",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "SELECT",
-    "name": "Users can view own documents",
-    "roles": [
-     "public"
-    ],
-    "table": "documents",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "INSERT",
-    "name": "Users can insert questions in own sessions",
-    "roles": [
-     "public"
-    ],
-    "table": "questions",
-    "using": null,
-    "permissive": "PERMISSIVE",
-    "with_check": "(EXISTS ( SELECT 1\n   FROM quiz_sessions\n  WHERE ((quiz_sessions.id = questions.session_id) AND (quiz_sessions.user_id = auth.uid()))))"
-   },
-   {
-    "cmd": "UPDATE",
-    "name": "Users can update questions in own sessions",
-    "roles": [
-     "public"
-    ],
-    "table": "questions",
-    "using": "(EXISTS ( SELECT 1\n   FROM quiz_sessions\n  WHERE ((quiz_sessions.id = questions.session_id) AND (quiz_sessions.user_id = auth.uid()))))",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "SELECT",
-    "name": "Users can view questions from own sessions",
-    "roles": [
-     "public"
-    ],
-    "table": "questions",
-    "using": "(EXISTS ( SELECT 1\n   FROM quiz_sessions\n  WHERE ((quiz_sessions.id = questions.session_id) AND (quiz_sessions.user_id = auth.uid()))))",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "INSERT",
-    "name": "Users can insert own quiz sessions",
-    "roles": [
-     "public"
-    ],
-    "table": "quiz_sessions",
-    "using": null,
-    "permissive": "PERMISSIVE",
-    "with_check": "(auth.uid() = user_id)"
-   },
-   {
-    "cmd": "UPDATE",
-    "name": "Users can update own quiz sessions",
-    "roles": [
-     "public"
-    ],
-    "table": "quiz_sessions",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "SELECT",
-    "name": "Users can view own quiz sessions",
-    "roles": [
-     "public"
-    ],
-    "table": "quiz_sessions",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "ALL",
-    "name": "mastery_all_own",
-    "roles": [
-     "public"
-    ],
-    "table": "user_concept_mastery",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "SELECT",
-    "name": "mastery_select_own",
-    "roles": [
-     "public"
-    ],
-    "table": "user_concept_mastery",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "ALL",
-    "name": "usage_all_own",
-    "roles": [
-     "public"
-    ],
-    "table": "user_daily_usage",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
     "cmd": "SELECT",
     "name": "usage_select_own",
     "roles": [
-     "public"
+     "authenticated"
     ],
     "table": "user_daily_usage",
-    "using": "(auth.uid() = user_id)",
+    "using": "(user_id = ( SELECT auth.uid() AS uid))",
     "permissive": "PERMISSIVE",
     "with_check": null
-   },
-   {
-    "cmd": "ALL",
-    "name": "Users can manage own onboarding",
-    "roles": [
-     "public"
-    ],
-    "table": "user_onboarding",
-    "using": "(auth.uid() = user_id)",
-    "permissive": "PERMISSIVE",
-    "with_check": "(auth.uid() = user_id)"
    },
    {
     "cmd": "SELECT",
     "name": "users_select_own",
     "roles": [
-     "public"
+     "authenticated"
     ],
     "table": "users",
-    "using": "(auth.uid() = id)",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "UPDATE",
-    "name": "users_update_own",
-    "roles": [
-     "public"
-    ],
-    "table": "users",
-    "using": "(auth.uid() = id)",
+    "using": "(id = ( SELECT auth.uid() AS uid))",
     "permissive": "PERMISSIVE",
     "with_check": null
    }
@@ -1737,6 +1946,12 @@
    {
     "def": "CREATE TRIGGER documents_updated_at BEFORE UPDATE ON public.documents FOR EACH ROW EXECUTE FUNCTION update_updated_at()",
     "name": "documents_updated_at",
+    "table": "documents",
+    "schema": "public"
+   },
+   {
+    "def": "CREATE TRIGGER stage2_upload_document_deleted AFTER DELETE ON public.documents FOR EACH ROW EXECUTE FUNCTION stage2_upload_document_deleted()",
+    "name": "stage2_upload_document_deleted",
     "table": "documents",
     "schema": "public"
    },
@@ -1754,6 +1969,106 @@
     "name": "set_updated_at"
    },
    {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_chunks_room(p_user uuid, p_chunks bigint, p_admin text DEFAULT NULL::text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE cap bigint; used bigint;\nBEGIN\n IF p_chunks<0 THEN RAISE EXCEPTION 'negative chunk count'; END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan=public.stage2_plan(p_user,p_admin) AND key='stored_chunks';\n SELECT coalesce(sum(chunk_count),0) INTO used FROM public.documents WHERE user_id=p_user;\n IF used+p_chunks>cap THEN RETURN jsonb_build_object('allowed',false,'scope','user','limit',cap); END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='stored_chunks';\n SELECT coalesce(sum(chunk_count),0) INTO used FROM public.documents;\n RETURN jsonb_build_object('allowed',used+p_chunks<=cap,'scope','service','limit',cap);\nEND $function$\n",
+    "args": "p_user uuid, p_chunks bigint, p_admin text",
+    "name": "stage2_chunks_room"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_count(p_user uuid, p_key text, p_amount bigint, p_day date, p_admin text DEFAULT NULL::text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE cap bigint; taken bigint; actual_cap bigint;\nBEGIN\n IF EXISTS(SELECT 1 FROM public.account_deletions WHERE user_id=p_user) THEN\n   RETURN jsonb_build_object('allowed',false,'error','account_deleted');\n END IF;\n IF p_amount <= 0 OR p_day IS NULL THEN RAISE EXCEPTION 'positive amount and day required'; END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan=public.stage2_plan(p_user,p_admin) AND key=p_key;\n IF p_key='quiz' THEN\n   INSERT INTO public.user_daily_usage AS u(user_id,date,quizzes_used)\n   SELECT p_user,p_day,p_amount WHERE p_amount <= cap+coalesce((SELECT extra_quizzes FROM public.user_daily_usage WHERE user_id=p_user AND date=p_day),0)\n   ON CONFLICT(user_id,date) DO UPDATE SET quizzes_used=u.quizzes_used+p_amount,updated_at=now()\n   WHERE u.quizzes_used+p_amount <= cap+u.extra_quizzes\n   RETURNING quizzes_used,cap+extra_quizzes INTO taken,actual_cap;\n   IF taken IS NULL THEN\n     SELECT quizzes_used,cap+extra_quizzes INTO taken,actual_cap FROM public.user_daily_usage WHERE user_id=p_user AND date=p_day;\n     RETURN jsonb_build_object('allowed',false,'count',coalesce(taken,0),'limit',coalesce(actual_cap,cap));\n   END IF;\n ELSE\n   INSERT INTO public.usage_counters AS u(user_id,key,day,used)\n   SELECT p_user,p_key,p_day,p_amount WHERE p_amount <= cap\n   ON CONFLICT(user_id,key,day) DO UPDATE SET used=u.used+p_amount WHERE u.used+p_amount <= cap\n   RETURNING used INTO taken;\n   IF taken IS NULL THEN\n     SELECT used INTO taken FROM public.usage_counters WHERE user_id=p_user AND key=p_key AND day=p_day;\n     RETURN jsonb_build_object('allowed',false,'count',coalesce(taken,0),'limit',cap);\n   END IF;\n   actual_cap := cap;\n END IF;\n RETURN jsonb_build_object('allowed',true,'count',taken,'limit',actual_cap);\nEND $function$\n",
+    "args": "p_user uuid, p_key text, p_amount bigint, p_day date, p_admin text",
+    "name": "stage2_count"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_give_back(p_user uuid, p_key text, p_amount bigint, p_day date)\n RETURNS void\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nBEGIN\n IF p_amount <= 0 THEN RETURN; END IF;\n IF p_key='quiz' THEN\n   UPDATE public.user_daily_usage SET quizzes_used=greatest(0,quizzes_used-p_amount),updated_at=now() WHERE user_id=p_user AND date=p_day;\n ELSE\n   UPDATE public.usage_counters SET used=greatest(0,used-p_amount) WHERE user_id=p_user AND key=p_key AND day=p_day;\n END IF;\nEND $function$\n",
+    "args": "p_user uuid, p_key text, p_amount bigint, p_day date",
+    "name": "stage2_give_back"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_identity(p_user uuid)\n RETURNS jsonb\n LANGUAGE sql\n SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\n SELECT jsonb_build_object('plan',public.stage2_plan(p_user,NULL),'email',(SELECT email FROM auth.users WHERE id=p_user),\n   'email_confirmed',coalesce((SELECT email_confirmed_at IS NOT NULL FROM auth.users WHERE id=p_user),false))\n$function$\n",
+    "args": "p_user uuid",
+    "name": "stage2_identity"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_plan(p_user uuid, p_admin text DEFAULT NULL::text)\n RETURNS text\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nBEGIN\n IF p_admin IS NOT NULL AND p_admin <> 'admin' THEN RAISE EXCEPTION 'only admin override is accepted'; END IF;\n IF p_admin='admin' THEN RETURN 'admin'; END IF;\n RETURN coalesce((SELECT CASE WHEN lower(btrim(plan_type))='pro' THEN 'pro' ELSE 'free' END FROM public.users WHERE id=p_user),'free');\nEND $function$\n",
+    "args": "p_user uuid, p_admin text",
+    "name": "stage2_plan"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_rate_check(p_key text, p_limit integer, p_window integer)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE n bigint; t timestamptz := clock_timestamp();\nBEGIN\n IF p_limit<=0 OR p_window<=0 THEN RETURN jsonb_build_object('allowed',false); END IF;\n INSERT INTO public.shared_rate_windows AS w(key,started_at,hits,window_seconds) VALUES(p_key,t,1,p_window)\n ON CONFLICT(key) DO UPDATE SET\n hits=CASE WHEN w.started_at+make_interval(secs=>greatest(w.window_seconds,p_window))<=t THEN 1 ELSE w.hits+1 END,\n started_at=CASE WHEN w.started_at+make_interval(secs=>greatest(w.window_seconds,p_window))<=t THEN t ELSE w.started_at END,\n window_seconds=p_window\n WHERE w.started_at+make_interval(secs=>greatest(w.window_seconds,p_window))<=t OR w.hits<p_limit\n RETURNING hits INTO n;\n RETURN jsonb_build_object('allowed',n IS NOT NULL);\nEND $function$\n",
+    "args": "p_key text, p_limit integer, p_window integer",
+    "name": "stage2_rate_check"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_rate_cleanup()\n RETURNS bigint\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE n bigint;\nBEGIN\n DELETE FROM public.shared_rate_windows WHERE started_at+make_interval(secs=>window_seconds)<now();\n GET DIAGNOSTICS n=ROW_COUNT; RETURN n;\nEND $function$\n",
+    "args": "",
+    "name": "stage2_rate_cleanup"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_close(p_id uuid)\n RETURNS boolean\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations;\nBEGIN\n PERFORM 1 FROM public.model_months WHERE month=(SELECT month FROM public.spend_reservations WHERE id=p_id) FOR UPDATE;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status='closed' THEN RETURN true; END IF;\n IF r.drawn>0 THEN RETURN false; END IF;\n UPDATE public.model_months SET reserved=reserved-(r.reserved-r.spent) WHERE month=r.month;\n UPDATE public.spend_reservations SET status='closed' WHERE id=p_id;\n RETURN true;\nEND $function$\n",
+    "args": "p_id uuid",
+    "name": "stage2_spend_close"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_draw(p_id uuid, p_maximum numeric)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations; d uuid;\nBEGIN\n IF p_maximum < 0 THEN RAISE EXCEPTION 'negative draw'; END IF;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status <> 'open' OR r.expires_at <= now() OR r.spent+r.drawn+p_maximum>r.reserved THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.spend_reservations SET drawn=drawn+p_maximum,expires_at=greatest(expires_at,now()+interval '2 hours') WHERE id=p_id;\n INSERT INTO public.spend_draws(reservation_id,maximum) VALUES(p_id,p_maximum) RETURNING id INTO d;\n RETURN jsonb_build_object('allowed',true,'draw_id',d);\nEND $function$\n",
+    "args": "p_id uuid, p_maximum numeric",
+    "name": "stage2_spend_draw"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_expire()\n RETURNS integer\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r record; released integer := 0;\nBEGIN\n PERFORM pg_advisory_xact_lock(20261225,3);\n FOR r IN SELECT id FROM public.spend_reservations WHERE status='open' AND expires_at<=now() ORDER BY month,id LOOP\n   IF public.stage2_spend_finalize(r.id,true) THEN released := released+1; END IF;\n END LOOP;\n RETURN released;\nEND $function$\n",
+    "args": "",
+    "name": "stage2_spend_expire"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_finalize(p_id uuid, p_expired_only boolean DEFAULT false)\n RETURNS boolean\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations; charged numeric;\nBEGIN\n PERFORM 1 FROM public.model_months WHERE month=(SELECT month FROM public.spend_reservations WHERE id=p_id) FOR UPDATE;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status='closed' OR (p_expired_only AND r.expires_at>now()) THEN RETURN false; END IF;\n -- An unknown vendor result consumes its ceiling; it must not strand the rest.\n SELECT coalesce(sum(maximum),0) INTO charged FROM public.spend_draws WHERE reservation_id=p_id AND actual IS NULL;\n UPDATE public.spend_draws SET actual=maximum WHERE reservation_id=p_id AND actual IS NULL;\n UPDATE public.model_months SET spent=spent+charged,reserved=reserved-r.reserved+r.spent+charged WHERE month=r.month;\n UPDATE public.spend_reservations SET spent=spent+charged,drawn=0,status='closed' WHERE id=p_id;\n RETURN true;\nEND $function$\n",
+    "args": "p_id uuid, p_expired_only boolean",
+    "name": "stage2_spend_finalize"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_forget(p_user uuid)\n RETURNS bigint\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r record; remaining bigint;\nBEGIN\n FOR r IN SELECT id FROM public.spend_reservations WHERE user_id=p_user AND status='open' ORDER BY month,id LOOP\n   PERFORM public.stage2_spend_finalize(r.id,false);\n END LOOP;\n DELETE FROM public.spend_reservations WHERE user_id=p_user AND status='closed';\n SELECT count(*) INTO remaining FROM public.spend_reservations WHERE user_id=p_user;\n RETURN remaining;\nEND $function$\n",
+    "args": "p_user uuid",
+    "name": "stage2_spend_forget"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_reserve(p_user uuid, p_feature text, p_ref text, p_amount numeric, p_ttl integer DEFAULT 7200)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE m public.model_months; r public.spend_reservations; mon date := date_trunc('month',now() AT TIME ZONE 'UTC')::date; a50 boolean; a80 boolean; cap numeric;\n  held integer; idle integer; freed numeric;\nBEGIN\n IF EXISTS(SELECT 1 FROM public.account_deletions WHERE user_id=p_user) THEN\n   RETURN jsonb_build_object('allowed',false,'error','account_deleted');\n END IF;\n IF p_amount <= 0 OR p_ttl <= 0 THEN RAISE EXCEPTION 'positive amount and expiry required'; END IF;\n -- Around the turn of the month reserving, expiring and forgetting each lock more than one month row.\n -- Reserving and expiring take this lock first, one at a time (a new month's row is also created\n -- under it). All three then lock month rows oldest first, so none of them can deadlock another.\n PERFORM pg_advisory_xact_lock(20261225,3);\n PERFORM 1 FROM public.model_months WHERE month<mon AND month IN (SELECT o.month FROM public.spend_reservations o\n   WHERE o.status='open') ORDER BY month FOR UPDATE;\n PERFORM public.stage2_spend_expire();\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';\n INSERT INTO public.model_months(month,budget) VALUES(mon,cap) ON CONFLICT DO NOTHING;\n SELECT * INTO m FROM public.model_months WHERE month=mon FOR UPDATE;\n -- A lowered budget stops new work without invalidating work already promised.\n UPDATE public.model_months SET budget=greatest(cap,reserved) WHERE month=mon;\n SELECT * INTO r FROM public.spend_reservations WHERE user_id=p_user AND feature=p_feature AND ref=p_ref AND status='open';\n IF FOUND THEN RETURN jsonb_build_object('allowed',r.status='open' AND r.expires_at>now(),'id',r.id,'reserved',r.reserved); END IF;\n IF p_feature='quiz' THEN\n   -- A started quiz keeps its reserved money while it is one of the account's five most recently used\n   -- quiz reservations, whatever month they were made in. A further start closes the least recently used\n   -- beyond those, at what they spent, when they are idle (no call in flight) and older than two minutes\n   -- (a newer one is still being started); a resumed quiz reserves again. If five are still open the\n   -- new one is refused, so one account never holds more than five.\n   -- A start that will be refused closes nothing: first see whether closing the idle ones leaves a\n   -- free place and room in the month for this one.\n   SELECT count(*), count(*) FILTER (WHERE place>4 AND drawn=0 AND created_at<now()-interval '2 minutes'),\n          coalesce(sum(reserved-spent) FILTER (WHERE place>4 AND drawn=0 AND created_at<now()-interval '2 minutes' AND month=mon),0)\n     INTO held, idle, freed\n     FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place\n       FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open') ranked;\n   IF held-idle >= 5 THEN\n     RETURN jsonb_build_object('allowed',false);\n   END IF;\n   IF m.reserved-freed+p_amount <= cap THEN\n     FOR r IN SELECT * FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place\n         FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open') ranked\n       WHERE place>4 AND drawn=0 AND created_at<now()-interval '2 minutes' ORDER BY month, id LOOP\n       PERFORM public.stage2_spend_close(r.id);\n     END LOOP;\n     -- One from last month can start a call between the count and the close.\n     IF (SELECT count(*) FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz'\n          AND o.status='open') >= 5 THEN\n       RETURN jsonb_build_object('allowed',false);\n     END IF;\n     SELECT * INTO m FROM public.model_months WHERE month=mon;\n   END IF;\n END IF;\n IF m.reserved+p_amount > cap THEN\n   UPDATE public.model_months SET stopped_at=coalesce(stopped_at,now()) WHERE month=mon;\n   RETURN jsonb_build_object('allowed',false);\n END IF;\n a50 := m.alert50_at IS NULL AND m.reserved+p_amount >= cap*0.5;\n a80 := m.alert80_at IS NULL AND m.reserved+p_amount >= cap*0.8;\n UPDATE public.model_months SET reserved=reserved+p_amount,\n   alert50_at=CASE WHEN a50 THEN now() ELSE alert50_at END,\n   alert80_at=CASE WHEN a80 THEN now() ELSE alert80_at END WHERE month=mon;\n INSERT INTO public.spend_reservations(user_id,feature,ref,month,reserved,expires_at)\n VALUES(p_user,p_feature,p_ref,mon,p_amount,now()+make_interval(secs=>p_ttl)) RETURNING * INTO r;\n RETURN jsonb_build_object('allowed',true,'id',r.id,'reserved',r.reserved,'alert50',a50,'alert80',a80);\nEND $function$\n",
+    "args": "p_user uuid, p_feature text, p_ref text, p_amount numeric, p_ttl integer",
+    "name": "stage2_spend_reserve"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_settle(p_id uuid, p_draw uuid, p_actual numeric)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations; d public.spend_draws; m public.model_months; a50 boolean; a80 boolean;\nBEGIN\n -- Lock order is month, reservation, draw everywhere that touches both ledgers.\n PERFORM 1 FROM public.model_months WHERE month=(SELECT month FROM public.spend_reservations WHERE id=p_id) FOR UPDATE;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n SELECT * INTO d FROM public.spend_draws WHERE id=p_draw AND reservation_id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status <> 'open' OR d.actual IS NOT NULL OR p_actual<0 THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.spend_draws SET actual=least(p_actual,d.maximum) WHERE id=p_draw;\n UPDATE public.spend_reservations SET spent=spent+least(p_actual,d.maximum),drawn=drawn-d.maximum WHERE id=p_id;\n SELECT * INTO m FROM public.model_months WHERE month=r.month;\n a50 := m.alert50_at IS NULL AND m.spent+least(p_actual,d.maximum) >= m.budget*0.5;\n a80 := m.alert80_at IS NULL AND m.spent+least(p_actual,d.maximum) >= m.budget*0.8;\n UPDATE public.model_months SET spent=spent+least(p_actual,d.maximum),\n   alert50_at=CASE WHEN a50 THEN now() ELSE alert50_at END,\n   alert80_at=CASE WHEN a80 THEN now() ELSE alert80_at END WHERE month=r.month;\n RETURN jsonb_build_object('allowed',true,'alert50',a50,'alert80',a80,'over',p_actual>d.maximum);\nEND $function$\n",
+    "args": "p_id uuid, p_draw uuid, p_actual numeric",
+    "name": "stage2_spend_settle"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_authorize(p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text DEFAULT NULL::text, p_ingestion_cost numeric DEFAULT 0.05)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE v_plan text; cap bigint; ubytes bigint; allbytes bigint; docs bigint; result jsonb; mon date; budget numeric;\nBEGIN\n IF EXISTS(SELECT 1 FROM public.account_deletions WHERE user_id=p_user) THEN\n   RETURN jsonb_build_object('allowed',false,'error','account_deleted');\n END IF;\n -- Serialize budget snapshots across every authorizer and grant completion/expiry.\n PERFORM pg_advisory_xact_lock(20261225,2);\n v_plan := public.stage2_plan(p_user,p_admin);\n IF p_ingestion_cost IS NULL OR p_ingestion_cost<=0 OR p_ingestion_cost>='Infinity'::numeric THEN RAISE EXCEPTION 'positive finite ingestion cost required'; END IF;\n IF NOT EXISTS(SELECT 1 FROM public.upload_consents WHERE user_id=p_user) THEN\n   IF p_consent IS NOT TRUE THEN RETURN jsonb_build_object('allowed',false,'error','consent_required'); END IF;\n   INSERT INTO public.upload_consents(user_id) VALUES(p_user) ON CONFLICT DO NOTHING;\n END IF;\n IF split_part(p_path,'/',1)<>p_user::text OR split_part(p_path,'/',2)<>p_id::text OR p_bytes<=0 OR p_bytes>(SELECT value FROM public.plan_limits WHERE plan='service' AND key='file_bytes') THEN\n   RETURN jsonb_build_object('allowed',false,'error','upload_not_authorised');\n END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits l WHERE l.plan=v_plan AND key='documents';\n -- One statement, one snapshot: registration cannot disappear between sums.\n WITH existing AS MATERIALIZED (SELECT user_id,file_path,file_size FROM public.documents),\n outstanding AS (\n   SELECT g.user_id,g.declared_bytes FROM public.upload_grants g\n   WHERE (g.status='pending' OR (g.status='used' AND g.document_id IS NULL)) AND g.expires_at>now()\n   AND NOT EXISTS(SELECT 1 FROM existing d WHERE d.file_path=g.file_path AND d.user_id=g.user_id)\n ), objects AS (\n   SELECT user_id,file_size::bigint AS bytes FROM existing\n   UNION ALL SELECT user_id,declared_bytes FROM outstanding\n ) SELECT count(*) FILTER(WHERE user_id=p_user),\n   coalesce(sum(bytes) FILTER(WHERE user_id=p_user),0),coalesce(sum(bytes),0)\n INTO docs,ubytes,allbytes FROM objects;\n IF docs>=cap THEN RETURN jsonb_build_object('allowed',false,'error','documents','limit',cap); END IF;\n -- Count only after consent and document count, refund all later refusals.\n result := public.stage2_count(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date,p_admin);\n IF result ? 'error' THEN RETURN result; END IF;\n IF NOT (result->>'allowed')::boolean THEN RETURN result || jsonb_build_object('error','upload'); END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits l WHERE l.plan=v_plan AND key='stored_bytes';\n IF ubytes+p_bytes>cap THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','storage_full','scope','user','limit',cap);\n END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='stored_bytes';\n IF allbytes+p_bytes>cap THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','storage_full','scope','service','limit',cap);\n END IF;\n mon := date_trunc('month',now() AT TIME ZONE 'UTC')::date;\n SELECT value INTO STRICT budget FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';\n IF coalesce((SELECT reserved FROM public.model_months WHERE month=mon),0)+p_ingestion_cost>budget THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','spend_cap_reached');\n END IF;\n INSERT INTO public.upload_grants(id,user_id,file_path,declared_bytes) VALUES(p_id,p_user,p_path,p_bytes);\n RETURN jsonb_build_object('allowed',true,'id',p_id,'user_id',p_user,'file_path',p_path,'declared_bytes',p_bytes,'status','pending','expires_at',now()+interval '2 hours');\nEND $function$\n",
+    "args": "p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text, p_ingestion_cost numeric",
+    "name": "stage2_upload_authorize"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_cancel(p_user uuid, p_id uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE g public.upload_grants;\nBEGIN\n PERFORM pg_advisory_xact_lock(20261225,2);\n UPDATE public.upload_grants SET status='expired' WHERE id=p_id AND user_id=p_user AND status='pending' RETURNING * INTO g;\n IF NOT FOUND THEN RETURN jsonb_build_object('allowed',false); END IF;\n PERFORM public.stage2_give_back(p_user,'upload',1,(g.created_at AT TIME ZONE 'UTC')::date);\n RETURN jsonb_build_object('allowed',true);\nEND $function$\n",
+    "args": "p_user uuid, p_id uuid",
+    "name": "stage2_upload_cancel"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_complete(p_user uuid, p_id uuid, p_path text, p_document uuid DEFAULT NULL::uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE g public.upload_grants;\nBEGIN\n PERFORM pg_advisory_xact_lock(20261225,2);\n IF p_document IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.documents WHERE id=p_document AND user_id=p_user AND file_path=p_path) THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.upload_grants SET status='used',document_id=coalesce(p_document,document_id)\n WHERE id=p_id AND user_id=p_user AND file_path=p_path AND (\n   (status='pending' AND expires_at>now()) OR\n   (status='used' AND document_id IS NULL AND p_document IS NOT NULL)\n ) RETURNING * INTO g;\n IF NOT FOUND THEN RETURN jsonb_build_object('allowed',false); END IF;\n RETURN to_jsonb(g) || jsonb_build_object('allowed',true);\nEND $function$\n",
+    "args": "p_user uuid, p_id uuid, p_path text, p_document uuid",
+    "name": "stage2_upload_complete"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_document_deleted()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nBEGIN\n -- Also covers registration followed by deletion before the caller linked it.\n UPDATE public.upload_grants SET status='expired',document_id=coalesce(document_id,OLD.id)\n WHERE user_id=OLD.user_id AND file_path=OLD.file_path AND status='used';\n RETURN OLD;\nEND $function$\n",
+    "args": "",
+    "name": "stage2_upload_document_deleted"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_expire()\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE paths jsonb;\nBEGIN\n PERFORM pg_advisory_xact_lock(20261225,2);\n WITH expired AS (\n   UPDATE public.upload_grants g SET status='expired' WHERE status<>'expired' AND expires_at<=now()\n   AND NOT EXISTS(SELECT 1 FROM public.documents d WHERE d.file_path=g.file_path AND d.user_id=g.user_id) RETURNING file_path\n ) SELECT coalesce(jsonb_agg(file_path),'[]'::jsonb) INTO paths FROM expired;\n RETURN paths;\nEND $function$\n",
+    "args": "",
+    "name": "stage2_upload_expire"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_reject(p_user uuid, p_id uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nBEGIN\n -- The backend refused and removed the file. The document slot and its bytes are free at once;\n -- the daily upload stays counted, so refused files cannot be repeated without end.\n PERFORM pg_advisory_xact_lock(20261225,2);\n UPDATE public.upload_grants SET status='expired' WHERE id=p_id AND user_id=p_user\n AND (status='pending' OR (status='used' AND document_id IS NULL));\n RETURN jsonb_build_object('allowed',FOUND);\nEND $function$\n",
+    "args": "p_user uuid, p_id uuid",
+    "name": "stage2_upload_reject"
+   },
+   {
     "def": "CREATE OR REPLACE FUNCTION public.update_updated_at()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'public'\nAS $function$\nBEGIN\n    NEW.updated_at = NOW();\n    RETURN NEW;\nEND;\n$function$\n",
     "args": "",
     "name": "update_updated_at"
@@ -1761,6 +2076,18 @@
   ],
   "sequences": [],
   "constraints": [
+   {
+    "def": "CHECK ((attempts >= 0))",
+    "name": "account_deletions_attempts_check",
+    "type": "c",
+    "table": "account_deletions"
+   },
+   {
+    "def": "PRIMARY KEY (user_id)",
+    "name": "account_deletions_pkey",
+    "type": "p",
+    "table": "account_deletions"
+   },
    {
     "def": "PRIMARY KEY (version_num)",
     "name": "alembic_version_pkc",
@@ -1822,6 +2149,42 @@
     "table": "documents"
    },
    {
+    "def": "CHECK ((budget >= (0)::numeric))",
+    "name": "model_months_budget_check",
+    "type": "c",
+    "table": "model_months"
+   },
+   {
+    "def": "CHECK ((((0)::numeric <= spent) AND (spent <= reserved) AND (reserved <= budget)))",
+    "name": "model_months_check",
+    "type": "c",
+    "table": "model_months"
+   },
+   {
+    "def": "PRIMARY KEY (month)",
+    "name": "model_months_pkey",
+    "type": "p",
+    "table": "model_months"
+   },
+   {
+    "def": "PRIMARY KEY (plan, key)",
+    "name": "plan_limits_pkey",
+    "type": "p",
+    "table": "plan_limits"
+   },
+   {
+    "def": "CHECK ((plan = ANY (ARRAY['free'::text, 'pro'::text, 'admin'::text, 'service'::text])))",
+    "name": "plan_limits_plan_check",
+    "type": "c",
+    "table": "plan_limits"
+   },
+   {
+    "def": "CHECK ((value >= (0)::numeric))",
+    "name": "plan_limits_value_check",
+    "type": "c",
+    "table": "plan_limits"
+   },
+   {
     "def": "CHECK ((input_method = ANY (ARRAY['typed'::text, 'click'::text, 'voice'::text])))",
     "name": "questions_input_method_check",
     "type": "c",
@@ -1868,6 +2231,138 @@
     "name": "quiz_sessions_user_id_fkey",
     "type": "f",
     "table": "quiz_sessions"
+   },
+   {
+    "def": "CHECK ((hits >= 0))",
+    "name": "shared_rate_windows_hits_check",
+    "type": "c",
+    "table": "shared_rate_windows"
+   },
+   {
+    "def": "PRIMARY KEY (key)",
+    "name": "shared_rate_windows_pkey",
+    "type": "p",
+    "table": "shared_rate_windows"
+   },
+   {
+    "def": "CHECK ((window_seconds > 0))",
+    "name": "shared_rate_windows_window_seconds_check",
+    "type": "c",
+    "table": "shared_rate_windows"
+   },
+   {
+    "def": "CHECK (((actual >= (0)::numeric) AND (actual <= maximum)))",
+    "name": "spend_draws_check",
+    "type": "c",
+    "table": "spend_draws"
+   },
+   {
+    "def": "CHECK ((maximum >= (0)::numeric))",
+    "name": "spend_draws_maximum_check",
+    "type": "c",
+    "table": "spend_draws"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "spend_draws_pkey",
+    "type": "p",
+    "table": "spend_draws"
+   },
+   {
+    "def": "FOREIGN KEY (reservation_id) REFERENCES spend_reservations(id) ON DELETE CASCADE",
+    "name": "spend_draws_reservation_id_fkey",
+    "type": "f",
+    "table": "spend_draws"
+   },
+   {
+    "def": "CHECK (((spent >= (0)::numeric) AND (drawn >= (0)::numeric) AND ((spent + drawn) <= reserved)))",
+    "name": "spend_reservations_check",
+    "type": "c",
+    "table": "spend_reservations"
+   },
+   {
+    "def": "FOREIGN KEY (month) REFERENCES model_months(month)",
+    "name": "spend_reservations_month_fkey",
+    "type": "f",
+    "table": "spend_reservations"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "spend_reservations_pkey",
+    "type": "p",
+    "table": "spend_reservations"
+   },
+   {
+    "def": "CHECK ((reserved > (0)::numeric))",
+    "name": "spend_reservations_reserved_check",
+    "type": "c",
+    "table": "spend_reservations"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['open'::text, 'closed'::text])))",
+    "name": "spend_reservations_status_check",
+    "type": "c",
+    "table": "spend_reservations"
+   },
+   {
+    "def": "PRIMARY KEY (user_id)",
+    "name": "upload_consents_pkey",
+    "type": "p",
+    "table": "upload_consents"
+   },
+   {
+    "def": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "name": "upload_consents_user_id_fkey",
+    "type": "f",
+    "table": "upload_consents"
+   },
+   {
+    "def": "CHECK ((declared_bytes > 0))",
+    "name": "upload_grants_declared_bytes_check",
+    "type": "c",
+    "table": "upload_grants"
+   },
+   {
+    "def": "UNIQUE (file_path)",
+    "name": "upload_grants_file_path_key",
+    "type": "u",
+    "table": "upload_grants"
+   },
+   {
+    "def": "PRIMARY KEY (id)",
+    "name": "upload_grants_pkey",
+    "type": "p",
+    "table": "upload_grants"
+   },
+   {
+    "def": "CHECK ((status = ANY (ARRAY['pending'::text, 'used'::text, 'expired'::text])))",
+    "name": "upload_grants_status_check",
+    "type": "c",
+    "table": "upload_grants"
+   },
+   {
+    "def": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "name": "upload_grants_user_id_fkey",
+    "type": "f",
+    "table": "upload_grants"
+   },
+   {
+    "def": "PRIMARY KEY (user_id, key, day)",
+    "name": "usage_counters_pkey",
+    "type": "p",
+    "table": "usage_counters"
+   },
+   {
+    "def": "CHECK ((used >= 0))",
+    "name": "usage_counters_used_check",
+    "type": "c",
+    "table": "usage_counters"
+   },
+   {
+    "def": "FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE",
+    "name": "usage_counters_user_id_fkey",
+    "type": "f",
+    "table": "usage_counters"
    },
    {
     "def": "FOREIGN KEY (concept_id) REFERENCES concepts(id) ON DELETE CASCADE",
@@ -1930,6 +2425,412 @@
     "table": "users"
    }
   ],
-  "extensions_used": []
+  "extensions_used": [],
+  "function_grants": [
+   {
+    "args": "",
+    "name": "set_updated_at",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_chunks bigint, p_admin text",
+    "name": "stage2_chunks_room",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_key text, p_amount bigint, p_day date, p_admin text",
+    "name": "stage2_count",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_key text, p_amount bigint, p_day date",
+    "name": "stage2_give_back",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid",
+    "name": "stage2_identity",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_admin text",
+    "name": "stage2_plan",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_key text, p_limit integer, p_window integer",
+    "name": "stage2_rate_check",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "",
+    "name": "stage2_rate_cleanup",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_id uuid",
+    "name": "stage2_spend_close",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_id uuid, p_maximum numeric",
+    "name": "stage2_spend_draw",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "",
+    "name": "stage2_spend_expire",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_id uuid, p_expired_only boolean",
+    "name": "stage2_spend_finalize",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid",
+    "name": "stage2_spend_forget",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_feature text, p_ref text, p_amount numeric, p_ttl integer",
+    "name": "stage2_spend_reserve",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_id uuid, p_draw uuid, p_actual numeric",
+    "name": "stage2_spend_settle",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text, p_ingestion_cost numeric",
+    "name": "stage2_upload_authorize",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_id uuid",
+    "name": "stage2_upload_cancel",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_id uuid, p_path text, p_document uuid",
+    "name": "stage2_upload_complete",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "",
+    "name": "stage2_upload_document_deleted",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "",
+    "name": "stage2_upload_expire",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_id uuid",
+    "name": "stage2_upload_reject",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "",
+    "name": "update_updated_at",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   }
+  ],
+  "sequence_grants": [],
+  "default_privileges": [
+   {
+    "kind": "f",
+    "owner": "postgres",
+    "schema": "*",
+    "grantee": "postgres",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "kind": "S",
+    "owner": "postgres",
+    "schema": "public",
+    "grantee": "postgres",
+    "privileges": [
+     "SELECT",
+     "UPDATE",
+     "USAGE"
+    ]
+   },
+   {
+    "kind": "S",
+    "owner": "postgres",
+    "schema": "public",
+    "grantee": "service_role",
+    "privileges": [
+     "SELECT",
+     "UPDATE",
+     "USAGE"
+    ]
+   },
+   {
+    "kind": "f",
+    "owner": "postgres",
+    "schema": "public",
+    "grantee": "postgres",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "kind": "f",
+    "owner": "postgres",
+    "schema": "public",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "kind": "r",
+    "owner": "postgres",
+    "schema": "public",
+    "grantee": "postgres",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "kind": "r",
+    "owner": "postgres",
+    "schema": "public",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "kind": "S",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "anon",
+    "privileges": [
+     "SELECT",
+     "UPDATE",
+     "USAGE"
+    ]
+   },
+   {
+    "kind": "S",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "authenticated",
+    "privileges": [
+     "SELECT",
+     "UPDATE",
+     "USAGE"
+    ]
+   },
+   {
+    "kind": "S",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "postgres",
+    "privileges": [
+     "SELECT",
+     "UPDATE",
+     "USAGE"
+    ]
+   },
+   {
+    "kind": "S",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "service_role",
+    "privileges": [
+     "SELECT",
+     "UPDATE",
+     "USAGE"
+    ]
+   },
+   {
+    "kind": "f",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "anon",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "kind": "f",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "authenticated",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "kind": "f",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "postgres",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "kind": "f",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "kind": "r",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "anon",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "kind": "r",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "authenticated",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "kind": "r",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "postgres",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   },
+   {
+    "kind": "r",
+    "owner": "supabase_admin",
+    "schema": "public",
+    "grantee": "service_role",
+    "privileges": [
+     "DELETE",
+     "INSERT",
+     "MAINTAIN",
+     "REFERENCES",
+     "SELECT",
+     "TRIGGER",
+     "TRUNCATE",
+     "UPDATE"
+    ]
+   }
+  ]
  }
 }

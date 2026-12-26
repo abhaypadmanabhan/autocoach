@@ -183,15 +183,12 @@ def test_check_next_question_marks_stale_generating_failed_and_retriggers():
     assert triggered == [(SESSION_ID, USER_ID)]
 
 
-def test_check_next_question_returns_failed_for_failed_row():
-    fake = _FakeSupabase(
-        sessions=[_make_active_session()],
-        questions=[_make_question_row("failed")],
-    )
-    with patch.object(session_manager, "supabase_admin", fake):
+def test_check_next_question_retries_a_failed_row_with_room():
+    fake = _FakeSupabase(sessions=[_make_active_session()], questions=[_make_question_row("failed")])
+    with patch.object(session_manager, "supabase_admin", fake), patch.object(session_manager, "_trigger_generation_if_needed") as trigger:
         result = session_manager.check_next_question(SESSION_ID, USER_ID)
-    assert result["status"] == "failed"
-    assert result["error"] == "generator_unavailable"
+    assert result["status"] == "preparing"
+    trigger.assert_called_once_with(SESSION_ID, USER_ID)
 
 
 def test_check_next_question_triggers_when_no_row():
@@ -234,7 +231,7 @@ def test_bg_short_circuits_when_cap_reached():
     sessions = [_make_active_session(total=2, answered=2, correct=2)]
     fake = _FakeSupabase(sessions=sessions, questions=[])
 
-    def fake_counts(sid):
+    def fake_counts(sid, uid):
         return (2, 2)
 
     with patch.object(session_manager, "supabase_admin", fake), \
@@ -271,3 +268,6 @@ def test_wait_returns_preparing_after_timeout(monkeypatch):
     result = session_manager.wait_for_next_question(SESSION_ID, USER_ID, wait_ms=200)
     assert result["status"] == "preparing"
     assert result.get("retry_after_ms") == 500
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges

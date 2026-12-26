@@ -155,3 +155,6 @@ def test_standard_session_requires_document_id(mocker):
     client = _client_with_user()
     resp = client.post("/quiz/sessions/", json={"num_questions": 5})  # no document_id
     assert resp.status_code == 400
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges

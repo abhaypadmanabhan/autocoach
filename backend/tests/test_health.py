@@ -15,8 +15,10 @@ def _collections(*names):
 
 
 @pytest.fixture
-def client():
-    return TestClient(app)
+def client(monkeypatch):
+    from app.api.routes import health
+    monkeypatch.setattr(health, "get_settings", lambda: SimpleNamespace(health_deep_token="test"))
+    return TestClient(app, headers={"X-Health-Token": "test"})
 
 
 def test_health_shallow_always_200(client, monkeypatch):
@@ -92,4 +94,4 @@ def test_health_deep_missing_collection_returns_503(client):
          patch("app.api.routes.health.supabase_admin"):
         r = client.get("/health?deep=true")
     assert r.status_code == 503
-    assert DEFAULT_COLLECTION_NAME in r.json()["checks"]["qdrant"]["status"]
+    assert r.json()["checks"]["qdrant"]["status"] == "error: LookupError"
