@@ -720,3 +720,44 @@ def test_two_starts_at_the_turn_of_the_month_do_not_deadlock_around_expiry(clean
         _exact(clean)
     finally:
         blocker.close(); early.close(); late.close()
+
+
+def test_a_start_and_another_accounts_forget_at_the_turn_of_the_month_do_not_deadlock(clean):
+    a, b = user(clean), user(clean)
+    query(clean, "UPDATE public.plan_limits SET value=100 WHERE plan='service' AND key='model_budget_usd_month'")
+    a_old = reserve(clean, a, "a-old", "1")
+    b_old = reserve(clean, b, "b-old", "1")
+    _rollover(clean)
+    for n in range(4):
+        assert reserve(clean, a, f"a-current-{n}", "1")["allowed"]
+    assert reserve(clean, b, "b-current", "1")["allowed"]
+    query(clean, "UPDATE public.spend_reservations SET created_at=now()-interval '3 minutes',expires_at=now()+interval '1 hour' WHERE id=%s", (a_old["id"],))
+    # The forget owns last month's row while it waits for this reservation, then needs this month's row.
+    # The start closes a-old (last month) to make room, and needs this month's row too.
+    blocker = psycopg2.connect(clean)
+    forgetter = psycopg2.connect(clean, application_name="rollover-forget-b")
+    starter = psycopg2.connect(clean, application_name="rollover-start-a")
+
+    def run(conn, statement, args):
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout='6s'")
+                cur.execute(statement, args)
+                return {"result": cur.fetchone()[0]}
+        except psycopg2.Error as error:
+            return {"sqlstate": error.pgcode}
+    try:
+        with blocker.cursor() as cur:
+            cur.execute("SELECT id FROM public.spend_reservations WHERE id=%s FOR UPDATE", (b_old["id"],))
+        with ThreadPoolExecutor(2) as pool:
+            forget = pool.submit(run, forgetter, "SELECT public.stage2_spend_forget(%s)", (b,))
+            wait_for_lock(clean, "rollover-forget-b", forget)
+            start = pool.submit(run, starter, "SELECT public.stage2_spend_reserve(%s,'quiz','a-replacement',1,7200)", (a,))
+            wait_for_lock(clean, "rollover-start-a", start)
+            blocker.commit()
+            results = [forget.result(10), start.result(10)]
+        assert not any("sqlstate" in result for result in results), results
+        assert results[1]["result"]["allowed"]
+        _exact(clean)
+    finally:
+        blocker.close(); forgetter.close(); starter.close()

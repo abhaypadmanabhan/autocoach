@@ -150,9 +150,12 @@ BEGIN
    RETURN jsonb_build_object('allowed',false,'error','account_deleted');
  END IF;
  IF p_amount <= 0 OR p_ttl <= 0 THEN RAISE EXCEPTION 'positive amount and expiry required'; END IF;
- -- Reserving and expiring are the only work that locks more than one month row (around the turn of
- -- the month). They take this lock first, one at a time, so they cannot deadlock each other.
+ -- Around the turn of the month reserving, expiring and forgetting each lock more than one month row.
+ -- Reserving and expiring take this lock first, one at a time (a new month's row is also created
+ -- under it). All three then lock month rows oldest first, so none of them can deadlock another.
  PERFORM pg_advisory_xact_lock(20261225,3);
+ PERFORM 1 FROM public.model_months WHERE month<mon AND month IN (SELECT o.month FROM public.spend_reservations o
+   WHERE o.status='open') ORDER BY month FOR UPDATE;
  PERFORM public.stage2_spend_expire();
  SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';
  INSERT INTO public.model_months(month,budget) VALUES(mon,cap) ON CONFLICT DO NOTHING;
