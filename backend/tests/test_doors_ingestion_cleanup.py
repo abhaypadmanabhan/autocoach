@@ -130,7 +130,10 @@ def test_completed_deletions_still_reconcile_late_spend(monkeypatch):
     resume = Mock()
     monkeypatch.setattr(spend,'forget',forget)
     monkeypatch.setattr(daily_cleanup,'resume_deletion',resume)
+    rate_cleanup = Mock()
+    monkeypatch.setattr(daily_cleanup,'forget_write_window',rate_cleanup)
     daily_cleanup.retry_deletions()
+    rate_cleanup.assert_called_once_with('gone')
     forget.assert_called_once_with('gone')
     resume.assert_not_called()
 

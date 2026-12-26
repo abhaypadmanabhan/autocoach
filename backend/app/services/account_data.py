@@ -48,6 +48,10 @@ def remove_objects(bucket: str, paths: list[str]) -> None:
         supabase_admin.storage.from_(bucket).remove(paths[start:start + 100])
 
 
+def forget_write_window(user_id: str) -> None:
+    supabase_admin.table("shared_rate_windows").delete().eq("key", f"write:{user_id}").execute()
+
+
 def delete_document_data(user_id: str, document: dict) -> None:
     did = str(document["id"])
     if str(document["user_id"]) != str(user_id):
@@ -203,6 +207,7 @@ def resume_deletion(user_id: str, token: str | None = None) -> dict:
         # first zero. Reconcile again after the sign-in record is gone.
         if spend.forget(user_id) != 0:
             raise RuntimeError("Work is still closing")
+        forget_write_window(user_id)
         # Leave only the id/time tombstone used to reject old tokens; paths and
         # per-part progress disappear after successful erasure.
         _save(user_id, {"completed_at": datetime.now(timezone.utc).isoformat(),

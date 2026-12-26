@@ -7,7 +7,7 @@ from fastapi import HTTPException
 
 from app.core import shared_rate_limit, spend, uploads
 from app.core.supabase import supabase_admin
-from app.services.account_data import rows, storage_files, remove_objects, resume_deletion, delete_document_data
+from app.services.account_data import rows, storage_files, remove_objects, resume_deletion, delete_document_data, forget_write_window
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ def retry_deletions():
                 resume_deletion(row["user_id"])
             # Completed tombstones also catch a late pre-deletion transaction.
             spend.forget(row["user_id"])
+            forget_write_window(row["user_id"])
         except Exception as error:
             logger.error("Account cleanup retry failed (%s)", type(error).__name__)
     for doc in rows("documents", error_message="deletion_pending"):

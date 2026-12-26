@@ -236,3 +236,21 @@ def test_two_daily_instances_claim_each_piece_once(database, monkeypatch):
     monkeypatch.setattr(daily_cleanup, 'PIECES', {n: lambda name=n: piece(name) for n in names})
     with ThreadPoolExecutor(max_workers=2) as pool: list(pool.map(lambda _: daily_cleanup.run_once(), range(2)))
     assert dict(counts) == dict.fromkeys(names, 1)
+
+
+def test_delete_erases_own_write_window_and_keeps_other_users_window(world):
+    db, uid, *_ = world
+    other = str(uuid4())
+    for owner in (uid, other):
+        query(db.url, "INSERT INTO public.shared_rate_windows(key,started_at,hits,window_seconds) VALUES (%s,now(),1,60)", (f'write:{owner}',))
+    assert accounts.request_deletion(uid, 'old-token') == {'status':'deleted'}
+    assert query(db.url, 'SELECT count(*) FROM public.shared_rate_windows WHERE key=%s', (f'write:{uid}',)) == [(0,)]
+    assert query(db.url, 'SELECT count(*) FROM public.shared_rate_windows WHERE key=%s', (f'write:{other}',)) == [(1,)]
+
+
+def test_daily_retry_erases_a_late_write_window_for_completed_deletion(world):
+    db, uid, *_ = world
+    assert accounts.request_deletion(uid, 'old-token') == {'status':'deleted'}
+    query(db.url, "INSERT INTO public.shared_rate_windows(key,started_at,hits,window_seconds) VALUES (%s,now(),1,60)", (f'write:{uid}',))
+    daily_cleanup.retry_deletions()
+    assert query(db.url, 'SELECT count(*) FROM public.shared_rate_windows WHERE key=%s', (f'write:{uid}',)) == [(0,)]
