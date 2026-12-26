@@ -1,8 +1,11 @@
-"""LLM service: primary model (OpenRouter, or Kimi direct) with OpenAI fallback."""
+"""Private, reserved OpenRouter calls; optional direct Moonshot for local evals."""
 
 import json
 import logging
 import time
+import math
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Optional
 
 from openai import OpenAI
@@ -74,7 +77,7 @@ def tag_current_generation(response: str) -> None:
         logger.warning(f"Langfuse generation tagging failed: {e}")
 
 
-def mark_current_observation_error(status_message: str) -> None:
+def mark_current_observation_error(status_message: str | Exception) -> None:
     """Flag the current Langfuse observation as failed (#73).
 
     Both LLM callers swallow their exception and return `""` so the request
@@ -82,17 +85,18 @@ def mark_current_observation_error(status_message: str) -> None:
     UI. `update_current_span` writes the generic observation attributes, so
     it applies to generation spans too. Fails open like the tagging helper."""
     try:
-        get_client().update_current_span(
-            level="ERROR", status_message=status_message[:500]
-        )
+        # Doors supplies this helper when the lanes are integrated. Until then
+        # the hosted path still emits only an exception class, never text.
+        try:
+            from app.observability.langfuse import safe_status_message
+        except ImportError:
+            safe = type(status_message).__name__ if _hosted() else str(status_message)
+        else:
+            safe = safe_status_message(status_message)
+        get_client().update_current_span(level="ERROR", status_message=safe[:500])
     except Exception as e:
         # Observability must never break the request path — fail open.
         logger.warning(f"Langfuse error tagging failed: {e}")
-
-
-# List prices (USD per million tokens) for models called directly, used only
-# by the spend ledger. OpenRouter calls are priced at the routing ceiling.
-_DIRECT_LIST_PRICE = {"gpt-4o-mini": (0.15, 0.60)}
 
 
 class SpendCapReached(RuntimeError):
@@ -210,128 +214,148 @@ def _primary_llm() -> dict:
     }
 
 
-def call_kimi(
-    system_prompt: str,
-    user_prompt: str,
-    *,
-    model: Optional[str] = None,
-    temperature: Optional[float] = None,
-    response_format: Optional[dict] = None,
-    max_tokens: int = 4096,
-) -> str:
-    """
-    Call the primary LLM (OpenRouter if configured, else Kimi direct).
+# Limits count physical requests, including embeddings and fallback requests.
+# A new context is entered per persisted generation attempt or grading attempt.
+_calls_left: ContextVar[int | None] = ContextVar("model_calls_left", default=None)
 
-    The name is historical: every caller and test patches `call_kimi`, so it
-    keeps its name while the backend is chosen by `_primary_llm()`.
-    Reasoning is disabled for faster responses.
 
-    Args:
-        system_prompt: The system prompt defining the AI's behavior.
-        user_prompt: The user prompt with the specific request.
-        model: OpenRouter model id overriding `OPENROUTER_MODEL` for this call
-            (a verifier or judge from a different family). Ignored on Kimi direct.
-        temperature: Sampling temperature. Ignored on Kimi direct, where
-            Moonshot rejects anything but its default.
-        response_format: OpenAI-style `response_format` (JSON object or schema).
-        max_tokens: Completion cap.
-
-    Returns:
-        The generated response text, or empty string on failure.
-
-    Raises:
-        SpendCapReached: The spend cap is reached; no call was made.
-    """
-    label = "Kimi"
+@contextmanager
+def model_call_budget(max_calls: int):
+    token = _calls_left.set(max_calls)
     try:
-        cfg = _primary_llm()
-        label = cfg["label"]
-        model = (model if cfg["tunable"] else None) or cfg["model"]
-        _check_spend_cap()
-        client = OpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"])
+        yield
+    finally:
+        _calls_left.reset(token)
 
+
+def _hosted() -> bool:
+    return str(getattr(settings, "environment", "development")).strip().lower() in {"production", "staging"}
+
+
+def require_reservation():
+    # Lazy import: spend imports SpendCapReached from this module.
+    from app.core import spend
+    item = spend.current()
+    if item is None and _hosted():
+        raise spend.SpendStopped("A reservation is required before a model call")
+    return item
+
+
+def before_model_call(maximum: float):
+    from app.core import spend
+    item = require_reservation()
+    remaining = _calls_left.get()
+    if remaining is not None:
+        if remaining <= 0:
+            raise spend.SpendStopped("This question has used its model call allowance")
+        _calls_left.set(remaining - 1)
+    _check_spend_cap()
+    if item is not None:
+        item.draw(maximum)
+    return item
+
+
+def provider_rule() -> dict:
+    return {"max_price": {"prompt": settings.openrouter_max_price_prompt,
+                          "completion": settings.openrouter_max_price_completion},
+            "zdr": True, "data_collection": "deny"}
+
+
+def token_bound(characters: int) -> int:
+    # Agreed ceiling for every text path, including message framing.
+    return math.ceil(characters / 3)
+
+
+def chat_ceiling(characters: int, max_tokens: int) -> float:
+    return (token_bound(characters) * settings.openrouter_max_price_prompt
+            + max_tokens * settings.openrouter_max_price_completion) / 1_000_000
+
+
+def actual_cost(usage, maximum: float, *, embedding: bool = False) -> float:
+    if usage is None:
+        return maximum  # A paid response without usage cannot release a draw.
+    reported = getattr(usage, "cost", None)
+    if isinstance(reported, (int, float)) and math.isfinite(reported) and reported >= 0:
+        return float(reported)
+    if embedding:
+        tokens = getattr(usage, "prompt_tokens", None)
+        return tokens * 0.02 / 1_000_000 if isinstance(tokens, int) else maximum
+    prompt = getattr(usage, "prompt_tokens", None)
+    completion = getattr(usage, "completion_tokens", None)
+    if not isinstance(prompt, int) or not isinstance(completion, int):
+        return maximum
+    return (prompt * settings.openrouter_max_price_prompt + completion * settings.openrouter_max_price_completion) / 1_000_000
+
+
+def _chat(system_prompt: str, user_prompt: str, *, fallback: bool = False,
+          model: str | None = None, temperature: float | None = None,
+          response_format: dict | None = None, max_tokens: int | None = None) -> str:
+    from app.core import spend
+    item = require_reservation()  # Refuse before even constructing an HTTP client.
+    quiz = item is not None and item.feature == "quiz"
+    default_tokens = int(getattr(settings, "quiz_model_max_tokens", 2048))
+    max_tokens = max_tokens or default_tokens
+    if quiz:
+        max_tokens = min(max_tokens, default_tokens)
+    characters = len(system_prompt) + len(user_prompt) + 48
+    bound = int(getattr(settings, "quiz_prompt_max_chars", 60_000)) if quiz else 1_210_000
+    if characters > bound:
+        raise spend.SpendStopped("The model prompt exceeds its reserved bound")
+    cfg = _primary_llm()
+    if fallback:
+        # Historical public name retained for callers; this is OpenRouter too.
+        cfg = {**cfg, "label": "OpenRouter", "base_url": OPENROUTER_BASE_URL,
+               "api_key": settings.openrouter_api_key,
+               "extra_body": {"reasoning": {"enabled": False}, "provider": provider_rule()},
+               "tunable": True,
+               "price": (settings.openrouter_max_price_prompt, settings.openrouter_max_price_completion)}
+        model = getattr(settings, "openrouter_fallback_model", "openai/gpt-4o-mini")
+    if _hosted() and (cfg["base_url"] != OPENROUTER_BASE_URL or not cfg["api_key"]):
+        raise spend.SpendStopped("OpenRouter is required in production and staging")
+    chosen = (model if cfg["tunable"] else None) or cfg["model"]
+    maximum = chat_ceiling(characters, max_tokens)
+    charged = maximum  # Unknown request outcome remains charged conservatively.
+    drawn = None
+    try:
+        _check_spend_cap()
+        client = OpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"], max_retries=0)
         optional = {}
         if temperature is not None and cfg["tunable"]:
             optional["temperature"] = temperature
         if response_format is not None:
             optional["response_format"] = response_format
-
+        drawn = before_model_call(maximum)
         response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            max_tokens=max_tokens,
-            extra_body=cfg["extra_body"],
-            **optional,
-        )
-
+            model=chosen, messages=[{"role": "system", "content": system_prompt},
+                                    {"role": "user", "content": user_prompt}],
+            max_tokens=max_tokens, extra_body=cfg["extra_body"], **optional)
+        charged = actual_cost(response.usage, maximum)
         content = response.choices[0].message.content
-        _record_spend(label, response.model or model, response.usage, cfg["price"])
-        if response.model and not response.model.startswith(model):
-            logger.warning(f"{label} response model={response.model}, expected {model}")
-        logger.info(f"{label} API call successful, response length: {len(content) if content else 0}")
-        return LLMText(
-            content or "",
-            model=response.model or model,
-            usage_details=_usage_details(response.usage),
-        )
-    except SpendCapReached as e:
-        _report_spend_cap(label, e)
+        _record_spend(cfg["label"], response.model or chosen, response.usage, cfg["price"])
+        if response.model and not response.model.startswith(chosen):
+            logger.warning("%s response model=%s, expected %s", cfg["label"], response.model, chosen)
+        return LLMText(content or "", model=response.model or chosen, usage_details=_usage_details(response.usage))
+    except SpendCapReached as error:
+        _report_spend_cap(cfg["label"], error)
         raise
-    except Exception as e:
-        logger.error(f"{label} API call failed: {e}")
-        mark_current_observation_error(f"{label} API call failed: {e}")
+    except Exception as error:
+        logger.error("%s API call failed (%s)", cfg["label"], type(error).__name__)
+        mark_current_observation_error(error)
         return ""
+    finally:
+        if drawn is not None:
+            drawn.settle(charged)
 
 
-def call_openai(
-    system_prompt: str,
-    user_prompt: str,
-    model: str = "gpt-4o-mini",
-    temperature: float = 0.7
-) -> str:
-    """
-    Call the OpenAI API to generate a response (fallback).
+def call_kimi(system_prompt: str, user_prompt: str, *, model: Optional[str] = None,
+              temperature: Optional[float] = None, response_format: Optional[dict] = None,
+              max_tokens: int | None = None) -> str:
+    """Primary model; direct Moonshot is limited to local development/evals."""
+    return _chat(system_prompt, user_prompt, model=model, temperature=temperature,
+                 response_format=response_format, max_tokens=max_tokens)
 
-    Args:
-        system_prompt: The system prompt defining the AI's behavior.
-        user_prompt: The user prompt with the specific request.
-        model: The OpenAI model to use.
-        temperature: Sampling temperature (0.0 to 1.0).
 
-    Returns:
-        The generated response text, or empty string on failure.
-
-    Raises:
-        SpendCapReached: The spend cap is reached; no call was made.
-    """
-    try:
-        _check_spend_cap()
-        client = OpenAI(api_key=settings.openai_api_key)
-
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            temperature=temperature
-        )
-
-        content = response.choices[0].message.content
-        _record_spend("OpenAI", model, response.usage, _DIRECT_LIST_PRICE.get(model))
-        logger.info(f"OpenAI API call successful, response length: {len(content) if content else 0}")
-        return LLMText(
-            content or "",
-            model=response.model or model,
-            usage_details=_usage_details(response.usage),
-        )
-    except SpendCapReached as e:
-        _report_spend_cap("OpenAI", e)
-        raise
-    except Exception as e:
-        logger.error(f"OpenAI API call failed: {e}")
-        mark_current_observation_error(f"OpenAI API call failed: {e}")
-        return ""
+def call_openai(system_prompt: str, user_prompt: str, model: str | None = None,
+                temperature: float = 0.7) -> str:
+    """Historical name for the second OpenRouter model. No direct OpenAI path."""
+    return _chat(system_prompt, user_prompt, fallback=True, temperature=temperature)

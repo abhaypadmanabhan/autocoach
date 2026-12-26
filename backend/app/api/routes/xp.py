@@ -5,9 +5,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.api.routes.documents import get_user_id_from_token
 from app.core.supabase import supabase_admin
 from app.services.usage import get_or_create_daily_usage
+from app.core.rate_limit import enforce_write_rate_limit
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -23,8 +23,8 @@ class RedeemXPResponse(BaseModel):
 
 
 @router.post("/redeem", response_model=RedeemXPResponse)
-async def redeem_xp(
-    user_id: UUID = Depends(get_user_id_from_token),
+def redeem_xp(
+    user_id: UUID = Depends(enforce_write_rate_limit),
 ):
     # Deduct is atomic: the `.eq("total_xp", current_xp)` predicate runs inside a single
     # `UPDATE ... WHERE` statement; Postgres row-locks serialize concurrent requests,
@@ -69,13 +69,19 @@ async def redeem_xp(
         
     # 2. Grant extra quiz credit
     try:
-        # Ensure usage record exists
-        usage = get_or_create_daily_usage(user_id)
-        current_extra = usage.get("extra_quizzes", 0)
-        
-        supabase_admin.table("user_daily_usage").update(
-            {"extra_quizzes": current_extra + 1}
-        ).eq("user_id", str(user_id)).eq("date", usage["date"]).execute()
+        # Both fields have compare-and-swap guards. A missed credit write
+        # re-reads once; if it still loses, refund this request's XP deduction.
+        for attempt in range(2):
+            usage = get_or_create_daily_usage(user_id)
+            current_extra = int(usage.get("extra_quizzes", 0))
+            credit = (supabase_admin.table("user_daily_usage")
+                .update({"extra_quizzes": current_extra + 1})
+                .eq("user_id", str(user_id)).eq("date", usage["date"])
+                .eq("extra_quizzes", current_extra).execute())
+            if credit.data:
+                break
+        else:
+            raise RuntimeError("Quiz credit changed concurrently")
         
     except Exception as e:
         logger.error(f"Failed to grant credit after deducting XP for user {user_id}: {e}")
@@ -87,7 +93,7 @@ async def redeem_xp(
 
     return RedeemXPResponse(
         success=True,
-        message="Redemption successful! +1 Quiz Credit added.",
+        message="One extra quiz credit added.",
         new_total_xp=new_xp,
         credits_added=1
     )

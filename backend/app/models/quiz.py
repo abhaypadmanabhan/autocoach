@@ -203,7 +203,7 @@ class SessionQuestionDetail(BaseModel):
     question_text: str
     user_answer: str | None = None
     is_correct: bool | None = None
-    correct_answer: str
+    correct_answer: str | None = None
     explanation: str | None = None
 
 

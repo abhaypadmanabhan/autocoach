@@ -68,6 +68,15 @@ class Settings(BaseSettings):
     environment: str = "development"
 
     # Abuse controls
+    # Money lane settings: all production text leaves through OpenRouter.
+    openrouter_fallback_model: str = "openai/gpt-4o-mini"
+    health_deep_token: str = ""
+    # One validated question has at most 2,000 chars each for question, key,
+    # explanation and quote, plus four 500-char options: <= 10,000 chars.
+    # 2,048 output tokens covers the single-question test fixtures; the
+    # response validator rejects an incomplete response rather than retrying forever.
+    quiz_model_max_tokens: int = 2048
+    quiz_prompt_max_chars: int = 60_000
     admin_emails: str = ""
     max_document_mb: int = 20
     max_documents_per_user: int = 2
@@ -109,6 +118,16 @@ class Settings(BaseSettings):
     sentry_dsn: str | None = None
 
     @model_validator(mode="after")
+    def _hosted_models_use_openrouter(self):
+        if self.environment.strip().lower() in {"production", "staging"} and not self.openrouter_api_key.strip():
+            raise ValueError("OPENROUTER_API_KEY is required in production and staging")
+        if self.openrouter_max_price_prompt < 0 or self.openrouter_max_price_completion < 0:
+            raise ValueError("Model price ceilings must be nonnegative")
+        if self.quiz_model_max_tokens < 1 or self.quiz_prompt_max_chars < 1:
+            raise ValueError("Quiz model bounds must be positive")
+        return self
+
+    @model_validator(mode="after")
     def _staging_has_its_own_collection(self):
         """Refuse to start rather than read, overwrite and delete production's
         vectors from staging."""
@@ -124,7 +143,7 @@ class Settings(BaseSettings):
         return self
 
     def get_admin_emails(self) -> set[str]:
-        """Return normalized emails with unlimited access."""
+        """Return normalized emails eligible for the counted admin plan."""
         return {
             email.strip().lower()
             for email in self.admin_emails.split(",")

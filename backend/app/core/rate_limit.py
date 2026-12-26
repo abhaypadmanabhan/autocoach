@@ -4,10 +4,23 @@ from collections import deque
 from dataclasses import dataclass, field
 from threading import Lock
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Depends
+
+from app.api.routes.documents import get_user_id_from_token
+from app.core import limits, shared_rate_limit
 
 
 _SWEEP_INTERVAL_SECONDS = 1
+
+
+def enforce_write_rate_limit(user_id=Depends(get_user_id_from_token)):
+    """All write routes share one window, including the document routes."""
+    shared_rate_limit.check(
+        key=f"write:{user_id}",
+        limit=limits.limit_value("rate_writes_per_minute"),
+        window_seconds=60,
+    )
+    return user_id
 
 
 @dataclass
