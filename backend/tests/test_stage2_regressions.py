@@ -1,6 +1,7 @@
 """Review regressions: delayed work, shared budgets and each mutation target."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from decimal import Decimal
 import runpy
 import threading
 import time
@@ -130,6 +131,31 @@ def test_ten_users_share_one_upload_slot(clean):
         query(clean, "DROP TRIGGER stage2_test_insert_delay ON public.upload_grants; DROP FUNCTION public.stage2_test_insert_delay()")
 
 
+def test_one_account_holds_two_open_quiz_reservations_at_most(clean):
+    uid, other = user(clean), user(clean)
+    query(clean, "UPDATE public.plan_limits SET value=11 WHERE plan='service' AND key='model_budget_usd_month'")
+    assert reserve(clean, other, "theirs", "1")["allowed"]
+    ids = [reserve(clean, uid, f"quiz-{n}", "3", ttl=3600 + n)["id"] for n in range(3)]
+    open_refs = "SELECT ref FROM public.spend_reservations WHERE user_id=%s AND status='open' ORDER BY ref"
+    assert query(clean, open_refs, (uid,)) == [("quiz-1",), ("quiz-2",)]
+    assert query(clean, open_refs, (other,)) == [("theirs",)]
+    assert query(clean, "SELECT reserved FROM public.model_months") == [(7,)]
+    # A reservation with a call in flight is never closed under it.
+    assert rpc(clean, "stage2_spend_draw", ids[1], "0.5")["allowed"]
+    assert reserve(clean, uid, "quiz-3", "3", ttl=9000)["allowed"]
+    assert query(clean, open_refs, (uid,)) == [("quiz-1",), ("quiz-3",)]
+    # The closed quiz can reserve again when it is resumed; another feature is left alone.
+    assert rpc(clean, "stage2_spend_reserve", uid, "ingest", "doc", "0.2", 7200)["allowed"]
+    assert reserve(clean, uid, "quiz-0", "3", ttl=9500)["allowed"]
+    assert query(clean, open_refs, (uid,)) == [("doc",), ("quiz-0",), ("quiz-1",), ("quiz-3",)]
+    # With the in-flight call settled, the next start closes the two idle older ones.
+    draw_id = query(clean, "SELECT id::text FROM public.spend_draws WHERE reservation_id=%s", (ids[1],))[0][0]
+    rpc(clean, "stage2_spend_settle", ids[1], draw_id, "0.1")
+    assert reserve(clean, uid, "quiz-4", "3", ttl=9900)["allowed"]
+    assert query(clean, open_refs, (uid,)) == [("doc",), ("quiz-0",), ("quiz-4",)]
+    assert query(clean, "SELECT spent FROM public.spend_reservations WHERE id=%s", (ids[1],)) == [(Decimal("0.1"),)]
+
+
 def test_reserve_row_lock_keeps_contention_a_refusal_not_an_error(clean):
     query(clean, "UPDATE public.plan_limits SET value=0.01 WHERE plan='service' AND key='model_budget_usd_month'")
     uid = user(clean)
@@ -139,7 +165,7 @@ def test_reserve_row_lock_keeps_contention_a_refusal_not_an_error(clean):
     rpc(clean, "stage2_spend_close", seed["id"])
     try:
         def call(cur, n):
-            cur.execute("SELECT public.stage2_spend_reserve(%s,'quiz',%s,0.004,7200)", (uid, str(n)))
+            cur.execute("SELECT public.stage2_spend_reserve(%s,'test',%s,0.004,7200)", (uid, str(n)))
             return cur.fetchone()[0]["allowed"]
         assert sum(ready_race(clean, 10, call)) == 2
     finally:
@@ -238,6 +264,24 @@ def test_document_and_its_grant_are_counted_once(clean):
     assert authorize(clean, uid)["allowed"]
 
 
+def test_refused_files_free_the_document_slot_but_stay_counted_for_the_day(clean):
+    uid, other = user(clean), user(clean)
+    grants = [authorize(clean, uid), authorize(clean, uid)]
+    assert rpc(clean, "stage2_upload_complete", uid, grants[0]["id"], grants[0]["file_path"], None)["allowed"]
+    assert authorize(clean, uid)["error"] == "documents"
+    assert not rpc(clean, "stage2_upload_reject", other, grants[0]["id"])["allowed"]
+    for grant in grants:  # one used and never linked, one still pending
+        assert rpc(clean, "stage2_upload_reject", uid, grant["id"])["allowed"]
+        assert not rpc(clean, "stage2_upload_reject", uid, grant["id"])["allowed"]
+    assert not rpc(clean, "stage2_upload_complete", uid, grants[1]["id"], grants[1]["file_path"], None)["allowed"]
+    kept = authorize(clean, uid)
+    assert kept["allowed"]
+    assert query(clean, "SELECT used FROM public.usage_counters WHERE user_id=%s AND key='upload'", (uid,)) == [(3,)]
+    linked = document(clean, uid, kept["file_path"])
+    assert rpc(clean, "stage2_upload_complete", uid, kept["id"], kept["file_path"], linked)["allowed"]
+    assert not rpc(clean, "stage2_upload_reject", uid, kept["id"])["allowed"]
+
+
 def test_cancel_pending_grant_refunds_original_day_once(clean):
     uid, other = user(clean), user(clean)
     grant = authorize(clean, uid)
@@ -321,11 +365,20 @@ def test_avatar_delete_stays_inside_owners_folder(clean):
     assert query(clean, "SELECT count(*) FROM storage.objects WHERE name=%s", (f"{a}/avatar.png",)) == [(0,)]
 
 
+def test_avatar_rows_can_be_listed_only_by_their_owner(clean):
+    a, b = user(clean), user(clean)
+    for uid in (a, b):
+        query(clean, "INSERT INTO storage.objects(bucket_id,name) VALUES ('avatars',%s)", (f"{uid}/avatar.png",))
+    listing = "SELECT name FROM storage.objects WHERE bucket_id='avatars' ORDER BY name"
+    assert query(clean, listing, role="authenticated", user=a) == [(f"{a}/avatar.png",)]
+    assert query(clean, listing, role="anon") == []
+
+
 def test_all_old_storage_policies_are_removed(clean):
     uid = user(clean)
     query(clean, "CREATE POLICY owner_writes_any_bucket ON storage.objects FOR INSERT TO authenticated WITH CHECK ((storage.foldername(name))[1]=(SELECT auth.uid())::text)")
     query(clean, runpy.run_path(str(MIGRATION))["STORAGE_SQL"])
-    assert query(clean, "SELECT policyname FROM pg_policies WHERE schemaname='storage' AND tablename='objects' ORDER BY policyname") == [("delete_own_avatar",), ("public_read",), ("update_own_avatar",), ("upload_own_avatar",)]
+    assert query(clean, "SELECT policyname FROM pg_policies WHERE schemaname='storage' AND tablename='objects' ORDER BY policyname") == [("delete_own_avatar",), ("read_own_avatar",), ("update_own_avatar",), ("upload_own_avatar",)]
     with pytest.raises(psycopg2.errors.InsufficientPrivilege):
         query(clean, "INSERT INTO storage.objects(bucket_id,name) VALUES ('documents',%s)", (f"{uid}/evil.pdf",), role="authenticated", user=uid)
 
