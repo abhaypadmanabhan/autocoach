@@ -34,6 +34,10 @@ def sweep_orphans():
         if supabase_admin.table("documents").select("id").eq("file_path", path).limit(1).execute().data:
             continue
         grants = supabase_admin.table("upload_grants").select("status,expires_at").eq("file_path", path).execute().data or []
+        if not grants:
+            # No upload link was ever issued for this path, so the file is older than upload links.
+            # Removing files that were stored before this job existed needs the owner's yes.
+            continue
         now = datetime.now(timezone.utc)
         if any(g["status"] != "expired" and datetime.fromisoformat(g["expires_at"].replace("Z", "+00:00")) > now for g in grants):
             continue

@@ -109,14 +109,19 @@ def test_orphan_sweep_preserves_live_documents_pending_grants_and_young_objects(
     from unittest.mock import MagicMock
     db = MagicMock()
     db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
-    db.table.return_value.select.return_value.eq.return_value.execute.return_value.data = []
+    # 'orphan' was uploaded through a link this service issued and that has since expired.
+    # 'before-links' has no link row at all: it was stored before upload links existed.
+    issued = {'orphan': [{'status':'expired','expires_at':older}], 'before-links': []}
+    db.table.return_value.select.return_value.eq.side_effect = lambda _column, path: MagicMock(**{
+        'execute.return_value.data': issued.get(path, []), 'limit.return_value.execute.return_value.data': []})
     monkeypatch.setattr(daily_cleanup,'supabase_admin',db)
     monkeypatch.setattr(daily_cleanup,'storage_files',lambda _bucket: [
         {'path':path,'created_at':older if path != 'young' else younger}
-        for path in ['live','pending','orphan','young']])
+        for path in ['live','pending','orphan','young','before-links']])
     remove = Mock()
     monkeypatch.setattr(daily_cleanup,'remove_objects',remove)
     daily_cleanup.sweep_orphans()
+    # Files from before upload links are never removed automatically: that deletion needs the owner's yes.
     remove.assert_called_once_with('documents',['orphan'])
 
 

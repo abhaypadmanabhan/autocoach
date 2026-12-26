@@ -303,6 +303,24 @@ hosted calls.
    Set `HEALTH_DEEP_TOKEN` and `OPENROUTER_API_KEY` through the approved release process and
    check the OpenRouter account's no-retention setting. Deep health requires `X-Health-Token`;
    shallow health and commit waiting remain unchanged.
+   Before production also settle these, each with the owner:
+   - **Stored data against the service limits.** The migration sets service-wide limits (800 MB of
+     files and 100,000 chunks to start) and existing documents count. Read `sum(file_size)` of
+     `documents` and the row count of `chunks` on the target database first. If either is above
+     its limit every upload is refused from the first minute: raise the two `plan_limits` rows
+     for plan `service` in the same release.
+   - **Files stored before upload links.** The hourly job removes only files that an upload link
+     was issued for. Files that no document names and that predate this release stay where they
+     are. List their count and total size read-only, and remove them only with the owner's yes.
+   - **Old traces.** Traces written before this release can hold question and answer text and
+     are not removed by account deletion. Deleting them in the tracing service needs the owner's yes.
+   - **Hosted settings the privacy page relies on.** The model account is set to route only to
+     providers that keep nothing; `SENTRY_DSN` is set on the backend (without it the 50% and 80%
+     budget alerts are log lines only); leaked-password protection is switched on in the sign-in
+     service, or the page does not claim it.
+   - **Whether an iPhone build is in the hands of users.** A build from before this release
+     cannot upload and cannot open results that hold an ungraded question. If one is out,
+     release the new build first.
 2. On the target database/vector collection, dry-run the owner backfill, review its counts, then
    apply it before deployment, running both commands from `backend/`:
 
@@ -311,7 +329,10 @@ hosted calls.
    python scripts/backfill_vector_owner.py --apply
    ```
 
-3. Deploy the backend at a quiet time, then the compatible web build immediately. Make the
+3. Deploy the backend at a quiet time, then the compatible web build immediately. A push to the
+   production branch starts both hosts at once, so hold the web production deploy (or promote it
+   by hand) until the backend's `/health` reports the new commit: until then the new web build's
+   uploads, export and account deletion answer 404. Make the
    iPhone build available before or with it. Migration head is `b7d2e9f1a603`; it takes table
    locks with a 5-second lock limit and is safe to rerun. Direct uploads close when it runs.
    Open web tabs keep the old upload code until reloaded, and older iPhone builds cannot upload
