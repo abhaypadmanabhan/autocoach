@@ -1,4 +1,4 @@
-"""Repeat-safe owner backfill. Default is dry-run; prints counts only."""
+"""Repeat-safe owner backfill. Default is read-only dry-run; prints counts only."""
 import argparse
 import sys
 from pathlib import Path
@@ -6,15 +6,20 @@ from pathlib import Path
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from qdrant_client.models import Filter, FieldCondition, MatchValue
 
-from app.core.qdrant import qdrant_client, DEFAULT_COLLECTION_NAME, create_document_id_index
-from app.services.account_data import rows
+def document_owners() -> list[dict]:
+    from app.core.supabase import supabase_admin
+    documents = []
+    while True:
+        page = supabase_admin.table('documents').select('id,user_id').range(
+            len(documents), len(documents) + 499).execute().data or []
+        documents.extend(page)
+        if len(page) < 500:
+            return documents
 
 
-def backfill(*, dry_run: bool = True, client=None, documents=None, collection=DEFAULT_COLLECTION_NAME) -> dict:
-    client = client or qdrant_client
-    documents = rows("documents") if documents is None else documents
+def backfill(*, client, documents: list[dict], collection: str, dry_run: bool = True) -> dict:
+    from qdrant_client.models import Filter, FieldCondition, MatchValue
     scanned = changed = 0
     for doc in documents:
         offset = None
@@ -39,9 +44,18 @@ def main():
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    if args.apply:
-        create_document_id_index()
-    print(backfill(dry_run=not args.apply))
+    # Do not import core.qdrant here: its server-startup helper creates indexes,
+    # which would turn a dry run into a write before parsing the flag.
+    from qdrant_client import QdrantClient
+    from app.config import get_settings
+    settings = get_settings()
+    with QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key) as client:
+        if args.apply:
+            for key in ('document_id', 'user_id'):
+                client.create_payload_index(collection_name=settings.qdrant_collection,
+                    field_name=key, field_schema='keyword', wait=True)
+        print(backfill(dry_run=not args.apply, client=client,
+            documents=document_owners(), collection=settings.qdrant_collection))
 
 
 if __name__ == "__main__":

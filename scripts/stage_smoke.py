@@ -9,7 +9,7 @@ import secrets
 import signal
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID, uuid4
 
@@ -83,7 +83,7 @@ class Smoke:
         self.secret = os.environ.get("SMOKE_SUPABASE_SECRET_KEY", "").strip()
         if self.args.allow_production and not self.args.delete_user:
             raise SmokeFailure("--delete-user is required with --allow-production")
-        if self.args.delete_user and not self.secret:
+        if self.args.allow_production and not self.secret:
             raise SmokeFailure("SMOKE_SUPABASE_SECRET_KEY is required with --delete-user")
         identifiers = production_identifiers()
         for variable, url in (("SMOKE_BACKEND_URL", self.backend), ("SMOKE_SUPABASE_URL", self.supabase)):
@@ -108,7 +108,7 @@ class Smoke:
         self.password = secrets.token_urlsafe(32) + "aA1!"
 
     def request(self, method, base, path, *, body=None, admin=False, raw=None,
-                expected=(200,), timeout=180):
+                expected=(200,), timeout=180, extra_headers=None, signed_upload=False):
         headers = {"Accept": "application/json"}
         if base == self.supabase:
             headers["apikey"] = self.secret if admin else self.publishable
@@ -122,6 +122,10 @@ class Smoke:
             headers["Content-Type"] = "application/json"
         else:
             data = None
+        if signed_upload:
+            headers.pop("Authorization", None)
+            headers.pop("apikey", None)
+        headers.update(extra_headers or {})
         try:
             with self.opener.open(Request(base + path, data=data, headers=headers, method=method), timeout=timeout) as response:
                 status = response.status
@@ -179,13 +183,21 @@ class Smoke:
 
     def upload(self):
         self.pdf = (ROOT / "scripts/fixtures/stage-smoke.pdf").read_bytes()
-        self.storage_path = f"{self.user_id}/{uuid4()}-stage-smoke.pdf"
-        self.request("POST", self.supabase, "/storage/v1/object/documents/" + quote(self.storage_path, safe="/"),
-                     raw=self.pdf, expected=(200, 201))
+        grant = self.request("POST", self.backend, "/documents/upload-url", body={
+            "filename": "stage-smoke.pdf", "file_type": "pdf", "file_size": len(self.pdf), "consent": True})[1]
+        self.upload_id = identifier(grant.get("upload_id"))
+        self.storage_path = grant["file_path"]
+        signed = urlsplit(grant["signed_url"])
+        # The grant is a bearer capability: send only its returned headers,
+        # never the user's auth token or the service-role key to another host.
+        if signed.scheme not in {"https", "http"} or signed.netloc != urlsplit(self.supabase).netloc:
+            raise SmokeFailure("signed upload URL is outside the configured storage host")
+        self.request("PUT", f"{signed.scheme}://{signed.netloc}", signed.path + "?" + signed.query,
+            raw=self.pdf, expected=(200, 201), extra_headers=grant["headers"], signed_upload=True)
 
     def register(self):
         result = self.request("POST", self.backend, "/documents/register", body={
-            "filename": "stage-smoke.pdf", "file_path": self.storage_path,
+            "upload_id": self.upload_id, "filename": "stage-smoke.pdf", "file_path": self.storage_path,
             "file_type": "pdf", "file_size": len(self.pdf)}, expected=(200, 201))[1]
         self.document_id = identifier(result.get("id"))
 
@@ -263,18 +275,19 @@ class Smoke:
         self.request("GET", self.backend, f"/documents/{self.document_id}", expected=(404,))
         self.document_id = None
 
-    def cleanup_upload(self):
-        # Also remove blobs when registration failed, or backend blob cleanup was best effort.
-        self.request("DELETE", self.supabase, "/storage/v1/object/documents", body={"prefixes": [self.storage_path]})
-        self.storage_path = None
-
     def cleanup_user(self):
+        result = self.request("DELETE", self.backend, "/me", body={"confirm": "DELETE"})[1]
+        if result.get("status") != "deleted":
+            raise SmokeFailure("account removal is still pending")
+
+    def fallback_cleanup_user(self):
         self.auth("DELETE", f"/admin/users/{self.user_id}", admin=True,
                   body={"should_soft_delete": False}, expected=(200, 204))
-        self.user_id = None
 
     def confirm_deleted_user(self):
         # Do not mistake a network error, throttling or server failure for invalid credentials.
+        if self.token:
+            self.request("GET", self.backend, "/documents/", expected=(401,))
         self.auth("POST", "/token?grant_type=password", body=self.credentials(), expected=(400, 401))
 
     def run(self):
@@ -306,15 +319,21 @@ class Smoke:
             cleanup = []
             if self.document_id and self.token:
                 cleanup.append(("delete document and confirm gone", self.cleanup_document))
-            if self.storage_path and self.token:
-                cleanup.append(("delete uploaded PDF", self.cleanup_upload))
-            if self.args.delete_user and self.user_id and self.secret:
-                cleanup.extend((("delete user", self.cleanup_user), ("confirm deleted user", self.confirm_deleted_user)))
+            if self.args.delete_user and self.user_id:
+                if self.token:
+                    cleanup.extend((("delete user", self.cleanup_user), ("confirm deleted user", self.confirm_deleted_user)))
+                elif self.secret:
+                    cleanup.extend((("delete user", self.fallback_cleanup_user), ("confirm deleted user", self.confirm_deleted_user)))
             for name, operation in cleanup:
                 try:
                     with self.timed(name):
                         operation()
                 except (Exception, KeyboardInterrupt) as error:
+                    if name == "delete user" and self.secret:
+                        try:
+                            self.fallback_cleanup_user()
+                        except Exception:
+                            pass
                     cleanup_failure = failed(error)
                     if failure:
                         failure = (failure[0], failure[1] + f"; cleanup failed at {cleanup_failure[0]}: {cleanup_failure[1]}")
