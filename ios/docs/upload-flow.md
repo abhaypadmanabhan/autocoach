@@ -1,4 +1,23 @@
-# Files upload (#64)
+# Files upload
+
+## Stage 2: backend-authorised uploads
+
+The app checks device consent, asks POST /documents/upload-url for an upload grant,
+sends one PUT to the returned signed_url with the returned headers, and registers
+with upload_id and the backend's file_path. Only the backend chooses storage names.
+Registration and Library keep the original filename. The app has no direct bucket
+write path and never retries a registration after an uncertain response.
+
+Progress and cancellation remain on the signed PUT. The first-upload consent view
+links to the local privacy page; consent_required returns to it. Typed plan, storage,
+rate and spend refusals show safe messages, without document-deletion advice.
+
+Proof: scripts/verify ios-upload checks request order, headers, identity, failures,
+cancellation and shared API examples. scripts/verify ios-upload-ui checks the real
+sheet, Library refresh, consent and all stage 2 settings/auth/results screens with
+intercepted requests. The simulator uses an in-memory keyed credential store.
+
+The earlier implementation and proof rounds below are historical.
 
 ## Storage keys and Library refresh (#101)
 
@@ -77,7 +96,7 @@ controller. `-uploadHarness` is DEBUG-only and bypasses normal authentication an
 configuration. Its synthetic SDK session lives only in memory; all three HTTP
 clients exclusively use a URLProtocol fixture at `https://upload-fixture.invalid`.
 There is no sign-in, stored session or external request. The fixture preserves
-the real Storage POST, register POST and status GET sequence with delayed replies.
+the upload-url POST, signed PUT, register POST and status GET sequence with delayed replies.
 
 The first UI test opens the real Files importer, cancels it and starts a sample
 PDF from the fixture action. It checks uploading → processing → ready. The others
