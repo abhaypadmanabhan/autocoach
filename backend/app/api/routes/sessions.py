@@ -11,7 +11,7 @@ handler that calls blocking `session_manager` functions re-freezes the loop.
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends, Query
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.config import get_settings
 from app.models.quiz import (
@@ -34,6 +34,8 @@ from app.services.session_manager import (
     wait_for_answer_verdict,
     wait_for_next_question,
     pick_review_document,
+    start_drew_money,
+    run_background_task,
 )
 from app.services.llm import SpendCapReached
 from app.services.usage import (
@@ -91,6 +93,7 @@ def create_quiz_session(
             # it has its own daily cap.
             day = _get_today_str()
             enforce_review_limit_or_429(user_id, day)
+            session_id = str(uuid4())
             try:
                 picked = pick_review_document(str(user_id))
                 if not picked:
@@ -100,10 +103,11 @@ def create_quiz_session(
                     user_id=str(user_id), document_id=review_document_id,
                     num_questions=max(1, min(len(due_ids), question_limit)),
                     difficulty=request.difficulty, question_types=request.question_types,
-                    session_type="review",
+                    session_type="review", session_id=session_id,
                 )
             except Exception:
-                limits.give_back(user_id, "review", day=day)
+                if not start_drew_money(str(user_id), session_id):
+                    limits.give_back(user_id, "review", day=day)
                 raise
 
         if not request.document_id:
@@ -156,6 +160,7 @@ def create_quiz_session(
         # to the day it was counted on.
         day = _get_today_str()
         counted = consume_quiz_usage_or_429(user_id, day)
+        session_id = str(uuid4())
         try:
             return create_session(
                 user_id=str(user_id),
@@ -163,18 +168,17 @@ def create_quiz_session(
                 num_questions=request.num_questions,
                 difficulty=request.difficulty,
                 question_types=request.question_types,
-                focus_concept_ids=request.focus_concept_ids,
+                focus_concept_ids=request.focus_concept_ids, session_id=session_id,
             )
         except Exception:
-            if counted:
+            if counted and not start_drew_money(str(user_id), session_id):
                 refund_quiz_usage(user_id, day)
             raise
 
     except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
-        logger.error(f"Failed to create quiz session: {e}")
-        logger.error("Failed to create quiz session: %s", e, exc_info=True)
+        logger.error("Failed to create quiz session for user %s (%s)", user_id, type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to create quiz session"
         )
@@ -218,8 +222,7 @@ def get_session_status(session_id: UUID, user_id=Depends(enforce_quiz_rate_limit
     except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
-        logger.error(f"Failed to get session status: {e}")
-        logger.error("Failed to get session status: %s", e, exc_info=True)
+        logger.error("Failed to get session %s status (%s)", session_id, type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to get session status"
         )
@@ -283,7 +286,7 @@ def get_current_quiz_question(
     except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
-        logger.error("Failed to get current question: %s", e, exc_info=True)
+        logger.error("Failed to get session %s current question (%s)", session_id, type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to get current question"
         )
@@ -318,18 +321,19 @@ def submit_quiz_answer(
             # Grade off the request path; the eval task pre-warms the next
             # question once mastery is settled.
             background_tasks.add_task(
-                evaluate_answer_bg, str(session_id), str(user_id), str(question_id)
+                run_background_task, evaluate_answer_bg, str(session_id), str(user_id), str(question_id)
             )
         elif not result["session_complete"]:
             # Schedule async generation of the next question — fire-and-forget.
             # The bg task is idempotent and short-circuits if the session ended.
             background_tasks.add_task(
-                generate_next_question_bg, str(session_id), str(user_id)
+                run_background_task, generate_next_question_bg, str(session_id), str(user_id)
             )
 
         return AnswerResponse(
             result=AnswerResult(
                 is_correct=result["result"]["is_correct"],
+                ungraded=result["result"].get("ungraded", False),
                 # None on the pending fast path — the model answer is never
                 # exposed before the async verdict lands.
                 correct_answer=result["result"].get("correct_answer"),
@@ -350,7 +354,7 @@ def submit_quiz_answer(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error("Failed to submit answer: %s", e, exc_info=True)
+        logger.error("Failed to submit session %s question %s answer (%s)", session_id, question_id, type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to submit answer"
         )
@@ -389,13 +393,14 @@ def get_answer_verdict(
         status_code = 404 if "not found" in detail.lower() else 409
         raise HTTPException(status_code=status_code, detail=detail)
     except Exception as e:
-        logger.error("Failed to fetch answer verdict: %s", e, exc_info=True)
+        logger.error("Failed to fetch session %s answer verdict (%s)", session_id, type(e).__name__)
         raise HTTPException(status_code=500, detail="Failed to fetch answer verdict")
 
     r = result["result"]
     return AnswerResponse(
         result=AnswerResult(
             is_correct=r["is_correct"],
+            ungraded=r.get("ungraded", False),
             correct_answer=r.get("correct_answer"),
             explanation=r.get("explanation"),
             score_so_far=r["score_so_far"],
@@ -436,7 +441,7 @@ def get_next_question(
     except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
-        logger.error("Failed to fetch next question: %s", e, exc_info=True)
+        logger.error("Failed to fetch session %s next question (%s)", session_id, type(e).__name__)
         raise HTTPException(status_code=500, detail="Failed to fetch next question")
 
     status = result.get("status")

@@ -162,9 +162,10 @@ BEGIN
    -- Older idle ones are closed at what they spent; a resumed quiz reserves again. The month row is locked above.
    -- A reservation with a call in flight (drawn>0) is counted but never closed under that call, and one
    -- made in the last two minutes is still being started (parallel starts must each get their first question).
+   -- Whatever their age, no more than four others stay open: five holds an account at most.
    FOR r IN SELECT * FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place
        FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open' AND o.month=mon) ranked
-     WHERE place>1 AND drawn=0 AND created_at<now()-interval '2 minutes' LOOP
+     WHERE place>1 AND drawn=0 AND (created_at<now()-interval '2 minutes' OR place>4) LOOP
      PERFORM public.stage2_spend_close(r.id);
    END LOOP;
    SELECT * INTO m FROM public.model_months WHERE month=mon;

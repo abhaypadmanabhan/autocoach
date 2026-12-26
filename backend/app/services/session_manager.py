@@ -20,6 +20,7 @@ from app.services.quiz_generator import generate_single_question
 from app.services.answer_evaluator import FREE_TEXT_GRADE_EXTRAS, evaluate_answer
 from app.services.embeddings import get_embeddings
 from app.services.llm import SpendCapReached, model_call_budget
+from app.services import llm
 from app.core import spend
 from app.models.quiz import QuestionType
 from app.services.concepts import get_document_concepts, get_due_concepts
@@ -47,23 +48,40 @@ SEMANTIC_DUP_THRESHOLD = 0.85
 SEMANTIC_DEDUP_WINDOW = 3
 
 
-def quiz_reservation_usd(num_questions: int) -> float:
-    """Whole-quiz promise, including worst-case retries and retrieval/dedup.
+QUIZ_BUDGET_CALLS_PER_QUESTION = 12
+QUIZ_BUDGET_ASCII_PROMPT_CHARS = 20_000
 
-    Each question: 2 persisted generation attempts x 30 requests (up to 12
-    writes + 6 fallbacks + 6 solver calls + retrieval/dedup embeddings), plus
-    3 grading attempts x 3 requests. Every request costs at most:
-    ceil((60,000 chars + 48 framing chars)/3) * prompt price / 1M
-    + 2,048 output tokens * completion price / 1M. Embeddings at $0.02/M
-    cost less than that ceiling. The request counter includes embeddings.
-    Bounds are enforced at the model boundary, not assumed from a prompt.
+
+def quiz_reservation_usd(num_questions: int) -> float:
+    """Budget, not a promise of 69 worst-case requests per question.
+
+    12 * (ceil(20,000 ASCII letters/spaces / 3) * prompt ceiling
+          + 2,048 * completion ceiling) / 1M per question.
+    Actual request draws use their own estimated prompt tokens. The fixed
+    60-generation/9-grading request caps still apply if cheap calls leave room.
     """
     cfg = get_settings()
-    ceiling = (math.ceil((int(cfg.quiz_prompt_max_chars) + 48) / 3) * float(cfg.openrouter_max_price_prompt)
+    ceiling = (math.ceil(QUIZ_BUDGET_ASCII_PROMPT_CHARS / 3) * float(cfg.openrouter_max_price_prompt)
                + int(cfg.quiz_model_max_tokens) * float(cfg.openrouter_max_price_completion)) / 1_000_000
-    calls = MAX_GENERATION_ATTEMPTS * MAX_MODEL_CALLS_PER_GENERATION_ATTEMPT + MAX_EVAL_ATTEMPTS * MAX_MODEL_CALLS_PER_GRADE_ATTEMPT
-    # Round up a microdollar so floating point cannot steal the final draw.
-    return max(0.000001, math.ceil(num_questions * calls * ceiling * 1_000_000) / 1_000_000)
+    return max(0.000001, math.ceil(num_questions * QUIZ_BUDGET_CALLS_PER_QUESTION * ceiling * 1_000_000) / 1_000_000)
+
+
+def start_drew_money(user_id: str, session_id: str) -> bool:
+    """Retain the count for paid or unsettled work; uncertainty also retains it."""
+    try:
+        rows = (supabase_admin.table("spend_reservations").select("id,spent")
+                .eq("user_id", str(user_id)).eq("feature", "quiz").eq("ref", session_id).execute().data)
+        for row in rows or []:
+            if float(row.get("spent") or 0) > 0:
+                return True
+            if (supabase_admin.table("spend_draws").select("id").eq("reservation_id", row["id"])
+                    .is_("actual", "null").limit(1).execute().data):
+                return True
+        return False
+    except Exception:
+        return True
+
+
 
 
 @contextmanager
@@ -118,10 +136,18 @@ def _stale_ttl_seconds() -> int:
     return max(5, int(get_settings().generation_stale_ttl_seconds))
 
 
+def run_background_task(fn: Callable, session_id: str, user_id: str, *args) -> None:
+    """Contain task failures before Starlette or threading can log their text."""
+    try:
+        fn(session_id, user_id, *args)
+    except Exception as error:
+        logger.warning("Background task for session %s user %s stopped (%s)", session_id, user_id, type(error).__name__)
+
+
 def _spawn_bg(fn: Callable, *args) -> None:
     """Run `fn` in a daemon thread. Used by request-path self-heal so LLM
     work is never executed on (and never blocks) a poll request thread."""
-    threading.Thread(target=fn, args=args, daemon=True).start()
+    threading.Thread(target=run_background_task, args=(fn, *args), daemon=True).start()
 
 
 def _long_poll(probe: Callable[[], dict], is_done: Callable[[dict], bool], wait_ms: int) -> dict:
@@ -154,6 +180,7 @@ def _answer_payload(
     score: int | None = None,
     hint: str | None = None,
     points_hit: list[str] | None = None,
+    ungraded: bool = False,
 ) -> dict:
     """Single builder for the answer-result payload. Pending payloads MUST
     leave `correct_answer`/`explanation` at None — the model answer is never
@@ -171,6 +198,7 @@ def _answer_payload(
         "score": score,
         "hint": hint,
         "points_hit": points_hit,
+        "ungraded": ungraded,
     }
 
 
@@ -264,12 +292,10 @@ def _update_concept_mastery(user_id: str, concept_ids: list[str], is_correct: bo
                     data["mastered_at"] = None
 
                 supabase_admin.table("user_concept_mastery").upsert(data).execute()
-                logger.info(
-                    f"Updated mastery for concept {concept_id}: score={mastery_score}"
-                )
+                logger.info("Updated mastery for concept %s", concept_id)
 
             except Exception as e:
-                logger.error(f"Failed to update mastery for concept {concept_id}: {e}")
+                logger.error("Failed to update mastery for concept %s (%s)", concept_id, type(e).__name__)
 
 
 def _recompute_document_progress(user_id: str, document_id: str):
@@ -292,12 +318,10 @@ def _recompute_document_progress(user_id: str, document_id: str):
         supabase_admin.table("documents").update({"progress_core": progress}).eq(
             "id", document_id
         ).eq("user_id", user_id).execute()
-        logger.info(
-            f"Updated document {document_id} progress to {progress}% for user {user_id}"
-        )
+        logger.info("Updated document %s progress for user %s", document_id, user_id)
 
     except Exception as e:
-        logger.error(f"Failed to recompute document progress: {e}")
+        logger.error("Failed to recompute document %s progress (%s)", document_id, type(e).__name__)
 
 
 def _recompute_session_counts(session_id: str, user_id: str) -> tuple[int, int]:
@@ -311,7 +335,7 @@ def _recompute_session_counts(session_id: str, user_id: str) -> tuple[int, int]:
             .execute()
         )
     except Exception as e:
-        logger.error(f"Failed to fetch questions for session counts: {e}")
+        logger.error("Failed to fetch questions for session %s counts (%s)", session_id, type(e).__name__)
         return 0, 0
 
     questions = questions_response.data or []
@@ -334,13 +358,14 @@ def _get_session_question_history(session_id: str, user_id: str) -> list[dict]:
         return []
     res = (
         supabase_admin.table("questions")
-        .select("id,concept_ids,is_correct,user_answer,answered_at,question_number")
+        .select("id,concept_ids,is_correct,user_answer,answered_at,question_number,eval_result")
         .eq("session_id", session_id)
         .not_.is_("user_answer", None)
         .order("question_number")
         .execute()
     )
-    return res.data or []
+    return [{**row, "is_correct": None if (row.get("eval_result") or {}).get("failed") else row.get("is_correct")}
+            for row in res.data or []]
 
 
 def _due_concept_ids_for_document(user_id: str, document_id: str) -> set[str]:
@@ -351,7 +376,7 @@ def _due_concept_ids_for_document(user_id: str, document_id: str) -> set[str]:
     try:
         due = get_due_concepts(user_id, limit=20)
     except Exception as e:
-        logger.warning(f"[review] get_due_concepts failed for user {user_id}: {e}")
+        logger.warning("Review concepts unavailable for user %s (%s)", user_id, type(e).__name__)
         return set()
     return {
         str(c["id"])
@@ -423,9 +448,7 @@ def _select_next_concept(
     """
     all_concepts = get_document_concepts(document_id, user_id)
     if not all_concepts:
-        logger.warning(
-            f"[selector] No concepts found for document {document_id}; cannot select"
-        )
+        logger.warning("No concepts found for document %s", document_id)
         return None
 
     if session_type == "review":
@@ -438,10 +461,7 @@ def _select_next_concept(
         core_concepts = [c for c in all_concepts if c.get("is_core")]
 
     if not core_concepts:
-        logger.warning(
-            f"[selector] No selectable concepts for document {document_id} "
-            f"(session_type={session_type}); cannot select"
-        )
+        logger.warning("No selectable concepts for document %s", document_id)
         return None
 
     history = _get_session_question_history(session_id, user_id)
@@ -507,9 +527,7 @@ def _select_next_concept(
     # Exploration roll: 30% uniform random, 70% weighted.
     if random.random() < EXPLORATION_PROBABILITY:
         choice = random.choice(candidates)
-        logger.info(
-            f"[selector] exploration roll → {choice.get('concept_name')} ({choice['id']})"
-        )
+        logger.info("Selected exploration concept %s", choice["id"])
         return choice
 
     weights: list[float] = []
@@ -527,10 +545,7 @@ def _select_next_concept(
         weights.append(weight)
 
     chosen = random.choices(candidates, weights=weights, k=1)[0]
-    logger.info(
-        f"[selector] weighted pick → {chosen.get('concept_name')} ({chosen['id']}) "
-        f"weights={[round(w, 2) for w in weights]}"
-    )
+    logger.info("Selected weighted concept %s", chosen["id"])
     return chosen
 
 
@@ -577,7 +592,7 @@ def _embed_question(text: str) -> list[float] | None:
     except SpendCapReached:
         raise
     except Exception as e:  # defensive: get_embeddings already swallows most errors
-        logger.warning(f"[dedup] embedding failed: {e}")
+        logger.warning("Dedup embedding failed (%s)", type(e).__name__)
         return None
     return vectors[0] if vectors else None
 
@@ -668,10 +683,7 @@ def _generate_and_insert_question(
         verify=False,
     )
     if not q:
-        logger.error(
-            f"[session {session_id}] generator returned no question for concept "
-            f"{concept.get('id')} ({concept.get('concept_name')})"
-        )
+        logger.error("Session %s generator returned no question for concept %s", session_id, concept.get("id"))
         return None
 
     now = datetime.now(timezone.utc).isoformat()
@@ -753,9 +765,7 @@ def _claim_generation_slot(session_id: str, question_number: int, user_id: str) 
     except Exception as e:
         # Most likely a unique-violation if another worker raced us; treat
         # as "lost the race" and let the winner proceed.
-        logger.warning(
-            f"[session {session_id}] failed to claim generation slot (likely race): {e}"
-        )
+        logger.warning("Session %s failed to claim generation slot (%s)", session_id, type(e).__name__)
         return None
 
 
@@ -806,11 +816,54 @@ def _fill_ready_question(question_id: str, q: dict, concept_id: str, attempts: i
         .update(update)
         .eq("session_id", session_id)
         .eq("generation_attempts", attempts)
-        .eq("status", "generating")
+        .in_("status", ["generating", "failed"])
         .eq("id", question_id)
         .execute()
     )
     return (res.data[0] if res.data else {**update, "id": question_id})
+
+
+def _debit_question_request(session_id: str, user_id: str, question_id: str, key: str, maximum: int) -> None:
+    if _get_session_row(session_id, user_id) is None:
+        raise HTTPException(401, detail="Session not found")
+    try:
+        rows = (supabase_admin.table("questions").select("*").eq("session_id", session_id).eq("id", question_id).execute().data)
+        if not rows:
+            raise spend.SpendStopped("Question is unavailable")
+        row = rows[0]
+        metadata = dict(row.get("eval_result") or {})
+        count = int(metadata.get(key, 0))
+        if count >= maximum:
+            raise spend.SpendStopped("This question has used its request allowance")
+        metadata[key] = count + 1
+        write = (supabase_admin.table("questions").update({"eval_result": metadata, "created_at": datetime.now(timezone.utc).isoformat()})
+                 .eq("id", question_id).eq("session_id", session_id))
+        write = write.eq("created_at", row["created_at"]) if row.get("created_at") else write.is_("created_at", "null")
+        if not write.execute().data:
+            raise spend._SpendDatabaseUnavailable("Question request claim changed")
+    except spend.SpendStopped:
+        raise
+    except Exception:
+        raise spend._SpendDatabaseUnavailable("Question request counter is unavailable") from None
+
+
+def _restore_generation_attempt(question_id: str, session_id: str, user_id: str, attempts: int) -> None:
+    if _get_session_row(session_id, user_id) is None:
+        return
+    if attempts:
+        (supabase_admin.table("questions").update({"status": "failed", "generation_attempts": attempts - 1})
+         .eq("id", question_id).eq("session_id", session_id).eq("generation_attempts", attempts)
+         .in_("status", ["generating", "failed"]).execute())
+
+
+def _allocation_is_open(item) -> bool:
+    try:
+        rows = (supabase_admin.table("spend_reservations").select("status,expires_at")
+                .eq("id", item.id).eq("user_id", item.user_id).execute().data)
+        return bool(rows and rows[0]["status"] == "open" and
+                    datetime.fromisoformat(rows[0]["expires_at"].replace("Z", "+00:00")) > datetime.now(timezone.utc))
+    except Exception:
+        raise spend._SpendDatabaseUnavailable("Reservation state is unavailable") from None
 
 
 def generate_next_question_bg(session_id: str, user_id: str) -> None:
@@ -826,13 +879,13 @@ def generate_next_question_bg(session_id: str, user_id: str) -> None:
             .execute()
         )
         if not session_resp.data:
-            logger.warning(f"[bg-gen {session_id}] session not found for user {user_id}")
+            logger.warning("Generation session %s not found for user %s", session_id, user_id)
             return
         session = session_resp.data[0]
         if session["status"] != "active":
             return  # Session ended between submit and bg-gen scheduling
     except Exception as e:
-        logger.error(f"[bg-gen {session_id}] failed to fetch session: {e}")
+        logger.error("Failed to fetch generation session %s (%s)", session_id, type(e).__name__)
         return
 
     # A pending (ungraded) answer eval means mastery has not settled yet —
@@ -840,9 +893,7 @@ def generate_next_question_bg(session_id: str, user_id: str) -> None:
     # boost (#24) for exactly the concepts that were missed. Defer; the eval
     # task re-triggers generation once the verdict lands.
     if _get_pending_eval(session_id, user_id) is not None:
-        logger.info(
-            f"[bg-gen {session_id}] answer eval pending; deferring generation until mastery settles"
-        )
+        logger.info("Session %s answer eval pending; deferring generation", session_id)
         return
 
     answered, _ = _recompute_session_counts(session_id, user_id)
@@ -852,31 +903,49 @@ def generate_next_question_bg(session_id: str, user_id: str) -> None:
     next_qnum = answered + 1
     placeholder_id = _claim_generation_slot(session_id, next_qnum, user_id)
     if placeholder_id is None:
-        logger.info(
-            f"[bg-gen {session_id}] question {next_qnum} already claimed elsewhere; skipping"
-        )
+        logger.info("Session %s generation slot already claimed; skipping", session_id)
         return
 
     question_types = ["text_mcq", "text_tf", "text_free"]
 
     attempts = 0
     while attempts < MAX_GENERATION_ATTEMPTS:
-        claimed = _claim_generation_attempt(placeholder_id, session_id, user_id)
-        if claimed is None:
-            return
-        attempts = claimed
+        allocation = None
         try:
             with _quiz_reservation(session), model_call_budget(MAX_MODEL_CALLS_PER_GENERATION_ATTEMPT):
-                _generate_claimed_question(session, user_id, placeholder_id, attempts, question_types)
+                allocation = spend.current()
+                try:
+                    claimed = _claim_generation_attempt(placeholder_id, session_id, user_id)
+                except Exception as error:
+                    logger.warning("Generation database claim failed (%s)", type(error).__name__)
+                    raise spend._SpendDatabaseUnavailable("Generation claim is unavailable") from None
+                if claimed is None:
+                    return
+                attempts = claimed
+                with llm.persistent_call_budget(lambda: _debit_question_request(session_id, user_id, placeholder_id, "generation_calls", 60)):
+                    _generate_claimed_question(session, user_id, placeholder_id, attempts, question_types)
             return
-        except (SpendCapReached, HTTPException) as error:
-            logger.info("Question generation stopped (%s)", type(error).__name__)
-            break
+        except llm.CallAllowanceReached:
+            _mark_generation_failed(placeholder_id, attempts, session_id, user_id)
+            continue
+        except spend._SpendDatabaseUnavailable:
+            _restore_generation_attempt(placeholder_id, session_id, user_id, attempts)
+            raise
+        except SpendCapReached:
+            if not attempts:
+                raise  # Reserve/month refusal is retryable and reaches the 503 handler.
+            if allocation is None or not _allocation_is_open(allocation):
+                _restore_generation_attempt(placeholder_id, session_id, user_id, attempts)
+                raise  # Closed/expired holds are rebound on the next request.
+            _mark_generation_failed(placeholder_id, attempts, session_id, user_id)
+            _end_no_question(session, user_id)
+            return  # Its open allocation/request allowance was exhausted.
+        except HTTPException:
+            return  # Deleted accounts stop background work without another request.
         except Exception as error:
             logger.warning("Question generation attempt failed (%s)", type(error).__name__)
         _mark_generation_failed(placeholder_id, attempts, session_id, user_id)
 
-    _mark_generation_failed(placeholder_id, attempts, session_id, user_id)
     latest = (supabase_admin.table("questions").select("status,generation_attempts")
               .eq("session_id", session_id).eq("id", placeholder_id).execute().data)
     if latest and latest[0]["status"] == "failed" and latest[0]["generation_attempts"] == attempts:
@@ -912,8 +981,10 @@ def _trigger_generation_if_needed(session_id: str, user_id: str) -> None:
     # is fire-and-forget for callers and idempotent on its own.
     try:
         generate_next_question_bg(session_id, user_id)
+    except (SpendCapReached, HTTPException):
+        raise
     except Exception as e:
-        logger.error(f"[trigger-gen {session_id}] error: {e}")
+        logger.error("Session %s generation trigger failed (%s)", session_id, type(e).__name__)
 
 
 def check_next_question(session_id: str, user_id: str) -> dict:
@@ -987,17 +1058,17 @@ def check_next_question(session_id: str, user_id: str) -> dict:
 
     if row["status"] == "failed":
         if int(row.get("generation_attempts") or 0) >= MAX_GENERATION_ATTEMPTS:
-            _end_no_question(session, user_id)
-            return check_next_question(session_id, user_id)
+            if _is_stale(row.get("created_at"), int(MAX_MODEL_CALLS_PER_GENERATION_ATTEMPT * llm.request_timeout(quiz=True) + _stale_ttl_seconds())):
+                _end_no_question(session, user_id)
+                return check_next_question(session_id, user_id)
+            return {"status": "preparing"}
         _trigger_generation_if_needed(session_id, user_id)
         return {"status": "preparing"}
 
     # status == 'generating' — check staleness.
     ttl = _stale_ttl_seconds()
     if _is_stale(row.get("created_at"), ttl):
-        logger.warning(
-            f"[next {session_id}] generating row {row['id']} stale (>{ttl}s); marking failed and re-triggering"
-        )
+        logger.warning("Session %s generation row %s stale; retrying", session_id, row["id"])
         _mark_generation_failed(row["id"], (row.get("generation_attempts") or 0), session_id, user_id)
         _trigger_generation_if_needed(session_id, user_id)
         return {"status": "preparing"}
@@ -1013,7 +1084,7 @@ def _discard_session(session_id: str, user_id: str) -> None:
     try:
         supabase_admin.table("quiz_sessions").delete().eq("id", session_id).eq("user_id", user_id).execute()
     except Exception as e:
-        logger.error(f"[session {session_id}] failed to remove the unstarted session: {e}")
+        logger.error("Failed to remove unstarted session %s (%s)", session_id, type(e).__name__)
 
 
 def create_session(
@@ -1065,16 +1136,24 @@ def create_session(
         supabase_admin.table("quiz_sessions").insert(session_data).execute()
 
         try:
-            with _quiz_reservation(session_data), model_call_budget(MAX_MODEL_CALLS_PER_GENERATION_ATTEMPT):
-                first_question = _generate_and_insert_question(
-                    session_id=session_id,
-                    document_id=document_id,
-                    user_id=user_id,
-                    difficulty=difficulty,
-                    question_types=question_types,
-                    question_number=1,
-                    session_type=session_type,
-                )
+            with model_call_budget(MAX_MODEL_CALLS_PER_GENERATION_ATTEMPT):
+                for rebind in range(2):
+                    allocation = None
+                    try:
+                        with _quiz_reservation(session_data) as allocation:
+                            first_question = _generate_and_insert_question(
+                                session_id=session_id,
+                                document_id=document_id,
+                                user_id=user_id,
+                                difficulty=difficulty,
+                                question_types=question_types,
+                                question_number=1,
+                                session_type=session_type,
+                            )
+                        break
+                    except SpendCapReached:
+                        if allocation is None or _allocation_is_open(allocation) or rebind:
+                            raise
             if not first_question:
                 raise ValueError("Failed to generate the first question")
         except Exception:
@@ -1082,10 +1161,7 @@ def create_session(
             _discard_session(session_id, user_id)
             raise
 
-        logger.info(
-            f"Created adaptive session {session_id} (cap={num_questions}); "
-            f"Q1 ready"
-        )
+        logger.info("Created adaptive session %s; first question ready", session_id)
 
         return {
             "session_id": session_id,
@@ -1098,7 +1174,7 @@ def create_session(
         }
 
     except Exception as e:
-        logger.error(f"Failed to create session: {e}")
+        logger.error("Failed to create session %s (%s)", session_id, type(e).__name__)
         raise
 
 
@@ -1114,7 +1190,7 @@ def get_session(session_id: str, user_id: str) -> dict | None:
         )
 
         if not session_response.data:
-            logger.warning(f"Session {session_id} not found for user {user_id}")
+            logger.warning("Session %s not found for user %s", session_id, user_id)
             return None
 
         session = session_response.data[0]
@@ -1141,11 +1217,12 @@ def get_session(session_id: str, user_id: str) -> dict | None:
                 "question_type": q["question_type"],
                 "question_text": q["question_text"],
                 "user_answer": q["user_answer"],
-                "is_correct": q["is_correct"],
+                "is_correct": False if (q.get("eval_result") or {}).get("failed") else q["is_correct"],
+                "ungraded": bool((q.get("eval_result") or {}).get("failed")),
                 "correct_answer": q["correct_answer"] if q.get("is_correct") is not None else None,
                 "explanation": q["explanation"] if q.get("is_correct") is not None else None,
             }
-            for q in questions
+            for q in questions if q.get("question_text")
         ]
 
         return {
@@ -1163,7 +1240,7 @@ def get_session(session_id: str, user_id: str) -> dict | None:
         }
 
     except Exception as e:
-        logger.error(f"Failed to get session: {e}")
+        logger.error("Failed to get session %s (%s)", session_id, type(e).__name__)
         return None
 
 
@@ -1181,14 +1258,12 @@ def get_current_question(session_id: str, user_id: str) -> dict | None:
         )
 
         if not session_response.data:
-            logger.warning(f"Session {session_id} not found for user {user_id}")
+            logger.warning("Session %s not found for user %s", session_id, user_id)
             return None
 
         session = session_response.data[0]
         if session["status"] != "active":
-            logger.info(
-                f"Session {session_id} is not active (status: {session['status']})"
-            )
+            logger.info("Session %s is not active", session_id)
             return None
 
         question_response = (
@@ -1223,8 +1298,10 @@ def get_current_question(session_id: str, user_id: str) -> dict | None:
         _trigger_generation_if_needed(session_id, user_id)
         return None
 
+    except (SpendCapReached, HTTPException):
+        raise
     except Exception as e:
-        logger.error(f"Failed to get current question: {e}")
+        logger.error("Failed to get session %s current question (%s)", session_id, type(e).__name__)
         return None
 
 
@@ -1259,7 +1336,7 @@ def _finalize_answer(
                 2,
             )
     except Exception as e:
-        logger.error(f"Failed to update mastery/progress: {e}")
+        logger.error("Failed to update session %s mastery/progress (%s)", session_id, type(e).__name__)
 
     # 2. Refresh counts and decide whether to end the session.
     new_answered, new_correct = _recompute_session_counts(session_id, user_id)
@@ -1286,7 +1363,7 @@ def _finalize_answer(
             "id", session_id
         ).eq("user_id", user_id).execute()
     except Exception as e:
-        logger.error(f"Failed to update quiz session counts: {e}")
+        logger.error("Failed to update session %s counts (%s)", session_id, type(e).__name__)
 
     if is_complete:
         _close_quiz_reservation(session)
@@ -1415,7 +1492,7 @@ def submit_answer(
         return {**finalized, "eval_status": "complete"}
 
     except Exception as e:
-        logger.error(f"Failed to submit answer: {e}")
+        logger.error("Failed to submit session %s question %s answer (%s)", session_id, question_id, type(e).__name__)
         raise
 
 
@@ -1429,6 +1506,7 @@ def evaluate_answer_bg(session_id: str, user_id: str, question_id: str) -> None:
     the verdict onto the question row, finalize mastery + session state, then
     kick off next-question generation. Idempotent — exits quietly if the
     answer is missing or already graded (`is_correct` populated)."""
+    allocation = None
     try:
         session_resp = (
             supabase_admin.table("quiz_sessions")
@@ -1438,7 +1516,7 @@ def evaluate_answer_bg(session_id: str, user_id: str, question_id: str) -> None:
             .execute()
         )
         if not session_resp.data:
-            logger.warning(f"[bg-eval {session_id}] session not found for user {user_id}")
+            logger.warning("Grading session %s not found for user %s", session_id, user_id)
             return
         session = session_resp.data[0]
 
@@ -1450,21 +1528,20 @@ def evaluate_answer_bg(session_id: str, user_id: str, question_id: str) -> None:
             .execute()
         )
         if not question_resp.data:
-            logger.warning(f"[bg-eval {session_id}] question {question_id} not found")
+            logger.warning("Grading session %s question %s not found", session_id, question_id)
             return
         question = question_resp.data[0]
 
         if question.get("user_answer") is None:
-            logger.warning(
-                f"[bg-eval {session_id}] question {question_id} has no answer; skipping"
-            )
+            logger.warning("Grading session %s question %s has no answer; skipping", session_id, question_id)
             return
         if question.get("is_correct") is not None or (question.get("eval_result") or {}).get("failed"):
             # Already graded (another worker won the race, or a self-heal retry
             # arrived late) — nothing to do.
             return
 
-        with _quiz_reservation(session), model_call_budget(MAX_MODEL_CALLS_PER_GRADE_ATTEMPT):
+        with _quiz_reservation(session), model_call_budget(MAX_MODEL_CALLS_PER_GRADE_ATTEMPT), llm.persistent_call_budget(lambda: _debit_question_request(session_id, user_id, question_id, "grading_calls", 9)):
+            allocation = spend.current()
             verdict = evaluate_answer(
                 question_type=question["question_type"],
                 user_answer=question["user_answer"],
@@ -1476,6 +1553,8 @@ def evaluate_answer_bg(session_id: str, user_id: str, question_id: str) -> None:
                 # is theirs: the grader retrieves source passages from it.
                 document_id=session.get("document_id"),
             )
+        if verdict.get("ungraded"):
+            return  # No grade was produced; the existing stale retry owns recovery.
         is_correct = bool(verdict["is_correct"])
         feedback = verdict.get("feedback", "")
         # Feedback and the grade details (score, points hit, rubric, hint).
@@ -1500,10 +1579,7 @@ def evaluate_answer_bg(session_id: str, user_id: str, question_id: str) -> None:
             .execute()
         )
         if not write.data:
-            logger.info(
-                f"[bg-eval {session_id}] q {question_id} already graded by another "
-                f"worker; skipping finalize"
-            )
+            logger.info("Session %s question %s already graded; skipping finalize", session_id, question_id)
             return
 
         finalized = _finalize_answer(session, user_id, question, is_correct, feedback)
@@ -1521,22 +1597,27 @@ def evaluate_answer_bg(session_id: str, user_id: str, question_id: str) -> None:
                 }
             ).eq("id", question_id).eq("session_id", session_id).execute()
         except Exception as e:
-            logger.warning(f"[bg-eval {session_id}] failed to persist eval_result: {e}")
+            logger.warning("Session %s question %s grading write failed (%s)", session_id, question_id, type(e).__name__)
 
-        logger.info(
-            f"[bg-eval {session_id}] q {question_id} graded is_correct={is_correct}"
-        )
+        logger.info("Session %s question %s grading finished", session_id, question_id)
 
         # Pre-warm the next question now that mastery is fresh.
         if not finalized["session_complete"]:
             generate_next_question_bg(session_id, user_id)
 
+    except spend._SpendDatabaseUnavailable:
+        return  # A later stale retry rebinds the reservation.
     except (SpendCapReached, HTTPException) as error:
         logger.info("Background grading stopped (%s)", type(error).__name__)
         if isinstance(error, SpendCapReached):
+            try:
+                if allocation is None or not _allocation_is_open(allocation):
+                    return  # Full month or a closed/expired hold: retry when stale.
+            except spend._SpendDatabaseUnavailable:
+                return
             _fail_eval_closed(session, user_id, question, question.get("eval_result") or {})
     except Exception as e:
-        logger.error(f"[bg-eval {session_id}] failed to evaluate answer: {e}")
+        logger.error("Session %s question %s grading failed (%s)", session_id, question_id, type(e).__name__)
 
 
 def _get_pending_eval(session_id: str, user_id: str) -> dict | None:
@@ -1602,7 +1683,7 @@ def _heal_stale_eval(session: dict, user_id: str, question: dict) -> None:
             .execute()
         )
     except Exception as e:
-        logger.warning(f"[eval-heal {session_id}] claim failed for q {question_id}: {e}")
+        logger.warning("Session %s question %s grading claim failed (%s)", session_id, question_id, type(e).__name__)
         return
     if not claim.data:
         # Another worker claimed this TTL window, or the verdict just landed.
@@ -1618,30 +1699,22 @@ def _heal_stale_eval(session: dict, user_id: str, question: dict) -> None:
             "id", question_id
         ).eq("session_id", session_id).execute()
     except Exception as e:
-        logger.warning(
-            f"[eval-heal {session_id}] failed to record attempt for q {question_id}: {e}"
-        )
+        logger.warning("Session %s question %s grading attempt write failed (%s)", session_id, question_id, type(e).__name__)
 
     if attempts >= MAX_EVAL_ATTEMPTS:
-        logger.error(
-            f"[eval-heal {session_id}] q {question_id} still ungraded after "
-            f"{attempts} heal attempts; failing closed"
-        )
+        logger.error("Session %s question %s grading retries exhausted", session_id, question_id)
         _fail_eval_closed(session, user_id, question, eval_result)
         return
 
-    logger.warning(
-        f"[eval-heal {session_id}] q {question_id} eval stale (>{ttl}s, attempt "
-        f"{attempts}); re-driving evaluate_answer_bg in background"
-    )
+    logger.warning("Session %s question %s grading stale; retrying in background", session_id, question_id)
     _spawn_bg(evaluate_answer_bg, session_id, user_id, question_id)
 
 
 def _fail_eval_closed(
     session: dict, user_id: str, question: dict, eval_result: dict
 ) -> None:
-    """Keep an ungraded verdict nullable and skip mastery. The terminal JSON
-    marker is a second conditional-write guard because NULL stays NULL.
+    """Finish with the legacy false verdict, a terminal marker and no mastery penalty.
+    The API adds ungraded=true; internal finalize receives None to skip mastery/XP.
     Then finalize and hand off next-question generation to a daemon thread."""
     session_id = session["id"]
     question_id = question["id"]
@@ -1656,7 +1729,7 @@ def _fail_eval_closed(
     }
     write = (
         supabase_admin.table("questions")
-        .update({"is_correct": None, "eval_result": failed_result})
+        .update({"is_correct": False, "eval_result": failed_result})
         .is_("eval_result->>failed", "null")
         .eq("id", question_id)
         .eq("session_id", session_id)
@@ -1684,7 +1757,8 @@ def _build_verdict_response(
     Feedback / mastery_delta / xp come from the persisted `eval_result`
     (written by `evaluate_answer_bg` after finalize); if that best-effort
     write hasn't landed yet, fall back to the is_correct-derived XP."""
-    is_correct = None if (question.get("eval_result") or {}).get("failed") else bool(question["is_correct"])
+    is_correct = bool(question["is_correct"])
+    ungraded = bool((question.get("eval_result") or {}).get("failed"))
     stored = question.get("eval_result") or {}
     xp_awarded = stored.get("xp_awarded")
     if xp_awarded is None:
@@ -1692,8 +1766,9 @@ def _build_verdict_response(
     return {
         "result": _answer_payload(
             is_correct=is_correct,
-            correct_answer=question["correct_answer"] if is_correct is not None else None,
-            explanation=question.get("explanation") if is_correct is not None else None,
+            ungraded=ungraded,
+            correct_answer=question["correct_answer"],
+            explanation=question.get("explanation"),
             score_so_far=score_so_far,
             total_answered=total_answered,
             feedback=stored.get("feedback"),

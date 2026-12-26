@@ -80,6 +80,16 @@ def offline_money(monkeypatch):
     monkeypatch.setattr(limits, "plan_of", lambda uid: "free")
     monkeypatch.setattr(limits, "limit_value", lambda key, plan="service": PLAN[plan][key])
     def reserve(uid, feature, ref, amount, **kw):
-        return SimpleNamespace(id=str(uuid4()), user_id=str(uid), feature=feature,
-            ref=str(ref), reserved=Decimal(str(amount)), draw=MagicMock(), settle=MagicMock(), close=MagicMock())
+        item_id = str(uuid4())
+        table_data = getattr(session_manager.supabase_admin, "tables", None)
+        row = {"id": item_id, "user_id": str(uid), "feature": feature, "ref": str(ref), "reserved": str(amount), "status": "open", "expires_at": "2099-01-01T00:00:00Z"}
+        if isinstance(table_data, dict):
+            table_data["spend_reservations"].append(row)
+        def draw(maximum):
+            if isinstance(table_data, dict):
+                table_data["spend_draws"].append({"id": str(uuid4()), "reservation_id": item_id})
+        def close():
+            row["status"] = "closed"
+        return SimpleNamespace(id=item_id, user_id=str(uid), feature=feature,
+            ref=str(ref), reserved=Decimal(str(amount)), draw=MagicMock(side_effect=draw), settle=MagicMock(), close=MagicMock(side_effect=close))
     monkeypatch.setattr(spend, "reserve", reserve)

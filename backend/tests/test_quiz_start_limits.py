@@ -194,22 +194,22 @@ def test_a_quiz_start_that_raises_is_given_back(world):
     assert world.quizzes_used == 2
 
 
-def test_a_quiz_start_without_a_usable_question_is_given_back(world):
+def test_a_paid_start_without_a_usable_question_stays_counted(world):
     world.set_quizzes_used(2)
     world.model_replies("")
 
     assert world.start_quiz().status_code == 500
-    assert world.quizzes_used == 2
+    assert world.quizzes_used == 3
     assert world.db.tables["quiz_sessions"] == []
 
 
-def test_a_failed_start_of_a_pro_user_refunds_its_count(world):
+def test_a_paid_failed_start_of_a_pro_user_stays_counted(world):
     world.db.tables["users"][0]["plan_type"] = "pro"
     world.set_quizzes_used(3)
     world.model_replies("")
 
     assert world.start_quiz().status_code == 500
-    assert world.quizzes_used == 3
+    assert world.quizzes_used == 4
 
 
 def test_a_refund_touches_only_the_day_it_was_counted_on(world):
@@ -404,5 +404,6 @@ def test_an_answer_graded_under_the_cap_stays_ungraded_not_wrong(world):
     with patch.object(answer_evaluator, "call_openai") as other_provider:
         session_manager.evaluate_answer_bg(session_id, world.user_id, question["id"])
 
-    assert question["is_correct"] is None
+    assert question["is_correct"] is False
+    assert question["eval_result"]["failed"] is True
     other_provider.assert_not_called()

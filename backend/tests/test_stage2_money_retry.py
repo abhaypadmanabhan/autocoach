@@ -35,7 +35,7 @@ def test_highest_generation_call_count_is_sixty_even_after_retriggers(state, mon
     # Simulate the maximum inner retry/fallback/dedup tree; every attempted
     # generation spends its full allowed 30 physical requests then fails.
     def fail(**kw):
-        for _ in range(30):
+        for _ in range(100):
             llm.call_kimi("system", "question")
         return None
     monkeypatch.setattr(session_manager, "generate_single_question", fail)
@@ -52,7 +52,7 @@ def test_inner_request_budget_stops_before_sixty_first_call(state):
     with llm.model_call_budget(30):
         for _ in range(30):
             llm.call_kimi("sys", "user")
-        with pytest.raises(spend.SpendStopped):
+        with pytest.raises(llm.CallAllowanceReached):
             llm.call_openai("sys", "user")
     assert state.client.chat.completions.create.call_count == 30
 
@@ -82,16 +82,17 @@ def test_deleted_account_stops_background_without_retry_or_model(state, monkeypa
     state.client.chat.completions.create.assert_not_called()
 
 
-def test_missing_reservation_grade_is_terminal_and_neutral(state, monkeypatch):
+def test_missing_reservation_grade_stays_pending_for_stale_retry(state, monkeypatch):
     state.question.update(question_type="text_free", is_correct=None)
     monkeypatch.setattr(spend, "reserve", MagicMock(side_effect=spend.SpendStopped("month full")))
     mastery = MagicMock()
     monkeypatch.setattr(session_manager, "_update_concept_mastery", mastery)
     session_manager.evaluate_answer_bg("s", "u", "q1")
     verdict = session_manager.check_answer_verdict("s", "u", "q1")
-    assert verdict["eval_status"] == "complete"
+    assert verdict["eval_status"] == "pending"
     assert verdict["result"]["is_correct"] is None
+    assert verdict["result"]["ungraded"] is False
     assert verdict["result"]["correct_answer"] is None
-    assert state.question["eval_result"]["failed"]
+    assert not (state.question.get("eval_result") or {}).get("failed")
     mastery.assert_not_called()
     state.client.chat.completions.create.assert_not_called()

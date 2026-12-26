@@ -405,9 +405,9 @@ def evaluate_free_text(
                 mark_current_observation_error(
                     "Both Kimi and OpenAI returned no evaluation"
                 )
-                return _free_text_result(
+                return {**_free_text_result(
                     False, "Could not evaluate. Please retry.", correct_answer
-                )
+                ), "ungraded": True}
 
             tag_current_generation(response)
 
@@ -416,9 +416,9 @@ def evaluate_free_text(
             except (json.JSONDecodeError, TypeError, ValueError) as e:
                 logger.error(f"Failed to parse evaluation JSON: {type(e).__name__}")
                 mark_current_observation_error(f"Unparseable evaluation JSON: {e}")
-                return _free_text_result(
+                return {**_free_text_result(
                     False, "Could not evaluate. Please retry.", correct_answer
-                )
+                ), "ungraded": True}
 
             score_current_trace(
                 LIVE_ANSWER_SCORE_NAME,
@@ -433,9 +433,9 @@ def evaluate_free_text(
             propagate_stop(e)
             logger.error(f"Error evaluating free text answer: {type(e).__name__}")
             mark_current_observation_error(f"Free-text evaluation raised: {e}")
-            return _free_text_result(
+            return {**_free_text_result(
                 False, "Could not evaluate. Please try again.", correct_answer
-            )
+            ), "ungraded": True}
 
 
 def evaluate_answer(

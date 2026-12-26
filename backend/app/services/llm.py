@@ -8,10 +8,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Optional
 
-from openai import OpenAI
+from openai import OpenAI, APIStatusError
 from langfuse import get_client
 
-from app.config import get_settings
+from app.config import get_settings, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ def tag_current_generation(response: str) -> None:
         )
     except Exception as e:
         # Observability must never break a successful LLM call — fail open.
-        logger.warning(f"Langfuse generation tagging failed: {e}")
+        logger.warning("Langfuse generation tagging failed (%s)", type(e).__name__)
 
 
 def mark_current_observation_error(status_message: str | Exception) -> None:
@@ -96,7 +96,7 @@ def mark_current_observation_error(status_message: str | Exception) -> None:
         get_client().update_current_span(level="ERROR", status_message=safe[:500])
     except Exception as e:
         # Observability must never break the request path — fail open.
-        logger.warning(f"Langfuse error tagging failed: {e}")
+        logger.warning("Langfuse error tagging failed (%s)", type(e).__name__)
 
 
 class SpendCapReached(RuntimeError):
@@ -106,6 +106,10 @@ class SpendCapReached(RuntimeError):
     instead of returning "". Never catch it to try another provider: re-raise
     it above any `except Exception`, so the request ends with a 503
     (`app/main.py`) or the background question is marked failed."""
+
+
+class CallAllowanceReached(SpendCapReached):
+    """This attempt reached its hard request count, independent of money."""
 
 
 def _ledger_path() -> str:
@@ -138,8 +142,8 @@ def _check_spend_cap() -> None:
 
 
 def _report_spend_cap(label: str, error: SpendCapReached) -> None:
-    logger.error(f"{label} API call refused: {error}")
-    mark_current_observation_error(f"{label} API call refused: {error}")
+    logger.error("Model API call refused (%s)", type(error).__name__)
+    mark_current_observation_error(error)
 
 
 def _record_spend(label: str, model: str, usage, price: Optional[tuple]) -> None:
@@ -168,7 +172,7 @@ def _record_spend(label: str, model: str, usage, price: Optional[tuple]) -> None
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")
     except Exception as e:
-        logger.warning(f"Spend ledger write failed: {e}")
+        logger.warning("Spend ledger write failed (%s)", type(e).__name__)
 
 
 def _primary_llm() -> dict:
@@ -217,6 +221,16 @@ def _primary_llm() -> dict:
 # Limits count physical requests, including embeddings and fallback requests.
 # A new context is entered per persisted generation attempt or grading attempt.
 _calls_left: ContextVar[int | None] = ContextVar("model_calls_left", default=None)
+_request_debit: ContextVar[object] = ContextVar("model_request_debit", default=None)
+
+
+@contextmanager
+def persistent_call_budget(debit):
+    token = _request_debit.set(debit)
+    try:
+        yield
+    finally:
+        _request_debit.reset(token)
 
 
 @contextmanager
@@ -229,7 +243,7 @@ def model_call_budget(max_calls: int):
 
 
 def _hosted() -> bool:
-    return str(getattr(settings, "environment", "development")).strip().lower() in {"production", "staging"}
+    return settings.is_hosted if isinstance(settings, Settings) else Settings.is_hosted.fget(settings)
 
 
 def require_reservation():
@@ -247,28 +261,54 @@ def before_model_call(maximum: float):
     remaining = _calls_left.get()
     if remaining is not None:
         if remaining <= 0:
-            raise spend.SpendStopped("This question has used its model call allowance")
+            raise CallAllowanceReached("This attempt has used its model call allowance")
         _calls_left.set(remaining - 1)
     _check_spend_cap()
+    debit = _request_debit.get()
+    if debit is not None:
+        debit()
     if item is not None:
         item.draw(maximum)
     return item
 
 
-def provider_rule() -> dict:
-    return {"max_price": {"prompt": settings.openrouter_max_price_prompt,
-                          "completion": settings.openrouter_max_price_completion},
+def provider_rule(*, embedding: bool = False) -> dict:
+    price = {"prompt": getattr(settings, "openrouter_max_price_embedding", 0.02)} if embedding else {"prompt": settings.openrouter_max_price_prompt, "completion": settings.openrouter_max_price_completion}
+    return {"max_price": price,
             "zdr": True, "data_collection": "deny"}
 
 
-def token_bound(characters: int) -> int:
-    # Agreed ceiling for every text path, including message framing.
-    return math.ceil(characters / 3)
+def token_bound(text: str) -> int:
+    """Conservative bound for English, punctuation, digits and UTF-8 input."""
+    letters_spaces = sum(c.isascii() and (c.isalpha() or c == " ") for c in text)
+    other_ascii = sum(c.isascii() and not (c.isalpha() or c == " ") for c in text)
+    unicode_bytes = sum(len(c.encode("utf-8")) for c in text if not c.isascii())
+    return math.ceil(letters_spaces / 3) + other_ascii + unicode_bytes
 
 
-def chat_ceiling(characters: int, max_tokens: int) -> float:
-    return (token_bound(characters) * settings.openrouter_max_price_prompt
+def request_timeout(*, quiz: bool | None = None) -> float:
+    from app.core import spend
+    if quiz is None:
+        item = spend.current()
+        quiz = item is not None and item.feature == "quiz"
+    if quiz:
+        return min(float(getattr(settings, "quiz_request_timeout_seconds", 20.0)),
+                   max(5, int(getattr(settings, "generation_stale_ttl_seconds", 30))) - 1)
+    return float(getattr(settings, "model_request_timeout_seconds", 180.0))
+
+
+def chat_ceiling(tokens: int, max_tokens: int) -> float:
+    return (tokens * settings.openrouter_max_price_prompt
             + max_tokens * settings.openrouter_max_price_completion) / 1_000_000
+
+
+def settle_call(item, actual: float, maximum: float) -> None:
+    if actual > maximum:
+        import sentry_sdk
+        sentry_sdk.capture_event({"message": "Model call cost exceeded its ceiling", "level": "error",
+            "extra": {"actual_usd": actual, "draw_usd": maximum}})
+    if item is not None:
+        item.settle(actual)
 
 
 def actual_cost(usage, maximum: float, *, embedding: bool = False) -> float:
@@ -279,7 +319,7 @@ def actual_cost(usage, maximum: float, *, embedding: bool = False) -> float:
         return float(reported)
     if embedding:
         tokens = getattr(usage, "prompt_tokens", None)
-        return tokens * 0.02 / 1_000_000 if isinstance(tokens, int) else maximum
+        return tokens * getattr(settings, "openrouter_max_price_embedding", 0.02) / 1_000_000 if isinstance(tokens, int) else maximum
     prompt = getattr(usage, "prompt_tokens", None)
     completion = getattr(usage, "completion_tokens", None)
     if not isinstance(prompt, int) or not isinstance(completion, int):
@@ -297,9 +337,9 @@ def _chat(system_prompt: str, user_prompt: str, *, fallback: bool = False,
     max_tokens = max_tokens or default_tokens
     if quiz:
         max_tokens = min(max_tokens, default_tokens)
-    characters = len(system_prompt) + len(user_prompt) + 48
-    bound = int(getattr(settings, "quiz_prompt_max_chars", 60_000)) if quiz else 1_210_000
-    if characters > bound:
+    tokens = token_bound(system_prompt + user_prompt) + 16
+    bound = int(getattr(settings, "quiz_prompt_max_tokens", 50_000)) if quiz else 1_210_000
+    if tokens > bound:
         raise spend.SpendStopped("The model prompt exceeds its reserved bound")
     cfg = _primary_llm()
     if fallback:
@@ -313,12 +353,12 @@ def _chat(system_prompt: str, user_prompt: str, *, fallback: bool = False,
     if _hosted() and (cfg["base_url"] != OPENROUTER_BASE_URL or not cfg["api_key"]):
         raise spend.SpendStopped("OpenRouter is required in production and staging")
     chosen = (model if cfg["tunable"] else None) or cfg["model"]
-    maximum = chat_ceiling(characters, max_tokens)
+    maximum = chat_ceiling(tokens, max_tokens)
     charged = maximum  # Unknown request outcome remains charged conservatively.
     drawn = None
     try:
         _check_spend_cap()
-        client = OpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"], max_retries=0)
+        client = OpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"], max_retries=0, timeout=request_timeout())
         optional = {}
         if temperature is not None and cfg["tunable"]:
             optional["temperature"] = temperature
@@ -333,18 +373,23 @@ def _chat(system_prompt: str, user_prompt: str, *, fallback: bool = False,
         content = response.choices[0].message.content
         _record_spend(cfg["label"], response.model or chosen, response.usage, cfg["price"])
         if response.model and not response.model.startswith(chosen):
-            logger.warning("%s response model=%s, expected %s", cfg["label"], response.model, chosen)
+            logger.warning("Model response identifier differs from requested identifier")
         return LLMText(content or "", model=response.model or chosen, usage_details=_usage_details(response.usage))
     except SpendCapReached as error:
         _report_spend_cap(cfg["label"], error)
         raise
+    except APIStatusError as error:
+        if 400 <= error.status_code < 500:
+            charged = 0
+        mark_current_observation_error(error)
+        return ""
     except Exception as error:
-        logger.error("%s API call failed (%s)", cfg["label"], type(error).__name__)
+        logger.error("Model API call failed (%s)", type(error).__name__)
         mark_current_observation_error(error)
         return ""
     finally:
         if drawn is not None:
-            drawn.settle(charged)
+            settle_call(drawn, charged, maximum)
 
 
 def call_kimi(system_prompt: str, user_prompt: str, *, model: Optional[str] = None,

@@ -48,7 +48,7 @@ def test_openrouter_key_routes_to_openrouter():
 
     assert out == "hi"
     assert out.model == "moonshotai/kimi-k2.6"
-    assert created == {"api_key": "or-k", "base_url": "https://openrouter.ai/api/v1", "max_retries": 0}
+    assert created == {"api_key": "or-k", "base_url": "https://openrouter.ai/api/v1", "max_retries": 0, "timeout": 180.0}
     kwargs = client.chat.completions.create.call_args.kwargs
     assert kwargs["model"] == "moonshotai/kimi-k2.6"
     assert kwargs["extra_body"] == {
@@ -90,7 +90,7 @@ def test_without_openrouter_key_still_uses_kimi_direct():
     with patch.object(llm, "settings", _settings()), patch.object(llm, "OpenAI", factory):
         assert llm.call_kimi("sys", "user") == "hi"
 
-    assert created == {"api_key": "kimi-k", "base_url": "https://api.moonshot.ai/v1", "max_retries": 0}
+    assert created == {"api_key": "kimi-k", "base_url": "https://api.moonshot.ai/v1", "max_retries": 0, "timeout": 180.0}
     kwargs = client.chat.completions.create.call_args.kwargs
     assert kwargs["model"] == "kimi-k2.6"
     assert kwargs["extra_body"] == {"thinking": {"type": "disabled"}}
