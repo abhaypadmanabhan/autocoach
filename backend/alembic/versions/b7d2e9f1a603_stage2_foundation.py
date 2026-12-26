@@ -102,6 +102,9 @@ CREATE OR REPLACE FUNCTION public.stage2_count(p_user uuid,p_key text,p_amount b
 RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE cap bigint; taken bigint; actual_cap bigint;
 BEGIN
+ IF EXISTS(SELECT 1 FROM public.account_deletions WHERE user_id=p_user) THEN
+   RETURN jsonb_build_object('allowed',false,'error','account_deleted');
+ END IF;
  IF p_amount <= 0 OR p_day IS NULL THEN RAISE EXCEPTION 'positive amount and day required'; END IF;
  SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan=public.stage2_plan(p_user,p_admin) AND key=p_key;
  IF p_key='quiz' THEN
@@ -142,6 +145,9 @@ CREATE OR REPLACE FUNCTION public.stage2_spend_reserve(p_user uuid,p_feature tex
 RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE m public.model_months; r public.spend_reservations; mon date := date_trunc('month',now() AT TIME ZONE 'UTC')::date; a50 boolean; a80 boolean; cap numeric;
 BEGIN
+ IF EXISTS(SELECT 1 FROM public.account_deletions WHERE user_id=p_user) THEN
+   RETURN jsonb_build_object('allowed',false,'error','account_deleted');
+ END IF;
  IF p_amount <= 0 OR p_ttl <= 0 THEN RAISE EXCEPTION 'positive amount and expiry required'; END IF;
  PERFORM public.stage2_spend_expire();
  SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';
@@ -267,6 +273,9 @@ CREATE OR REPLACE FUNCTION public.stage2_upload_authorize(p_user uuid,p_id uuid,
 RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE v_plan text; cap bigint; ubytes bigint; allbytes bigint; docs bigint; result jsonb; mon date; budget numeric;
 BEGIN
+ IF EXISTS(SELECT 1 FROM public.account_deletions WHERE user_id=p_user) THEN
+   RETURN jsonb_build_object('allowed',false,'error','account_deleted');
+ END IF;
  -- Serialize budget snapshots across every authorizer and grant completion/expiry.
  PERFORM pg_advisory_xact_lock(20261225,2);
  v_plan := public.stage2_plan(p_user,p_admin);

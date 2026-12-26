@@ -461,3 +461,46 @@ def test_identity_reports_email_confirmation(clean):
     assert rpc(clean, "stage2_identity", uid)["email_confirmed"] is False
     query(clean, "UPDATE auth.users SET email_confirmed_at=now() WHERE id=%s", (uid,))
     assert rpc(clean, "stage2_identity", uid)["email_confirmed"] is True
+
+
+def deletion_snapshot(url):
+    tables = ("account_deletions", "user_daily_usage", "usage_counters", "model_months", "spend_reservations", "spend_draws", "upload_consents", "upload_grants", "documents")
+    return {name: query(url, f"SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb) FROM public.{name} t")[0][0] for name in tables}
+
+
+def mark_account_deleted(url, uid, completed):
+    query(url, "INSERT INTO public.account_deletions(user_id,completed_at) VALUES (%s,CASE WHEN %s THEN now() ELSE NULL END)", (uid, completed))
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_count_refuses_deleted_account_without_changes(clean, completed):
+    uid = user(clean)
+    query(clean, "INSERT INTO public.user_daily_usage(user_id,date,quizzes_used) VALUES (%s,current_date,2)", (uid,))
+    mark_account_deleted(clean, uid, completed)
+    before = deletion_snapshot(clean)
+    for key in ("quiz", "review", "upload", "search"):
+        result = rpc(clean, "stage2_count", uid, key, 1, date.today().isoformat(), "admin")
+        assert result == {"allowed": False, "error": "account_deleted"}
+        assert deletion_snapshot(clean) == before
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_reserve_refuses_deleted_account_without_changes(clean, completed):
+    other = reserve(clean, user(clean), ref="expired", amount="1")
+    rpc(clean, "stage2_spend_draw", other["id"], "0.01")
+    query(clean, "UPDATE public.spend_reservations SET expires_at=now()-interval '1 day' WHERE id=%s", (other["id"],))
+    uid = user(clean)
+    mark_account_deleted(clean, uid, completed)
+    before = deletion_snapshot(clean)
+    assert reserve(clean, uid, amount="0.05") == {"allowed": False, "error": "account_deleted"}
+    # Even unrelated expiry reconciliation must not run for a deleted caller.
+    assert deletion_snapshot(clean) == before
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_authorize_refuses_deleted_account_without_changes(clean, completed):
+    uid = user(clean)
+    mark_account_deleted(clean, uid, completed)
+    before = deletion_snapshot(clean)
+    assert authorize(clean, uid, consent=True) == {"allowed": False, "error": "account_deleted"}
+    assert deletion_snapshot(clean) == before

@@ -11,6 +11,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import sentry_sdk
+from fastapi import HTTPException
 
 from app.core.supabase import supabase_admin
 from app.services.llm import SpendCapReached
@@ -43,6 +44,8 @@ def _call(name: str, params: dict) -> object:
     except Exception as error:
         logger.error("Spend database call %s failed (%s)", name, type(error).__name__)
         raise _SpendDatabaseUnavailable("Shared spend budget is unavailable") from None
+    if isinstance(result, dict) and result.get("error") == "account_deleted":
+        raise HTTPException(401, detail="This account has been deleted.")
     if result is None or (isinstance(result, dict) and not result.get("allowed")):
         raise SpendStopped("Shared spend budget has no room")
     if isinstance(result, dict):

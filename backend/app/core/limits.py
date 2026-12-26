@@ -24,10 +24,12 @@ def _rpc(name: str, params: dict) -> object:
         data = supabase_admin.rpc(name, params).execute().data
         if data is None:
             raise ValueError("empty limit response")
-        return data
     except Exception as error:
         logger.error("Limit database call %s failed (%s)", name, type(error).__name__)
         raise _unavailable() from None
+    if isinstance(data, dict) and data.get("error") == "account_deleted":
+        raise HTTPException(401, detail="This account has been deleted.")
+    return data
 
 
 def _day() -> str:

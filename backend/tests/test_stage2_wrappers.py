@@ -224,3 +224,23 @@ def test_admin_requires_confirmed_sign_in_email(database, monkeypatch):
     assert limits.plan_of(UID) == "free"
     database.rpc_handlers["stage2_identity"] = lambda body: {"plan": "free", "email": "owner@example.test", "email_confirmed": True}
     assert limits.plan_of(UID) == "admin"
+
+
+@pytest.mark.parametrize("entry", ["consume", "reserve", "reservation", "authorize"])
+def test_deleted_account_returns_exact_401(database, entry):
+    refusal = lambda body: {"allowed": False, "error": "account_deleted"}
+    database.rpc_handlers.update({"stage2_count": refusal, "stage2_spend_reserve": refusal, "stage2_upload_authorize": refusal})
+    with pytest.raises(HTTPException) as error:
+        if entry == "consume":
+            limits.consume(UID, "quiz")
+        elif entry == "reserve":
+            spend.reserve(UID, "quiz", "deleted", "0.05")
+        elif entry == "reservation":
+            with spend.reservation(UID, "quiz", "deleted", "0.05"):
+                pytest.fail("a deleted account entered the reservation body")
+        else:
+            uploads.authorize(UID, "f.pdf", "pdf", 1000, True)
+    assert error.value.status_code == 401
+    assert error.value.detail == "This account has been deleted."
+    assert spend.current() is None
+    assert not any(r.url.path in {"/rpc/stage2_spend_draw", "/rpc/stage2_spend_close"} for r in database.requests)
