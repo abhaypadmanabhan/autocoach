@@ -1,18 +1,26 @@
 {
  "_meta": {
-  "captured": "2026-12-24",
-  "project": "autocoach (production)",
-  "server_version": "17.12",
-  "alembic_version": "a1c7f4d2e8b9",
-  "query": "introspect_storage.sql",
-  "md5_jsonb_text": "90af306b93677760af3205e7c57deae6"
+  "captured": "2026-12-26",
+  "source": "disposable supabase/postgres:17.12.0.013",
+  "alembic_version": "b7d2e9f1a603",
+  "query": "introspect_storage.sql"
  },
  "storage": {
   "buckets": [
    {
+    "id": "avatars",
+    "public": true,
+    "file_size_limit": 2097152,
+    "allowed_mime_types": [
+     "image/png",
+     "image/jpeg",
+     "image/webp"
+    ]
+   },
+   {
     "id": "documents",
     "public": false,
-    "file_size_limit": 52428800,
+    "file_size_limit": 20971520,
     "allowed_mime_types": [
      "application/pdf",
      "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -24,56 +32,12 @@
     "cmd": "DELETE",
     "name": "delete_own_avatar",
     "roles": [
-     "public"
-    ],
-    "table": "objects",
-    "using": "((bucket_id = 'avatars'::text) AND ((auth.uid())::text = (storage.foldername(name))[1]))",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "DELETE",
-    "name": "documents_delete_own_folder flreew_0",
-    "roles": [
      "authenticated"
     ],
     "table": "objects",
-    "using": "((bucket_id = 'documents'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text))",
+    "using": "((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (( SELECT auth.uid() AS uid))::text))",
     "permissive": "PERMISSIVE",
     "with_check": null
-   },
-   {
-    "cmd": "SELECT",
-    "name": "documents_delete_own_folder flreew_1",
-    "roles": [
-     "authenticated"
-    ],
-    "table": "objects",
-    "using": "((bucket_id = 'documents'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text))",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "SELECT",
-    "name": "documents_read_own_folder flreew_0",
-    "roles": [
-     "authenticated"
-    ],
-    "table": "objects",
-    "using": "((bucket_id = 'documents'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text))",
-    "permissive": "PERMISSIVE",
-    "with_check": null
-   },
-   {
-    "cmd": "INSERT",
-    "name": "documents_upload_own_folder flreew_0",
-    "roles": [
-     "authenticated"
-    ],
-    "table": "objects",
-    "using": null,
-    "permissive": "PERMISSIVE",
-    "with_check": "((bucket_id = 'documents'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text))"
    },
    {
     "cmd": "SELECT",
@@ -90,23 +54,23 @@
     "cmd": "UPDATE",
     "name": "update_own_avatar",
     "roles": [
-     "public"
+     "authenticated"
     ],
     "table": "objects",
-    "using": "((bucket_id = 'avatars'::text) AND ((auth.uid())::text = (storage.foldername(name))[1]))",
+    "using": "((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (( SELECT auth.uid() AS uid))::text))",
     "permissive": "PERMISSIVE",
-    "with_check": null
+    "with_check": "((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (( SELECT auth.uid() AS uid))::text))"
    },
    {
     "cmd": "INSERT",
     "name": "upload_own_avatar",
     "roles": [
-     "public"
+     "authenticated"
     ],
     "table": "objects",
     "using": null,
     "permissive": "PERMISSIVE",
-    "with_check": "((bucket_id = 'avatars'::text) AND ((auth.uid())::text = (storage.foldername(name))[1]))"
+    "with_check": "((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (( SELECT auth.uid() AS uid))::text))"
    }
   ]
  }

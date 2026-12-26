@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 SCHEMA = BACKEND / "alembic" / "schema"
 IMAGE = "supabase/postgres:17.12.0.013"
-HEAD = "a1c7f4d2e8b9"
+HEAD = "b7d2e9f1a603"
 STORAGE_COLUMNS = {"id", "public", "file_size_limit", "allowed_mime_types"}
 OBJECT_KEYS = {
     "tables": ("table",), "columns": ("table", "column"),
@@ -35,6 +35,9 @@ OBJECT_KEYS = {
     "triggers": ("schema", "table", "name"), "policies": ("table", "name"),
     "grants": ("table", "grantee"), "views": ("name",),
     "buckets": ("id",), "object_policies": ("table", "name"),
+    "function_grants": ("name", "args", "grantee"),
+    "sequence_grants": ("name", "grantee"),
+    "default_privileges": ("owner", "schema", "kind", "grantee"),
 }
 
 
@@ -119,7 +122,7 @@ def migrate(url):
 
 
 @contextmanager
-def empty_database():
+def empty_database(*, storage=True):
     """Own exactly one disposable container, bound only to the loopback interface."""
     if not shutil.which("docker") or subprocess.run(
             ["docker", "info"], capture_output=True).returncode:
@@ -152,6 +155,14 @@ def empty_database():
                 if time.monotonic() >= deadline:
                     raise RuntimeError("disposable Postgres did not become ready within 90 seconds") from None
                 time.sleep(0.25)
+        # The image owns auth/roles, while Storage API migrations normally own
+        # its tables. Use an explicit DB-only fixture so storage is never silently
+        # skipped in local migration proofs.
+        if storage:
+            fixture_url = url.replace("postgres:db-check-local@", "supabase_admin:db-check-local@", 1)
+            with psycopg2.connect(fixture_url) as connection, connection.cursor() as cursor:
+                cursor.execute("GRANT ALL ON SCHEMA storage TO postgres; SET LOCAL ROLE postgres")
+                cursor.execute((SCHEMA / "local_storage.sql").read_text())
         yield url
     finally:
         # A second interrupt must not interrupt removal of the first one's container.
@@ -170,7 +181,7 @@ def empty_database():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("empty", "compare", "replay"))
+    parser.add_argument("mode", choices=("empty", "compare", "replay", "capture"))
     parser.add_argument("--url-env", metavar="NAME")
     args = parser.parse_args()
     if args.mode == "compare":
@@ -182,6 +193,17 @@ def main():
     with empty_database() as url:
         migrate(url)
         before = fingerprint(url)
+        if before["storage"] is None:
+            raise RuntimeError("disposable database is missing the storage fixture")
+        if args.mode == "capture":
+            # Capture only the migrated disposable database, never a hosted URL.
+            for filename, key in (("live_public.json", "schema"), ("live_storage.json", "storage")):
+                capture = {"_meta": {"captured": time.strftime("%Y-%m-%d", time.gmtime()),
+                    "source": f"disposable {IMAGE}", "alembic_version": HEAD,
+                    "query": "introspect_public.sql" if key == "schema" else "introspect_storage.sql"}, key: before[key]}
+                (SCHEMA / filename).write_text(json.dumps(capture, indent=1) + "\n")
+            print(f"captured disposable schema at {HEAD}")
+            return 0
         if compare(before):
             return 1
         if args.mode == "replay":
