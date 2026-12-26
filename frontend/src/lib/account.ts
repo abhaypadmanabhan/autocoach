@@ -1,4 +1,5 @@
 import { apiFetch, ApiError } from "@/lib/api";
+import { clearSavedSignIn } from "@/lib/supabase/client";
 
 export const ACCOUNT_DELETED_PATH = "/account-deleted";
 
@@ -39,12 +40,16 @@ async function withDeadline<T>(ms: number, work: (signal: AbortSignal) => Promis
  * "pending" means the account is closed but some stored files are still being removed.
  */
 export async function deleteAccount(client: {
-  auth: { signOut: () => Promise<unknown> };
+  auth: { signOut: () => Promise<{ error: unknown }> };
 }): Promise<string> {
   const { status } = await withDeadline(DELETE_DEADLINE_MS, (signal) =>
     apiFetch<{ status: "deleted" | "pending" }>("/me", { method: "DELETE", body: { confirm: "DELETE" }, signal }));
-  // The account is already gone, so a failed sign-out must not read as a failed deletion.
-  await withDeadline(SIGN_OUT_DEADLINE_MS, () => client.auth.signOut()).catch(() => {});
+  // The account is already gone, so a failed sign-out must not read as a failed deletion. It must not
+  // leave this browser signed in either, so the saved sign-in goes whatever the logout request answered.
+  const { error } = await withDeadline(SIGN_OUT_DEADLINE_MS, () => client.auth.signOut())
+    .catch((error: unknown) => ({ error }));
+  clearSavedSignIn();
+  if (error) console.warn("[account] deleted, but Supabase did not confirm the logout", error);
   return status === "pending" ? `${ACCOUNT_DELETED_PATH}?status=pending` : ACCOUNT_DELETED_PATH;
 }
 

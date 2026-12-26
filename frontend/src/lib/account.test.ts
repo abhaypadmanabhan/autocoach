@@ -33,8 +33,11 @@ async function withBackend<T>(reply: { status: number; body: unknown } | Error, 
   }
 }
 const client = (log: string[], signOut = async () => {}) => ({
-  auth: { signOut: async () => { log.push("sign out"); await signOut(); } },
+  auth: { signOut: async () => { log.push("sign out"); await signOut(); return { error: null }; } },
 });
+// What a finished deletion does to a real saved sign-in is in accountSignIn.test.ts.
+const browser = { cookie: "" };
+Object.assign(globalThis, { document: browser });
 /** Let everything that can finish without a timer finish. */
 const settle = async () => { for (let turn = 0; turn < 50; turn += 1) await new Promise((next) => setImmediate(next)); };
 const confirmBody = JSON.stringify(apiExample("me-delete.request"));
@@ -57,8 +60,10 @@ test("a failed sign-out after the deletion still counts as deleted", async () =>
 });
 
 test("a refused deletion keeps the account signed in and says nothing was removed", async () => {
+  browser.cookie = "sb-supabase-auth-token=saved";
   const { log, error } = await withBackend({ status: 500, body: { detail: "Internal error" } }, (log) => deleteAccount(client(log)));
   assert.deepEqual(log, [`DELETE /me ${confirmBody}`]);
+  assert.equal(browser.cookie, "sb-supabase-auth-token=saved");
   assert.match(deleteFailureMessage(error), /not deleted\. Nothing was removed and you are still signed in/);
 });
 
