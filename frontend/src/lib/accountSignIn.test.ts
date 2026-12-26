@@ -114,7 +114,13 @@ test("a deletion still waiting for a fresh sign-in when time runs out is never s
 
 /** Ask the real middleware for a page as this browser would, and keep the cookies it answers with. */
 async function open(path: string) {
-  const answer = await middleware(new NextRequest(`https://autocoach.test${path}`, { headers: { cookie: document.cookie } }));
+  const request = new NextRequest(`https://autocoach.test${path}`, { headers: { cookie: document.cookie } });
+  // The middleware runs on a server. With a window, its Supabase client would share the page's lock.
+  const { window } = globalThis;
+  Reflect.deleteProperty(globalThis, "window");
+  const answering = middleware(request);
+  Object.assign(globalThis, { window });
+  const answer = await answering;
   for (const { name, value } of answer.cookies.getAll()) {
     if (value) jar.set(name, value);
     else jar.delete(name);
@@ -173,6 +179,23 @@ for (const path of ["/dashboard", "/login"]) {
   });
 }
 
+test("a late answer about an old access token does not erase the sign-in that replaced it", async (t) => {
+  let answerOldRequest: ((reply: Response) => void) | undefined;
+  const { client, log } = await signedIn(t, {
+    "GET /auth/v1/user": () => new Promise<Response>((resolve) => { answerOldRequest = resolve; }),
+    "POST /auth/v1/token": () => json(200, { ...session(7200), refresh_token: "fresh" }),
+  });
+  const oldRequest = open("/dashboard");
+  await settle();
+  assert.deepEqual(log, ["GET /auth/v1/user"]);
+
+  assert.equal((await client.auth.refreshSession()).error, null);
+  assert.ok(answerOldRequest);
+  answerOldRequest(json(403, { code: 403, error_code: "bad_jwt", msg: "token is expired" }));
+  assert.equal(await oldRequest, "/login");
+  assert.equal((await client.auth.getSession()).data.session?.refresh_token, "fresh");
+});
+
 test("only Supabase saying the session is not valid removes it", async (t) => {
   let answer: Reply = () => json(500, {});
   await signedIn(t, { "GET /auth/v1/user": () => answer() });
@@ -195,9 +218,11 @@ test("only Supabase saying the session is not valid removes it", async (t) => {
     "a page instead of an answer": () => new Response("<html>", { status: 520 }),
     "too many requests": refusal(429, "over_request_rate_limit"),
     "a wrong project key": () => json(401, { message: "Invalid API key" }),
+    // Refuses one access token. The sign-in may still be good for a new one.
+    "a refused access token": refusal(403, "bad_jwt"),
   })) assert.deepEqual(await cookiesAfter(reply), [...saved.keys()], name);
 
-  for (const code of ["user_not_found", "user_banned", "bad_jwt", "session_not_found", "session_expired"]) {
+  for (const code of ["user_not_found", "user_banned", "session_not_found", "session_expired"]) {
     assert.deepEqual(await cookiesAfter(refusal(403, code)), ["theme", "sb-project-auth-token-code-verifier"], code);
   }
 });

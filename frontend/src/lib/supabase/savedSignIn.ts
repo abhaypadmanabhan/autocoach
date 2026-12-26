@@ -11,12 +11,13 @@ export function isSignInCookie(name: string): boolean {
 }
 
 const INVALID_SESSION_CODES = new Set([
-  "user_not_found", "user_banned", "bad_jwt", "session_expired", "refresh_token_not_found", "refresh_token_already_used",
+  "user_not_found", "user_banned", "session_expired", "refresh_token_not_found", "refresh_token_already_used",
 ]);
 
 /**
  * Whether Supabase said this sign-in can never work again. Goes by the named reason, not the status: an
  * outage, a rate limit and a wrong project key are errors too, and none of them may sign anyone out.
+ * `bad_jwt` is left out on purpose: it refuses one access token, and the browser may already hold a newer one.
  */
 export function isSignInOver(error: AuthError | null): boolean {
   // supabase-js turns `session_not_found` into this error of its own.
