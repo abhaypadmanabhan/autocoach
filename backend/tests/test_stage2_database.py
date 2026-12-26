@@ -165,7 +165,6 @@ def test_money_parallel_reserves_draws_settles_and_alerts(database):
     draws = parallel(lambda _: rpc(database, "stage2_spend_draw", rid, "0.001"), 5)
     assert sum(d["allowed"] for d in draws) == 4
     accepted_draws = [d for d in draws if d["allowed"]]
-    assert not rpc(database, "stage2_spend_settle", rid, accepted_draws[0]["draw_id"], "0.002")["allowed"]
     assert rpc(database, "stage2_spend_close", rid) is False
     settlements = parallel(lambda n: rpc(database, "stage2_spend_settle", rid, accepted_draws[n % 4]["draw_id"], "0.0005"), 5)
     assert sum(r["allowed"] for r in settlements) == 4
@@ -176,16 +175,15 @@ def test_money_parallel_reserves_draws_settles_and_alerts(database):
     query(database, "UPDATE public.plan_limits SET value=15 WHERE plan='service' AND key='model_budget_usd_month'")
 
 
-def test_money_expiry_keeps_outstanding_draws_encumbered(database):
+def test_money_expiry_charges_outstanding_draws_and_closes(database):
     uid = user(database)
     grant = rpc(database, "stage2_spend_reserve", uid, "test", "expiry", "0.001", 7200)
     rid = grant["id"]
     draw = rpc(database, "stage2_spend_draw", rid, "0.001")
     query(database, "UPDATE public.spend_reservations SET expires_at=now()-interval '1 second' WHERE id=%s", (rid,))
     rpc(database, "stage2_spend_expire")
-    assert query(database, "SELECT status FROM public.spend_reservations WHERE id=%s", (rid,)) == [("open",)]
-    assert rpc(database, "stage2_spend_settle", rid, draw["draw_id"], "0")["allowed"]
-    assert rpc(database, "stage2_spend_expire") >= 1
+    assert not rpc(database, "stage2_spend_settle", rid, draw["draw_id"], "0")["allowed"]
+    assert rpc(database, "stage2_spend_expire") == 0
     assert query(database, "SELECT status FROM public.spend_reservations WHERE id=%s", (rid,)) == [("closed",)]
 
 

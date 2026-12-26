@@ -1,7 +1,7 @@
 """Reserve whole features; each model call draws a ceiling and settles real cost.
 
-An unsettled draw remains encumbered after a process crash. Expiry never releases
-money that a vendor may already have spent; reconciliation must settle it first.
+After a crash, expiry charges unsettled draws at their ceilings and returns the
+unused part. A slow quiz can reserve again after its old allocation expires.
 """
 import logging
 from contextlib import contextmanager
@@ -42,6 +42,8 @@ def _call(name: str, params: dict) -> object:
     if result is None or (isinstance(result, dict) and not result.get("allowed")):
         raise SpendStopped("Shared spend budget has no room")
     if isinstance(result, dict):
+        if result.get("over"):
+            logger.error("Model cost exceeded its draw ceiling; recorded the ceiling")
         for mark in (50, 80):
             if result.get(f"alert{mark}"):
                 message = f"Monthly model budget reached {mark}%"
@@ -101,7 +103,10 @@ def reservation(user_id: str | UUID, feature: str, ref: str, amount_usd: Decimal
         _active.reset(token)
         _draw.reset(draw_token)
         if close_on_exit:
-            item.close()
+            try:
+                item.close()
+            except Exception as error:
+                logger.error("Reservation close failed; expiry will reconcile (%s)", type(error).__name__)
 
 
 def current() -> Reservation | None:
@@ -124,3 +129,8 @@ def settle(actual_cost_usd: Decimal | float | str) -> None:
 
 def release_expired() -> int:
     return int(_call("stage2_spend_expire", {}))
+
+
+def forget(user_id: str | UUID) -> int:
+    """Charge outstanding ceilings, close and remove this account's spend rows."""
+    return int(_call("stage2_spend_forget", {"p_user": str(user_id)}))

@@ -35,15 +35,12 @@ def _day() -> str:
 
 
 def plan_of(user_id: str | UUID) -> str:
-    try:
-        response = supabase_admin.table("users").select("plan_type,email").eq("id", str(user_id)).execute()
-        row = response.data[0] if response.data else {}
-        if str(row.get("email") or "").strip().lower() in get_settings().get_admin_emails():
-            return "admin"
-        return "pro" if row.get("plan_type") == "pro" else "free"
-    except Exception as error:
-        logger.error("Plan lookup failed (%s)", type(error).__name__)
-        raise _unavailable() from None
+    row = _rpc("stage2_identity", {"p_user": str(user_id)})
+    if not isinstance(row, dict) or row.get("plan") not in {"free", "pro"}:
+        raise _unavailable()
+    if str(row.get("email") or "").strip().lower() in get_settings().get_admin_emails():
+        return "admin"
+    return row["plan"]
 
 
 def limit_value(key: str, plan: str = "service") -> int:

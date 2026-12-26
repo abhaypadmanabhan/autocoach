@@ -23,6 +23,11 @@ def database(monkeypatch):
     # Several older modules replace app.config.get_settings during collection.
     # Keep this module's settings independent of that shared test state.
     monkeypatch.setattr(limits, "get_settings", lambda: SimpleNamespace(get_admin_emails=lambda: set()))
+    def identity(body):
+        row = next((r for r in fake.tables["users"] if r["id"] == body["p_user"]), {})
+        auth = next((r for r in fake.tables["auth_users"] if r["id"] == body["p_user"]), {})
+        return {"plan": "pro" if str(row.get("plan_type", "")).strip().lower() == "pro" else "free", "email": auth.get("email")}
+    fake.rpc_handlers["stage2_identity"] = identity
     limits._cache.clear()
     return fake
 
@@ -96,6 +101,7 @@ def test_rate_example_and_fail_closed(database):
 def test_plan_missing_row_admin_and_cache_expiry(database, monkeypatch):
     assert limits.plan_of(UID) == "free"
     database.tables["users"].append({"id": UID, "plan_type": "pro", "email": "owner@example.test"})
+    database.tables["auth_users"].append({"id": UID, "email": "owner@example.test"})
     assert limits.plan_of(UID) == "pro"
     monkeypatch.setattr(limits, "get_settings", lambda: type("Settings", (), {"get_admin_emails": lambda self: {"owner@example.test"}})())
     assert limits.plan_of(UID) == "admin"
@@ -141,3 +147,54 @@ def test_spend_context_draw_settle_alerts_and_outage(database, monkeypatch, capl
     database.before = lambda request: (_ for _ in ()).throw(ConnectionError("fixture outage"))
     with pytest.raises(SpendCapReached):
         spend.reserve(UID, "quiz", "session2", "0.01")
+
+
+@pytest.mark.parametrize("body_error", [False, True])
+def test_close_failure_never_replaces_result_or_original_error(database, body_error, caplog):
+    database.rpc_handlers["stage2_spend_reserve"] = lambda body: {"allowed": True, "id": str(uuid4()), "reserved": "1"}
+    database.rpc_handlers["stage2_spend_close"] = lambda body: False
+    if body_error:
+        with pytest.raises(TimeoutError, match="original failure"):
+            with spend.reservation(UID, "quiz", "close-failure", "1"):
+                raise TimeoutError("original failure")
+    else:
+        def successful_result():
+            with spend.reservation(UID, "quiz", "close-failure", "1"):
+                return "paid result"
+        assert successful_result() == "paid result"
+    assert "close" in caplog.text.lower()
+
+
+def test_admin_email_is_from_sign_in_identity(database, monkeypatch):
+    database.tables["users"].append({"id": UID, "email": "owner@example.test", "plan_type": "free"})
+    database.rpc_handlers["stage2_identity"] = lambda body: {"plan": "free", "email": "student@example.test"}
+    monkeypatch.setattr(limits, "get_settings", lambda: SimpleNamespace(get_admin_emails=lambda: {"owner@example.test"}))
+    assert limits.plan_of(UID) == "free"
+
+
+def test_over_ceiling_settlement_logs_once_and_clears_draw(database, caplog):
+    database.rpc_handlers.update({
+        "stage2_spend_reserve": lambda body: {"allowed": True, "id": str(uuid4()), "reserved": "1"},
+        "stage2_spend_draw": lambda body: {"allowed": True, "draw_id": str(uuid4())},
+        "stage2_spend_settle": lambda body: {"allowed": True, "over": True},
+        "stage2_spend_close": lambda body: True,
+    })
+    with spend.reservation(UID, "quiz", "over", "1"):
+        spend.draw("0.01")
+        spend.settle("0.0101")
+        spend.draw("0.01")
+    assert caplog.text.count("exceeded its draw ceiling") == 1
+
+
+def test_upload_cost_and_cancel_wrappers(database):
+    database.rpc_handlers["stage2_upload_authorize"] = lambda body: {"allowed": False, "error": "spend_cap_reached"}
+    with pytest.raises(SpendCapReached):
+        uploads.authorize(UID, "f.pdf", "pdf", 1000, True, ingestion_cost_usd="0.07")
+    assert json.loads(database.requests[-1].content)["p_ingestion_cost"] == "0.07"
+    database.rpc_handlers["stage2_upload_cancel"] = lambda body: {"allowed": True}
+    assert uploads.cancel(UID, "44444444-4444-4444-8444-444444444444") is None
+    assert json.loads(database.requests[-1].content)["p_user"] == UID
+    database.rpc_handlers["stage2_upload_cancel"] = lambda body: {"allowed": False}
+    with pytest.raises(HTTPException) as error:
+        uploads.cancel(UID, "44444444-4444-4444-8444-444444444444")
+    assert_error(error, "error.upload-not-authorised.json")

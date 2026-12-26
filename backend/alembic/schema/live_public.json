@@ -1191,6 +1191,15 @@
     "generated": ""
    },
    {
+    "type": "timestamp with time zone",
+    "table": "spend_draws",
+    "column": "created_at",
+    "default": "now()",
+    "identity": "",
+    "not_null": true,
+    "generated": ""
+   },
+   {
     "type": "uuid",
     "table": "spend_draws",
     "column": "id",
@@ -1820,13 +1829,13 @@
     "table": "spend_reservations"
    },
    {
-    "def": "CREATE UNIQUE INDEX spend_reservations_pkey ON public.spend_reservations USING btree (id)",
-    "name": "spend_reservations_pkey",
+    "def": "CREATE UNIQUE INDEX spend_reservations_open_ref ON public.spend_reservations USING btree (user_id, feature, ref) WHERE (status = 'open'::text)",
+    "name": "spend_reservations_open_ref",
     "table": "spend_reservations"
    },
    {
-    "def": "CREATE UNIQUE INDEX spend_reservations_user_id_feature_ref_key ON public.spend_reservations USING btree (user_id, feature, ref)",
-    "name": "spend_reservations_user_id_feature_ref_key",
+    "def": "CREATE UNIQUE INDEX spend_reservations_pkey ON public.spend_reservations USING btree (id)",
+    "name": "spend_reservations_pkey",
     "table": "spend_reservations"
    },
    {
@@ -1932,6 +1941,12 @@
     "schema": "public"
    },
    {
+    "def": "CREATE TRIGGER stage2_upload_document_deleted AFTER DELETE ON public.documents FOR EACH ROW EXECUTE FUNCTION stage2_upload_document_deleted()",
+    "name": "stage2_upload_document_deleted",
+    "table": "documents",
+    "schema": "public"
+   },
+   {
     "def": "CREATE TRIGGER trg_user_onboarding_updated_at BEFORE UPDATE ON public.user_onboarding FOR EACH ROW EXECUTE FUNCTION set_updated_at()",
     "name": "trg_user_onboarding_updated_at",
     "table": "user_onboarding",
@@ -1960,7 +1975,12 @@
     "name": "stage2_give_back"
    },
    {
-    "def": "CREATE OR REPLACE FUNCTION public.stage2_plan(p_user uuid, p_admin text DEFAULT NULL::text)\n RETURNS text\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nBEGIN\n IF p_admin IS NOT NULL AND p_admin <> 'admin' THEN RAISE EXCEPTION 'only admin override is accepted'; END IF;\n IF p_admin='admin' THEN RETURN 'admin'; END IF;\n RETURN coalesce((SELECT CASE WHEN plan_type='pro' THEN 'pro' ELSE 'free' END FROM public.users WHERE id=p_user),'free');\nEND $function$\n",
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_identity(p_user uuid)\n RETURNS jsonb\n LANGUAGE sql\n SECURITY DEFINER\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\n SELECT jsonb_build_object('plan',public.stage2_plan(p_user,NULL),'email',(SELECT email FROM auth.users WHERE id=p_user))\n$function$\n",
+    "args": "p_user uuid",
+    "name": "stage2_identity"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_plan(p_user uuid, p_admin text DEFAULT NULL::text)\n RETURNS text\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nBEGIN\n IF p_admin IS NOT NULL AND p_admin <> 'admin' THEN RAISE EXCEPTION 'only admin override is accepted'; END IF;\n IF p_admin='admin' THEN RETURN 'admin'; END IF;\n RETURN coalesce((SELECT CASE WHEN lower(btrim(plan_type))='pro' THEN 'pro' ELSE 'free' END FROM public.users WHERE id=p_user),'free');\nEND $function$\n",
     "args": "p_user uuid, p_admin text",
     "name": "stage2_plan"
    },
@@ -1980,34 +2000,54 @@
     "name": "stage2_spend_close"
    },
    {
-    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_draw(p_id uuid, p_maximum numeric)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations; d uuid;\nBEGIN\n IF p_maximum < 0 THEN RAISE EXCEPTION 'negative draw'; END IF;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status <> 'open' OR r.expires_at <= now() OR r.spent+r.drawn+p_maximum>r.reserved THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.spend_reservations SET drawn=drawn+p_maximum WHERE id=p_id;\n INSERT INTO public.spend_draws(reservation_id,maximum) VALUES(p_id,p_maximum) RETURNING id INTO d;\n RETURN jsonb_build_object('allowed',true,'draw_id',d);\nEND $function$\n",
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_draw(p_id uuid, p_maximum numeric)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations; d uuid;\nBEGIN\n IF p_maximum < 0 THEN RAISE EXCEPTION 'negative draw'; END IF;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status <> 'open' OR r.expires_at <= now() OR r.spent+r.drawn+p_maximum>r.reserved THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.spend_reservations SET drawn=drawn+p_maximum,expires_at=now()+interval '2 hours' WHERE id=p_id;\n INSERT INTO public.spend_draws(reservation_id,maximum) VALUES(p_id,p_maximum) RETURNING id INTO d;\n RETURN jsonb_build_object('allowed',true,'draw_id',d);\nEND $function$\n",
     "args": "p_id uuid, p_maximum numeric",
     "name": "stage2_spend_draw"
    },
    {
-    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_expire()\n RETURNS integer\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r record; released integer := 0;\nBEGIN\n FOR r IN SELECT id FROM public.spend_reservations WHERE status='open' AND expires_at<=now() AND drawn=0 ORDER BY month,id LOOP\n   IF public.stage2_spend_close(r.id) THEN released := released+1; END IF;\n END LOOP;\n RETURN released;\nEND $function$\n",
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_expire()\n RETURNS integer\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r record; released integer := 0;\nBEGIN\n FOR r IN SELECT id FROM public.spend_reservations WHERE status='open' AND expires_at<=now() ORDER BY month,id LOOP\n   IF public.stage2_spend_finalize(r.id,true) THEN released := released+1; END IF;\n END LOOP;\n RETURN released;\nEND $function$\n",
     "args": "",
     "name": "stage2_spend_expire"
    },
    {
-    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_reserve(p_user uuid, p_feature text, p_ref text, p_amount numeric, p_ttl integer DEFAULT 7200)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE m public.model_months; r public.spend_reservations; mon date := date_trunc('month',now() AT TIME ZONE 'UTC')::date; a50 boolean; a80 boolean; cap numeric;\nBEGIN\n IF p_amount <= 0 OR p_ttl <= 0 THEN RAISE EXCEPTION 'positive amount and expiry required'; END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';\n INSERT INTO public.model_months(month,budget) VALUES(mon,cap) ON CONFLICT DO NOTHING;\n SELECT * INTO m FROM public.model_months WHERE month=mon FOR UPDATE;\n -- A lowered budget stops new work without invalidating work already promised.\n UPDATE public.model_months SET budget=greatest(cap,reserved) WHERE month=mon;\n SELECT * INTO r FROM public.spend_reservations WHERE user_id=p_user AND feature=p_feature AND ref=p_ref;\n IF FOUND THEN RETURN jsonb_build_object('allowed',r.status='open' AND r.expires_at>now(),'id',r.id,'reserved',r.reserved); END IF;\n IF m.reserved+p_amount > cap THEN\n   UPDATE public.model_months SET stopped_at=coalesce(stopped_at,now()) WHERE month=mon;\n   RETURN jsonb_build_object('allowed',false);\n END IF;\n a50 := m.alert50_at IS NULL AND m.reserved+p_amount >= cap*0.5;\n a80 := m.alert80_at IS NULL AND m.reserved+p_amount >= cap*0.8;\n UPDATE public.model_months SET reserved=reserved+p_amount,\n   alert50_at=CASE WHEN a50 THEN now() ELSE alert50_at END,\n   alert80_at=CASE WHEN a80 THEN now() ELSE alert80_at END WHERE month=mon;\n INSERT INTO public.spend_reservations(user_id,feature,ref,month,reserved,expires_at)\n VALUES(p_user,p_feature,p_ref,mon,p_amount,now()+make_interval(secs=>p_ttl)) RETURNING * INTO r;\n RETURN jsonb_build_object('allowed',true,'id',r.id,'reserved',r.reserved,'alert50',a50,'alert80',a80);\nEND $function$\n",
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_finalize(p_id uuid, p_expired_only boolean DEFAULT false)\n RETURNS boolean\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations; charged numeric;\nBEGIN\n PERFORM 1 FROM public.model_months WHERE month=(SELECT month FROM public.spend_reservations WHERE id=p_id) FOR UPDATE;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status='closed' OR (p_expired_only AND r.expires_at>now()) THEN RETURN false; END IF;\n -- An unknown vendor result consumes its ceiling; it must not strand the rest.\n SELECT coalesce(sum(maximum),0) INTO charged FROM public.spend_draws WHERE reservation_id=p_id AND actual IS NULL;\n UPDATE public.spend_draws SET actual=maximum WHERE reservation_id=p_id AND actual IS NULL;\n UPDATE public.model_months SET spent=spent+charged,reserved=reserved-r.reserved+r.spent+charged WHERE month=r.month;\n UPDATE public.spend_reservations SET spent=spent+charged,drawn=0,status='closed' WHERE id=p_id;\n RETURN true;\nEND $function$\n",
+    "args": "p_id uuid, p_expired_only boolean",
+    "name": "stage2_spend_finalize"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_forget(p_user uuid)\n RETURNS bigint\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r record; removed bigint;\nBEGIN\n FOR r IN SELECT id FROM public.spend_reservations WHERE user_id=p_user AND status='open' ORDER BY month,id LOOP\n   PERFORM public.stage2_spend_finalize(r.id,false);\n END LOOP;\n DELETE FROM public.spend_reservations WHERE user_id=p_user;\n GET DIAGNOSTICS removed=ROW_COUNT; RETURN removed;\nEND $function$\n",
+    "args": "p_user uuid",
+    "name": "stage2_spend_forget"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_reserve(p_user uuid, p_feature text, p_ref text, p_amount numeric, p_ttl integer DEFAULT 7200)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE m public.model_months; r public.spend_reservations; mon date := date_trunc('month',now() AT TIME ZONE 'UTC')::date; a50 boolean; a80 boolean; cap numeric;\nBEGIN\n IF p_amount <= 0 OR p_ttl <= 0 THEN RAISE EXCEPTION 'positive amount and expiry required'; END IF;\n PERFORM public.stage2_spend_expire();\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';\n INSERT INTO public.model_months(month,budget) VALUES(mon,cap) ON CONFLICT DO NOTHING;\n SELECT * INTO m FROM public.model_months WHERE month=mon FOR UPDATE;\n -- A lowered budget stops new work without invalidating work already promised.\n UPDATE public.model_months SET budget=greatest(cap,reserved) WHERE month=mon;\n SELECT * INTO r FROM public.spend_reservations WHERE user_id=p_user AND feature=p_feature AND ref=p_ref AND status='open';\n IF FOUND THEN RETURN jsonb_build_object('allowed',r.status='open' AND r.expires_at>now(),'id',r.id,'reserved',r.reserved); END IF;\n IF m.reserved+p_amount > cap THEN\n   UPDATE public.model_months SET stopped_at=coalesce(stopped_at,now()) WHERE month=mon;\n   RETURN jsonb_build_object('allowed',false);\n END IF;\n a50 := m.alert50_at IS NULL AND m.reserved+p_amount >= cap*0.5;\n a80 := m.alert80_at IS NULL AND m.reserved+p_amount >= cap*0.8;\n UPDATE public.model_months SET reserved=reserved+p_amount,\n   alert50_at=CASE WHEN a50 THEN now() ELSE alert50_at END,\n   alert80_at=CASE WHEN a80 THEN now() ELSE alert80_at END WHERE month=mon;\n INSERT INTO public.spend_reservations(user_id,feature,ref,month,reserved,expires_at)\n VALUES(p_user,p_feature,p_ref,mon,p_amount,now()+make_interval(secs=>p_ttl)) RETURNING * INTO r;\n RETURN jsonb_build_object('allowed',true,'id',r.id,'reserved',r.reserved,'alert50',a50,'alert80',a80);\nEND $function$\n",
     "args": "p_user uuid, p_feature text, p_ref text, p_amount numeric, p_ttl integer",
     "name": "stage2_spend_reserve"
    },
    {
-    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_settle(p_id uuid, p_draw uuid, p_actual numeric)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations; d public.spend_draws; m public.model_months; a50 boolean; a80 boolean;\nBEGIN\n -- Lock order is month, reservation, draw everywhere that touches both ledgers.\n PERFORM 1 FROM public.model_months WHERE month=(SELECT month FROM public.spend_reservations WHERE id=p_id) FOR UPDATE;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n SELECT * INTO d FROM public.spend_draws WHERE id=p_draw AND reservation_id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status <> 'open' OR d.actual IS NOT NULL OR p_actual<0 OR p_actual>d.maximum THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.spend_draws SET actual=p_actual WHERE id=p_draw;\n UPDATE public.spend_reservations SET spent=spent+p_actual,drawn=drawn-d.maximum WHERE id=p_id;\n SELECT * INTO m FROM public.model_months WHERE month=r.month;\n a50 := m.alert50_at IS NULL AND m.spent+p_actual >= m.budget*0.5;\n a80 := m.alert80_at IS NULL AND m.spent+p_actual >= m.budget*0.8;\n UPDATE public.model_months SET spent=spent+p_actual,\n   alert50_at=CASE WHEN a50 THEN now() ELSE alert50_at END,\n   alert80_at=CASE WHEN a80 THEN now() ELSE alert80_at END WHERE month=r.month;\n RETURN jsonb_build_object('allowed',true,'alert50',a50,'alert80',a80);\nEND $function$\n",
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_spend_settle(p_id uuid, p_draw uuid, p_actual numeric)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE r public.spend_reservations; d public.spend_draws; m public.model_months; a50 boolean; a80 boolean;\nBEGIN\n -- Lock order is month, reservation, draw everywhere that touches both ledgers.\n PERFORM 1 FROM public.model_months WHERE month=(SELECT month FROM public.spend_reservations WHERE id=p_id) FOR UPDATE;\n SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;\n SELECT * INTO d FROM public.spend_draws WHERE id=p_draw AND reservation_id=p_id FOR UPDATE;\n IF NOT FOUND OR r.status <> 'open' OR d.actual IS NOT NULL OR p_actual<0 THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.spend_draws SET actual=least(p_actual,d.maximum) WHERE id=p_draw;\n UPDATE public.spend_reservations SET spent=spent+least(p_actual,d.maximum),drawn=drawn-d.maximum WHERE id=p_id;\n SELECT * INTO m FROM public.model_months WHERE month=r.month;\n a50 := m.alert50_at IS NULL AND m.spent+least(p_actual,d.maximum) >= m.budget*0.5;\n a80 := m.alert80_at IS NULL AND m.spent+least(p_actual,d.maximum) >= m.budget*0.8;\n UPDATE public.model_months SET spent=spent+least(p_actual,d.maximum),\n   alert50_at=CASE WHEN a50 THEN now() ELSE alert50_at END,\n   alert80_at=CASE WHEN a80 THEN now() ELSE alert80_at END WHERE month=r.month;\n RETURN jsonb_build_object('allowed',true,'alert50',a50,'alert80',a80,'over',p_actual>d.maximum);\nEND $function$\n",
     "args": "p_id uuid, p_draw uuid, p_actual numeric",
     "name": "stage2_spend_settle"
    },
    {
-    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_authorize(p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text DEFAULT NULL::text)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE v_plan text; cap bigint; ubytes bigint; allbytes bigint; docs bigint; result jsonb; mon date; budget numeric;\nBEGIN\n -- Serialize budget snapshots across every authorizer and grant completion/expiry.\n PERFORM pg_advisory_xact_lock(20261225,2);\n v_plan := public.stage2_plan(p_user,p_admin);\n IF NOT EXISTS(SELECT 1 FROM public.upload_consents WHERE user_id=p_user) THEN\n   IF NOT p_consent THEN RETURN jsonb_build_object('allowed',false,'error','consent_required'); END IF;\n   INSERT INTO public.upload_consents(user_id) VALUES(p_user) ON CONFLICT DO NOTHING;\n END IF;\n IF split_part(p_path,'/',1)<>p_user::text OR split_part(p_path,'/',2)<>p_id::text OR p_bytes<=0 OR p_bytes>(SELECT value FROM public.plan_limits WHERE plan='service' AND key='file_bytes') THEN\n   RETURN jsonb_build_object('allowed',false,'error','upload_not_authorised');\n END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits l WHERE l.plan=v_plan AND key='documents';\n SELECT count(*) INTO docs FROM public.documents WHERE user_id=p_user;\n SELECT docs+count(*) INTO docs FROM public.upload_grants g WHERE g.user_id=p_user AND g.status<>'expired' AND g.expires_at>now() AND NOT EXISTS(SELECT 1 FROM public.documents d WHERE d.file_path=g.file_path AND d.user_id=g.user_id);\n IF docs>=cap THEN RETURN jsonb_build_object('allowed',false,'error','documents','limit',cap); END IF;\n -- Count only after consent and document count, refund all later refusals.\n result := public.stage2_count(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date,p_admin);\n IF NOT (result->>'allowed')::boolean THEN RETURN result || jsonb_build_object('error','upload'); END IF;\n SELECT coalesce(sum(file_size),0) INTO allbytes FROM public.documents;\n SELECT coalesce(sum(file_size),0) INTO ubytes FROM public.documents WHERE user_id=p_user;\n SELECT allbytes+coalesce(sum(declared_bytes),0),ubytes+coalesce(sum(declared_bytes) FILTER(WHERE user_id=p_user),0)\n INTO allbytes,ubytes FROM public.upload_grants g WHERE status<>'expired' AND expires_at>now() AND NOT EXISTS(SELECT 1 FROM public.documents d WHERE d.file_path=g.file_path AND d.user_id=g.user_id);\n SELECT value INTO STRICT cap FROM public.plan_limits l WHERE l.plan=v_plan AND key='stored_bytes';\n IF ubytes+p_bytes>cap THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','storage_full','scope','user','limit',cap);\n END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='stored_bytes';\n IF allbytes+p_bytes>cap THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','storage_full','scope','service','limit',cap);\n END IF;\n mon := date_trunc('month',now() AT TIME ZONE 'UTC')::date;\n SELECT value INTO STRICT budget FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';\n IF coalesce((SELECT reserved FROM public.model_months WHERE month=mon),0)>=budget THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','spend_cap_reached');\n END IF;\n INSERT INTO public.upload_grants(id,user_id,file_path,declared_bytes) VALUES(p_id,p_user,p_path,p_bytes);\n RETURN jsonb_build_object('allowed',true,'id',p_id,'user_id',p_user,'file_path',p_path,'declared_bytes',p_bytes,'status','pending','expires_at',now()+interval '2 hours');\nEND $function$\n",
-    "args": "p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text",
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_authorize(p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text DEFAULT NULL::text, p_ingestion_cost numeric DEFAULT 0.05)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE v_plan text; cap bigint; ubytes bigint; allbytes bigint; docs bigint; result jsonb; mon date; budget numeric;\nBEGIN\n -- Serialize budget snapshots across every authorizer and grant completion/expiry.\n PERFORM pg_advisory_xact_lock(20261225,2);\n v_plan := public.stage2_plan(p_user,p_admin);\n IF p_ingestion_cost IS NULL OR p_ingestion_cost<=0 OR p_ingestion_cost>='Infinity'::numeric THEN RAISE EXCEPTION 'positive finite ingestion cost required'; END IF;\n IF NOT EXISTS(SELECT 1 FROM public.upload_consents WHERE user_id=p_user) THEN\n   IF p_consent IS NOT TRUE THEN RETURN jsonb_build_object('allowed',false,'error','consent_required'); END IF;\n   INSERT INTO public.upload_consents(user_id) VALUES(p_user) ON CONFLICT DO NOTHING;\n END IF;\n IF split_part(p_path,'/',1)<>p_user::text OR split_part(p_path,'/',2)<>p_id::text OR p_bytes<=0 OR p_bytes>(SELECT value FROM public.plan_limits WHERE plan='service' AND key='file_bytes') THEN\n   RETURN jsonb_build_object('allowed',false,'error','upload_not_authorised');\n END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits l WHERE l.plan=v_plan AND key='documents';\n -- One statement, one snapshot: registration cannot disappear between sums.\n WITH existing AS MATERIALIZED (SELECT user_id,file_path,file_size FROM public.documents),\n outstanding AS (\n   SELECT g.user_id,g.declared_bytes FROM public.upload_grants g\n   WHERE (g.status='pending' OR (g.status='used' AND g.document_id IS NULL)) AND g.expires_at>now()\n   AND NOT EXISTS(SELECT 1 FROM existing d WHERE d.file_path=g.file_path AND d.user_id=g.user_id)\n ), objects AS (\n   SELECT user_id,file_size::bigint AS bytes FROM existing\n   UNION ALL SELECT user_id,declared_bytes FROM outstanding\n ) SELECT count(*) FILTER(WHERE user_id=p_user),\n   coalesce(sum(bytes) FILTER(WHERE user_id=p_user),0),coalesce(sum(bytes),0)\n INTO docs,ubytes,allbytes FROM objects;\n IF docs>=cap THEN RETURN jsonb_build_object('allowed',false,'error','documents','limit',cap); END IF;\n -- Count only after consent and document count, refund all later refusals.\n result := public.stage2_count(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date,p_admin);\n IF NOT (result->>'allowed')::boolean THEN RETURN result || jsonb_build_object('error','upload'); END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits l WHERE l.plan=v_plan AND key='stored_bytes';\n IF ubytes+p_bytes>cap THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','storage_full','scope','user','limit',cap);\n END IF;\n SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='stored_bytes';\n IF allbytes+p_bytes>cap THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','storage_full','scope','service','limit',cap);\n END IF;\n mon := date_trunc('month',now() AT TIME ZONE 'UTC')::date;\n SELECT value INTO STRICT budget FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';\n IF coalesce((SELECT reserved FROM public.model_months WHERE month=mon),0)+p_ingestion_cost>budget THEN\n   PERFORM public.stage2_give_back(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date);\n   RETURN jsonb_build_object('allowed',false,'error','spend_cap_reached');\n END IF;\n INSERT INTO public.upload_grants(id,user_id,file_path,declared_bytes) VALUES(p_id,p_user,p_path,p_bytes);\n RETURN jsonb_build_object('allowed',true,'id',p_id,'user_id',p_user,'file_path',p_path,'declared_bytes',p_bytes,'status','pending','expires_at',now()+interval '2 hours');\nEND $function$\n",
+    "args": "p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text, p_ingestion_cost numeric",
     "name": "stage2_upload_authorize"
    },
    {
-    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_complete(p_user uuid, p_id uuid, p_path text, p_document uuid DEFAULT NULL::uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE g public.upload_grants;\nBEGIN\n PERFORM pg_advisory_xact_lock(20261225,2);\n IF p_document IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.documents WHERE id=p_document AND user_id=p_user AND file_path=p_path) THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.upload_grants SET status='used',document_id=p_document WHERE id=p_id AND user_id=p_user AND file_path=p_path AND status='pending' AND expires_at>now() RETURNING * INTO g;\n IF NOT FOUND THEN RETURN jsonb_build_object('allowed',false); END IF;\n RETURN to_jsonb(g) || jsonb_build_object('allowed',true);\nEND $function$\n",
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_cancel(p_user uuid, p_id uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE g public.upload_grants;\nBEGIN\n PERFORM pg_advisory_xact_lock(20261225,2);\n UPDATE public.upload_grants SET status='expired' WHERE id=p_id AND user_id=p_user AND status='pending' RETURNING * INTO g;\n IF NOT FOUND THEN RETURN jsonb_build_object('allowed',false); END IF;\n PERFORM public.stage2_give_back(p_user,'upload',1,(g.created_at AT TIME ZONE 'UTC')::date);\n RETURN jsonb_build_object('allowed',true);\nEND $function$\n",
+    "args": "p_user uuid, p_id uuid",
+    "name": "stage2_upload_cancel"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_complete(p_user uuid, p_id uuid, p_path text, p_document uuid DEFAULT NULL::uuid)\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE g public.upload_grants;\nBEGIN\n PERFORM pg_advisory_xact_lock(20261225,2);\n IF p_document IS NOT NULL AND NOT EXISTS(SELECT 1 FROM public.documents WHERE id=p_document AND user_id=p_user AND file_path=p_path) THEN RETURN jsonb_build_object('allowed',false); END IF;\n UPDATE public.upload_grants SET status='used',document_id=coalesce(p_document,document_id)\n WHERE id=p_id AND user_id=p_user AND file_path=p_path AND (\n   (status='pending' AND expires_at>now()) OR\n   (status='used' AND document_id IS NULL AND p_document IS NOT NULL)\n ) RETURNING * INTO g;\n IF NOT FOUND THEN RETURN jsonb_build_object('allowed',false); END IF;\n RETURN to_jsonb(g) || jsonb_build_object('allowed',true);\nEND $function$\n",
     "args": "p_user uuid, p_id uuid, p_path text, p_document uuid",
     "name": "stage2_upload_complete"
+   },
+   {
+    "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_document_deleted()\n RETURNS trigger\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nBEGIN\n -- Also covers registration followed by deletion before the caller linked it.\n UPDATE public.upload_grants SET status='expired',document_id=coalesce(document_id,OLD.id)\n WHERE user_id=OLD.user_id AND file_path=OLD.file_path AND status='used';\n RETURN OLD;\nEND $function$\n",
+    "args": "",
+    "name": "stage2_upload_document_deleted"
    },
    {
     "def": "CREATE OR REPLACE FUNCTION public.stage2_upload_expire()\n RETURNS jsonb\n LANGUAGE plpgsql\n SET search_path TO 'pg_catalog', 'public'\nAS $function$\nDECLARE paths jsonb;\nBEGIN\n PERFORM pg_advisory_xact_lock(20261225,2);\n WITH expired AS (\n   UPDATE public.upload_grants g SET status='expired' WHERE status<>'expired' AND expires_at<=now()\n   AND NOT EXISTS(SELECT 1 FROM public.documents d WHERE d.file_path=g.file_path AND d.user_id=g.user_id) RETURNING file_path\n ) SELECT coalesce(jsonb_agg(file_path),'[]'::jsonb) INTO paths FROM expired;\n RETURN paths;\nEND $function$\n",
@@ -2215,7 +2255,7 @@
     "table": "spend_draws"
    },
    {
-    "def": "FOREIGN KEY (reservation_id) REFERENCES spend_reservations(id)",
+    "def": "FOREIGN KEY (reservation_id) REFERENCES spend_reservations(id) ON DELETE CASCADE",
     "name": "spend_draws_reservation_id_fkey",
     "type": "f",
     "table": "spend_draws"
@@ -2248,12 +2288,6 @@
     "def": "CHECK ((status = ANY (ARRAY['open'::text, 'closed'::text])))",
     "name": "spend_reservations_status_check",
     "type": "c",
-    "table": "spend_reservations"
-   },
-   {
-    "def": "UNIQUE (user_id, feature, ref)",
-    "name": "spend_reservations_user_id_feature_ref_key",
-    "type": "u",
     "table": "spend_reservations"
    },
    {
@@ -2412,6 +2446,14 @@
     ]
    },
    {
+    "args": "p_user uuid",
+    "name": "stage2_identity",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
     "args": "p_user uuid, p_admin text",
     "name": "stage2_plan",
     "grantee": "service_role",
@@ -2460,6 +2502,22 @@
     ]
    },
    {
+    "args": "p_id uuid, p_expired_only boolean",
+    "name": "stage2_spend_finalize",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid",
+    "name": "stage2_spend_forget",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
     "args": "p_user uuid, p_feature text, p_ref text, p_amount numeric, p_ttl integer",
     "name": "stage2_spend_reserve",
     "grantee": "service_role",
@@ -2476,8 +2534,16 @@
     ]
    },
    {
-    "args": "p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text",
+    "args": "p_user uuid, p_id uuid, p_path text, p_bytes bigint, p_consent boolean, p_admin text, p_ingestion_cost numeric",
     "name": "stage2_upload_authorize",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "p_user uuid, p_id uuid",
+    "name": "stage2_upload_cancel",
     "grantee": "service_role",
     "privileges": [
      "EXECUTE"
@@ -2486,6 +2552,14 @@
    {
     "args": "p_user uuid, p_id uuid, p_path text, p_document uuid",
     "name": "stage2_upload_complete",
+    "grantee": "service_role",
+    "privileges": [
+     "EXECUTE"
+    ]
+   },
+   {
+    "args": "",
+    "name": "stage2_upload_document_deleted",
     "grantee": "service_role",
     "privileges": [
      "EXECUTE"

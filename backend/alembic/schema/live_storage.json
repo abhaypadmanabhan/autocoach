@@ -57,9 +57,9 @@
      "authenticated"
     ],
     "table": "objects",
-    "using": "((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (( SELECT auth.uid() AS uid))::text))",
+    "using": "((bucket_id = 'avatars'::text) AND (name = ((( SELECT auth.uid() AS uid))::text || '/avatar.png'::text)))",
     "permissive": "PERMISSIVE",
-    "with_check": "((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (( SELECT auth.uid() AS uid))::text))"
+    "with_check": "((bucket_id = 'avatars'::text) AND (name = ((( SELECT auth.uid() AS uid))::text || '/avatar.png'::text)))"
    },
    {
     "cmd": "INSERT",
@@ -70,7 +70,7 @@
     "table": "objects",
     "using": null,
     "permissive": "PERMISSIVE",
-    "with_check": "((bucket_id = 'avatars'::text) AND ((storage.foldername(name))[1] = (( SELECT auth.uid() AS uid))::text))"
+    "with_check": "((bucket_id = 'avatars'::text) AND (name = ((( SELECT auth.uid() AS uid))::text || '/avatar.png'::text)))"
    }
   ]
  }
