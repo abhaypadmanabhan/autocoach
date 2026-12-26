@@ -64,7 +64,7 @@ def get_embeddings(texts: list[str]) -> list[list[float]]:
         except llm.SpendCapReached:
             raise
         except APIStatusError as error:
-            if 400 <= error.status_code < 500:
+            if 400 <= error.status_code < 500 and error.status_code != 408:  # a timeout may have been billed
                 charged = 0
             logger.error("Embedding request refused (%s)", type(error).__name__)
             return []

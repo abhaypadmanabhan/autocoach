@@ -379,7 +379,7 @@ def _chat(system_prompt: str, user_prompt: str, *, fallback: bool = False,
         _report_spend_cap(cfg["label"], error)
         raise
     except APIStatusError as error:
-        if 400 <= error.status_code < 500:
+        if 400 <= error.status_code < 500 and error.status_code != 408:  # a timeout may have been billed
             charged = 0
         mark_current_observation_error(error)
         return ""
