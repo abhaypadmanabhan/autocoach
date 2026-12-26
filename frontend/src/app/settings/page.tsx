@@ -9,7 +9,7 @@ import type { User } from "@supabase/supabase-js";
 import { createBrowserClient } from "@/lib/supabase/client";
 import { recoveryRedirectUrl } from "@/lib/passwordRecovery";
 import { analytics } from "@/lib/analytics";
-import { useAvatar } from "@/hooks/useAvatar";
+import { AVATAR_TYPES, useAvatar } from "@/hooks/useAvatar";
 import { useToast } from "@/hooks/useToast";
 import { cn } from "@/lib/utils";
 
@@ -170,7 +170,7 @@ export default function SettingsPage() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept={AVATAR_TYPES.join(",")}
                     className="hidden"
                     onChange={onPickFile}
                   />
