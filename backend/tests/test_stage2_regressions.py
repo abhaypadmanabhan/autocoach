@@ -171,6 +171,19 @@ def test_starts_made_together_hold_five_quiz_reservations_at_most(clean):
     assert query(clean, "SELECT reserved FROM public.model_months") == [(15,)]
 
 
+def test_starts_with_calls_in_flight_hold_five_quiz_reservations_at_most(clean):
+    uid = user(clean)
+    query(clean, "UPDATE public.plan_limits SET value=100 WHERE plan='service' AND key='model_budget_usd_month'")
+    for n in range(5):
+        held = reserve(clean, uid, f"busy-{n}", "3")
+        assert held["allowed"]
+        assert query(clean, "SELECT public.stage2_spend_draw(%s,1)", (held["id"],))[0][0]["allowed"]
+    assert reserve(clean, uid, "busy-5", "3") == {"allowed": False}
+    assert query(clean, "SELECT count(*), sum(reserved) FROM public.spend_reservations WHERE user_id=%s AND status='open'", (uid,)) == [(5, 15)]
+    assert query(clean, "SELECT reserved, stopped_at FROM public.model_months") == [(15, None)]
+    assert reserve(clean, user(clean), "other-student", "3")["allowed"]
+
+
 def test_reserve_row_lock_keeps_contention_a_refusal_not_an_error(clean):
     query(clean, "UPDATE public.plan_limits SET value=0.01 WHERE plan='service' AND key='model_budget_usd_month'")
     uid = user(clean)
