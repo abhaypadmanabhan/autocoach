@@ -106,7 +106,7 @@ def models(monkeypatch):
         monkeypatch.setattr(quiz_generator, "call_kimi", stub)
         monkeypatch.setattr(quiz_generator, "call_openai", lambda *_a, **_k: "")
         monkeypatch.setattr(
-            quiz_generator, "retrieve_for_concept", lambda _doc, _concept: [dict(PASSAGE)]
+            quiz_generator, "retrieve_for_concept", lambda _doc, _concept, **_kw: [dict(PASSAGE)]
         )
         fake_db = MagicMock()
         fake_db.table.return_value.select.return_value.eq.return_value.execute.return_value = (

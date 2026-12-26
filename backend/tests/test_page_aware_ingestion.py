@@ -1,6 +1,7 @@
 """Page- and slide-aware ingestion: extraction units, chunk metadata, storage."""
 
 import json
+from contextlib import contextmanager, nullcontext
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -141,7 +142,7 @@ def test_store_vectors_writes_location_keys_and_search_reads_them_back():
         {"content": "legacy text", "chunk_index": 1, "metadata": {}},
     ]
     with patch.object(qdrant_module.qdrant_client, "upsert") as upsert:
-        qdrant_module.store_vectors("doc-id", chunks, [[0.1], [0.2]])
+        qdrant_module.store_vectors("doc-id", chunks, [[0.1], [0.2]], user_id="u")
     payloads = [point.payload for point in upsert.call_args.kwargs["points"]]
 
     assert payloads[0]["slide"] == 4 and payloads[0]["metadata"] == {"slide": 4}
@@ -157,7 +158,7 @@ def test_store_vectors_writes_location_keys_and_search_reads_them_back():
         "query_points",
         return_value=SimpleNamespace(points=points),
     ):
-        results = qdrant_module.search_vectors([0.1], "doc-id", top_k=3)
+        results = qdrant_module.search_vectors([0.1], "doc-id", top_k=3, user_id="u")
 
     assert [r["metadata"] for r in results] == [{"slide": 4}, {}, {}]
 
@@ -212,19 +213,20 @@ class _Table:
         return SimpleNamespace(data=[])
 
 
-def test_process_document_stores_page_metadata_in_postgres_and_qdrant(monkeypatch):
+def test_process_document_stores_page_metadata_in_postgres_and_qdrant(monkeypatch, tmp_path):
     pdf = _pdf_with_pages(["Alpha page one text", "", "Gamma page three text"])
     db = _Recorder({
         "bytes": pdf,
-        "row": {"id": "doc-1", "file_path": "u/doc.pdf", "file_type": "pdf", "user_id": "u"},
+        "row": {"id": "doc-1", "file_path": "u/doc.pdf", "file_type": "pdf", "user_id": "u", "file_size": len(pdf)},
     })
     stored = {}
     monkeypatch.setattr(ingestion, "supabase_admin", db)
+    _local_ingestion(monkeypatch, tmp_path, db)
     monkeypatch.setattr(ingestion, "get_embeddings", lambda texts: [[0.0]] * len(texts))
     monkeypatch.setattr(
         ingestion,
         "store_vectors",
-        lambda doc_id, chunks, emb: stored.setdefault("chunks", chunks) and ["p1", "p2"],
+        lambda doc_id, chunks, emb, **_kw: stored.setdefault("chunks", chunks) and ["p1", "p2"],
     )
     monkeypatch.setattr("app.services.concepts.extract_concepts", lambda *_a: None)
     monkeypatch.setattr("app.services.session_manager.create_session", lambda **_k: None)
@@ -233,19 +235,20 @@ def test_process_document_stores_page_metadata_in_postgres_and_qdrant(monkeypatc
 
     assert [r["metadata"] for r in db.inserted_chunks] == [{"page": 1}, {"page": 3}]
     assert [c["metadata"] for c in stored["chunks"]] == [{"page": 1}, {"page": 3}]
-    assert ("documents", {"status": "ready", "chunk_count": 2, "page_count": 3}) in db.updates
+    assert ("documents", {"status": "ready", "chunk_count": 2, "page_count": 3, "error_message": None}) in db.updates
 
 
-def test_chunk_cap_is_logged_as_structured_truncation(monkeypatch, caplog):
+def test_chunk_cap_is_logged_as_structured_truncation(monkeypatch, caplog, tmp_path):
     pdf = _pdf_with_pages(["Alpha page one text", "Beta page two text", "Gamma page three text"])
     db = _Recorder({
         "bytes": pdf,
-        "row": {"id": "doc-2", "file_path": "u/doc.pdf", "file_type": "pdf", "user_id": "u"},
+        "row": {"id": "doc-2", "file_path": "u/doc.pdf", "file_type": "pdf", "user_id": "u", "file_size": len(pdf)},
     })
     monkeypatch.setattr(ingestion, "MAX_CHUNKS", 2)
     monkeypatch.setattr(ingestion, "supabase_admin", db)
+    _local_ingestion(monkeypatch, tmp_path, db)
     monkeypatch.setattr(ingestion, "get_embeddings", lambda texts: [[0.0]] * len(texts))
-    monkeypatch.setattr(ingestion, "store_vectors", lambda _d, chunks, _e: ["p"] * len(chunks))
+    monkeypatch.setattr(ingestion, "store_vectors", lambda _d, chunks, _e, **_kw: ["p"] * len(chunks))
     monkeypatch.setattr("app.services.concepts.extract_concepts", lambda *_a: None)
     monkeypatch.setattr("app.services.session_manager.create_session", lambda **_k: None)
 
@@ -258,3 +261,18 @@ def test_chunk_cap_is_logged_as_structured_truncation(monkeypatch, caplog):
     assert payload["chunks_total"] == 3 and payload["chunks_kept"] == 2
     assert payload["last_kept_unit"] == {"page": 2}
     assert [r["metadata"] for r in db.inserted_chunks] == [{"page": 1}, {"page": 2}]
+
+
+def _local_ingestion(monkeypatch, tmp_path, db):
+    from app.services import safe_files
+    from app.core import spend, uploads
+    @contextmanager
+    def stored(_path, _expected):
+        path = tmp_path / "source.pdf"
+        path.write_bytes(db.document["bytes"])
+        yield path, len(db.document["bytes"])
+    monkeypatch.setattr(safe_files, "stored_file", stored)
+    monkeypatch.setattr(safe_files, "validate_content", lambda *_a: None)
+    monkeypatch.setattr(safe_files, "extract_isolated", lambda _type, path: extract_pdf_pages(path))
+    monkeypatch.setattr(spend, "reservation", lambda *_a: nullcontext())
+    monkeypatch.setattr(uploads, "chunks_room", lambda *_a: None)

@@ -9,8 +9,10 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError, field_validator
 
 from app.core.supabase import supabase_admin
+from app.services.work_stops import propagate_stop
 from app.observability.langfuse import observe
-from app.services.llm import call_kimi
+from app.services.llm import call_kimi, SpendCapReached
+from app.services.prompt_material import strip_tags, material, MATERIAL_RULE
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +63,7 @@ class ExtractionResponse(BaseModel):
 
 def _sanitize_document_content(content: str) -> str:
     """Strip prompt envelope tags from untrusted document text."""
-    return content.replace(DOCUMENT_CONTENT_OPEN_TAG, "").replace(
-        DOCUMENT_CONTENT_CLOSE_TAG, ""
-    )
+    return strip_tags(content)
 
 
 def _chunk_entry(chunk: dict, position: int) -> str:
@@ -181,6 +181,7 @@ def _chunk_ids_by_index(document_id: str, indices: set[int]) -> dict[int, str]:
             .execute()
         )
     except Exception as e:
+        propagate_stop(e)
         logger.error(f"[concepts] evidence lookup failed for document {document_id}: {e}")
         return {}
     return {row["chunk_index"]: row["id"] for row in (res.data or [])}
@@ -255,7 +256,7 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
         )
 
         logger.info("Calling Kimi for concept extraction...")
-        response_text = call_kimi(system_prompt, user_prompt, max_tokens=CONCEPT_MAX_TOKENS)
+        response_text = call_kimi(system_prompt + "\n" + MATERIAL_RULE, user_prompt, max_tokens=CONCEPT_MAX_TOKENS)
 
         if not response_text:
             logger.error("Empty response from LLM for concept extraction.")
@@ -310,6 +311,7 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
                     created_id = res.data[0]["id"]
                     name_to_id[concept["concept_name"]] = created_id
             except Exception as e:
+                propagate_stop(e)
                 logger.error(f"Failed to insert concept '{concept['concept_name']}': {e}")
 
         logger.info("Linking prerequisite concepts...")
@@ -333,14 +335,18 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
                         "parent_concept_id": parent_id
                     }).eq("id", current_id).execute()
                 except Exception as e:
+                    propagate_stop(e)
                     logger.error(f"Failed to link parent for concept '{concept['concept_name']}': {e}")
 
         logger.info(f"Concept extraction completed for document {document_id}")
 
         generate_ai_title(document_id, concepts, chunks)
 
+    except SpendCapReached:
+        raise
     except Exception as e:
-        logger.exception(f"Unexpected error in concept extraction: {e}")
+        propagate_stop(e)
+        logger.error("Concept extraction failed (%s)", type(e).__name__)
 
 
 def generate_ai_title(document_id: str, concepts: List[dict], chunks: List[dict]) -> None:
@@ -374,12 +380,15 @@ def generate_ai_title(document_id: str, concepts: List[dict], chunks: List[dict]
 
             try:
                 ai_response = call_kimi(
-                    system_prompt="You are a helpful assistant that generates short document titles.",
-                    user_prompt=f"{prompt}\n\nText:\n{sample_text}",
+                    system_prompt="You are a helpful assistant that generates short document titles. " + MATERIAL_RULE,
+                    user_prompt=f"{prompt}\n\n" + material("title_input", sample_text),
                 )
                 new_title = ai_response.strip().replace('"', '').replace("Title:", "").strip()
+            except SpendCapReached:
+                raise
             except Exception as e:
-                logger.error(f"LLM title generation failed: {e}")
+                propagate_stop(e)
+                logger.error("LLM title generation failed (%s)", type(e).__name__)
 
         if new_title:
             if len(new_title) > 60:
@@ -390,8 +399,11 @@ def generate_ai_title(document_id: str, concepts: List[dict], chunks: List[dict]
         else:
             logger.warning("Failed to generate AI title.")
 
+    except SpendCapReached:
+        raise
     except Exception as e:
-        logger.error(f"Error generating AI title: {e}")
+        propagate_stop(e)
+        logger.error("AI title failed (%s)", type(e).__name__)
 
 
 def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
@@ -425,6 +437,7 @@ def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
             .execute()
         )
     except Exception as e:
+        propagate_stop(e)
         logger.error(
             f"[concepts] Supabase query failed for concepts table: {type(e).__name__}: {e}"
         )
@@ -492,6 +505,8 @@ def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
             mastery_map = {m["concept_id"]: m for m in mastery_data}
 
     except Exception as e:
+
+        propagate_stop(e)
         # Log but don't fail - we can return concepts without mastery
         logger.warning(
             f"[concepts] Mastery query failed (proceeding without mastery): {type(e).__name__}: {e}"
@@ -586,6 +601,7 @@ def get_due_concepts(user_id: str, limit: int = 20) -> list[dict]:
                 selected_practice_col = practice_col
                 break
             except Exception as col_err:
+                propagate_stop(col_err)
                 logger.warning(
                     "[concepts] Due concept query failed using %s for user %s: %s",
                     practice_col,
@@ -669,5 +685,7 @@ def get_due_concepts(user_id: str, limit: int = 20) -> list[dict]:
         return result[:limit]
 
     except Exception as e:
+
+        propagate_stop(e)
         logger.error(f"[concepts] Failed to fetch due concepts: {e}")
         return []

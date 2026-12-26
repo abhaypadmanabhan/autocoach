@@ -28,10 +28,18 @@ class DocumentListResponse(BaseModel):
 class RegisterDocumentRequest(BaseModel):
     """Request model for registering a document uploaded directly to storage."""
 
-    filename: str
-    file_path: str
+    upload_id: UUID
+    filename: str = Field(min_length=1, max_length=512)
+    file_path: str = Field(min_length=1, max_length=1024)
     file_type: str
-    file_size: int
+    file_size: int = Field(gt=0)
+
+
+class UploadURLRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=512)
+    file_type: str
+    file_size: int = Field(gt=0)
+    consent: bool = False
 
 
 class SearchRequest(BaseModel):

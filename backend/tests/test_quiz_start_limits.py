@@ -361,7 +361,7 @@ def test_a_cap_reached_before_the_solver_call_does_not_deliver_an_unverified_que
     world.model.chat.completions.create.side_effect = answer_then_cap
     with pytest.raises(llm.SpendCapReached):
         quiz_generator.generate_single_question(
-            world.document_id, {"id": world.concept_id, "concept_name": "Photosynthesis"}, verify=True,
+            world.document_id, {"id": world.concept_id, "concept_name": "Photosynthesis"}, verify=True, user_id=world.user_id,
         )
     assert world.model_calls == 1
 
@@ -375,7 +375,7 @@ def test_a_cap_reached_during_the_duplicate_retry_ends_the_request(world):
          pytest.raises(llm.SpendCapReached):
         quiz_generator.generate_single_question(
             world.document_id, {"id": world.concept_id, "concept_name": "Photosynthesis"},
-            session_id="session", verify=False,
+            session_id="session", verify=False, user_id=world.user_id,
         )
     assert world.model_calls == 1
 

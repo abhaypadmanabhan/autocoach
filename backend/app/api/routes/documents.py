@@ -4,9 +4,6 @@ import re
 
 from fastapi import (
     APIRouter,
-    Request,
-    UploadFile,
-    File,
     HTTPException,
     Depends,
     Header,
@@ -17,13 +14,13 @@ from starlette.concurrency import run_in_threadpool
 
 import logging
 
-from app.config import get_settings
 from app.core.supabase import supabase_admin
 from app.core.qdrant import delete_document_vectors
 from app.models.documents import (
     DocumentResponse,
     DocumentListResponse,
     RegisterDocumentRequest,
+    UploadURLRequest,
     SearchRequest,
     SearchResponse,
     ChunkResult,
@@ -32,14 +29,13 @@ from app.models.documents import (
     DocumentProgressResponse,
     DocumentProgressSummaryResponse,
 )
-from app.services.abuse_controls import enforce_max_documents
-from app.services.ingestion import process_document
+from app.core import uploads, limits, shared_rate_limit, spend
+from app.services.safe_files import stored_file, validate_content, FileRejected
+from app.services.ingestion import process_document, INGESTION_COST_USD, PUBLIC_FAILURES
 from app.services.retrieval import retrieve_relevant_chunks
 from app.services.concepts import get_document_concepts
 
 router = APIRouter()
-
-settings = get_settings()
 
 # Constants for file validation
 ALLOWED_EXTENSIONS = {".pdf", ".pptx"}
@@ -47,8 +43,6 @@ ALLOWED_CONTENT_TYPES = {
     ".pdf": "application/pdf",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
-MAX_FILE_SIZE_MB = settings.max_document_mb
-MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024
 
 
 def get_file_extension(filename: str) -> str:
@@ -75,275 +69,100 @@ async def get_user_id_from_token(authorization: str = Header(...)) -> UUID:
             detail="Invalid authorization header. Expected 'Bearer <token>'",
         )
 
-    token = authorization.replace("Bearer ", "")
-
+    token = authorization[len("Bearer "):]
     try:
-        # `supabase_admin.auth.get_user` is a blocking sync HTTP call. This
-        # dependency is an `async def` resolved on the event loop, so running
-        # the call inline would freeze the loop for every authenticated
-        # request. Offload it to the threadpool so the loop stays free.
         user_response = await run_in_threadpool(supabase_admin.auth.get_user, token)
-        if not user_response or not user_response.user:
-            raise HTTPException(status_code=401, detail="Invalid or expired token")
-        return UUID(user_response.user.id)
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=401, detail="Token validation failed"
-        )
-
-
-@router.post("/upload", response_model=DocumentResponse)
-async def upload_document(
-    request: Request,
-    background_tasks: BackgroundTasks,
-    file: UploadFile = File(...),
-    user_id: UUID = Depends(get_user_id_from_token),
-):
-    """
-    Upload a document to the server.
-
-    Args:
-        file: The file to upload (PDF or PPTX).
-        user_id: The authenticated user's ID (from token).
-
-    Returns:
-        DocumentResponse with the uploaded document's details.
-
-    Raises:
-        HTTPException: 400 if file type or size is invalid.
-        HTTPException: 500 if upload fails.
-    """
-    # Validate file extension
-    file_ext = get_file_extension(file.filename or "")
-    if file_ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid file type. Only {', '.join(ALLOWED_EXTENSIONS)} files are allowed.",
-        )
-
-    expected_content_type = ALLOWED_CONTENT_TYPES[file_ext]
-    if file.content_type != expected_content_type:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid content type. Expected {expected_content_type}.",
-        )
-
-    # Enforce document quota before reading file
-    enforce_max_documents(user_id, settings.max_documents_per_user)
-
-    # Reject oversized uploads early using Content-Length header (before reading body)
-    content_length = request.headers.get("content-length")
-    if content_length and int(content_length) > MAX_FILE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=413, detail=f"File size exceeds {MAX_FILE_SIZE_MB}MB limit."
-        )
-
-    # Read file bytes
-    file_bytes = await file.read()
-    file_size = len(file_bytes)
-
-    # Validate actual file size (second defence, catches missing Content-Length)
-    if file_size > MAX_FILE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=413, detail=f"File size exceeds {MAX_FILE_SIZE_MB}MB limit."
-        )
-
-    # Determine file type
-    file_type = "pdf" if file_ext == ".pdf" else "pptx"
-
-    # Generate unique file path
-    document_id = uuid4()
-    file_path = f"{user_id}/{document_id}/{file.filename}"
-
+    except Exception as error:
+        status = getattr(error, "status", None) or getattr(error, "status_code", None)
+        code = getattr(error, "code", None)
+        invalid = {"bad_jwt", "invalid_jwt", "user_not_found", "session_not_found", "user_banned", "invalid_credentials"}
+        if isinstance(status, int) and (status >= 500 or status == 429):
+            raise HTTPException(503, detail="Sign-in could not be checked. Please try again.") from None
+        if code in invalid or (not code and status in (401, 403)):
+            raise HTTPException(401, detail="Invalid or expired token") from None
+        raise HTTPException(503, detail="Sign-in could not be checked. Please try again.") from None
+    if not user_response or not user_response.user:
+        raise HTTPException(401, detail="Invalid or expired token")
+    uid = UUID(user_response.user.id)
     try:
-        # Upload to Supabase Storage
-        storage_response = supabase_admin.storage.from_("documents").upload(
-            path=file_path,
-            file=file_bytes,
-            file_options={
-                "content-type": file.content_type or "application/octet-stream"
-            },
-        )
+        deleting = await run_in_threadpool(lambda: supabase_admin.table("account_deletions")
+            .select("user_id").eq("user_id", str(uid)).limit(1).execute().data)
+    except Exception:
+        raise HTTPException(503, detail="Sign-in could not be checked. Please try again.") from None
+    if deleting:
+        raise HTTPException(401, detail="Invalid or expired token")
+    return uid
 
-        if hasattr(storage_response, "error") and storage_response.error:
-            logger.error("Supabase storage upload failed: %s", storage_response.error)
-            raise HTTPException(status_code=500, detail="Upload failed")
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Supabase storage upload raised: %s", e)
-        raise HTTPException(status_code=500, detail="Upload failed")
 
+def require_write_limit(user_id: UUID = Depends(get_user_id_from_token)) -> UUID:
+    shared_rate_limit.check(f"write:{user_id}", limits.limit_value("rate_writes_per_minute"), 60)
+    return user_id
+
+
+@router.post("/upload-url")
+def upload_url(request: UploadURLRequest, user_id: UUID = Depends(require_write_limit)):
+    grant = uploads.authorize(user_id, request.filename, request.file_type, request.file_size,
+        request.consent, ingestion_cost_usd=INGESTION_COST_USD)
     try:
-        # Insert record into documents table
-        document_data = {
-            "id": str(document_id),
-            "user_id": str(user_id),
-            "filename": file.filename,
-            "file_path": file_path,
-            "file_type": file_type,
-            "file_size": file_size,
-            "status": "pending",
-        }
-
-        db_response = supabase_admin.table("documents").insert(document_data).execute()
-
-        if not db_response.data:
-            raise HTTPException(
-                status_code=500, detail="Failed to create document record in database"
-            )
-
-        created_document = db_response.data[0]
-
-        # Trigger async document processing
-        background_tasks.add_task(process_document, str(document_id))
-
-        return DocumentResponse(
-            id=UUID(created_document["id"]),
-            filename=created_document["filename"],
-            file_type=created_document["file_type"],
-            file_size=created_document["file_size"],
-            status=created_document["status"],
-            created_at=created_document["created_at"],
-            ai_title=created_document.get("ai_title"),
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail="Failed to create document record"
-        )
+        signed = supabase_admin.storage.from_("documents").create_signed_upload_url(grant.file_path)
+        url = signed.get("signed_url") or signed.get("signedUrl")
+        if not url or not signed.get("token"):
+            raise ValueError("No signed upload link")
+    except Exception:
+        uploads.cancel(user_id, grant.upload_id)
+        raise HTTPException(503, detail="Could not start the upload. Please try again.") from None
+    return {"upload_id": grant.upload_id, "bucket": "documents", "file_path": grant.file_path,
+        "signed_url": url, "token": signed["token"], "method": "PUT",
+        "headers": {"content-type": ALLOWED_CONTENT_TYPES[f".{request.file_type}"], "x-upsert": "false"},
+        "expires_in": 7200}
 
 
 @router.post("/register", response_model=DocumentResponse)
-async def register_document(
-    request: RegisterDocumentRequest,
-    background_tasks: BackgroundTasks,
-    user_id: UUID = Depends(get_user_id_from_token),
-):
-    """
-    Register a document that was uploaded directly to Supabase Storage.
-
-    This endpoint is used when the frontend uploads files directly to storage
-    (bypassing the backend), then registers the document for processing.
-
-    Args:
-        request: The registration request with file details.
-        background_tasks: FastAPI background tasks for async processing.
-        user_id: The authenticated user's ID (from token).
-
-    Returns:
-        DocumentResponse with the registered document's details.
-
-    Raises:
-        HTTPException: 400 if file path is invalid or file doesn't exist.
-        HTTPException: 403 if file path doesn't belong to user.
-        HTTPException: 500 if registration fails.
-    """
-    # Validate file extension
-    file_ext = get_file_extension(request.filename)
-    if file_ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid file type. Only {', '.join(ALLOWED_EXTENSIONS)} files are allowed.",
-        )
-
-    if ".." in request.file_path.split("/"):
-        raise HTTPException(status_code=400, detail="Invalid file path.")
-
-    # Validate file path ownership - must start with user's ID
-    if not request.file_path.startswith(f"{user_id}/"):
-        raise HTTPException(
-            status_code=403,
-            detail="File path does not belong to authenticated user.",
-        )
-
-    # Validate file type matches extension
-    expected_type = "pdf" if file_ext == ".pdf" else "pptx"
-    if request.file_type != expected_type:
-        raise HTTPException(
-            status_code=400,
-            detail=f"File type mismatch. Expected '{expected_type}' for {file_ext} file.",
-        )
-
-    # Validate file size
-    if request.file_size > MAX_FILE_SIZE_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File size exceeds {MAX_FILE_SIZE_MB}MB limit.",
-        )
-
-    # Enforce document quota
-    enforce_max_documents(user_id, settings.max_documents_per_user)
-
-    # Verify file exists in storage
+def register_document(request: RegisterDocumentRequest, background_tasks: BackgroundTasks,
+                      user_id: UUID = Depends(require_write_limit)):
+    # Consume the exact owner/path grant before touching storage. A replay never
+    # removes a previously registered file.
+    grant = uploads.complete(user_id, request.upload_id, request.file_path)
+    ext = get_file_extension(request.file_path)
+    if (ext not in ALLOWED_EXTENSIONS or request.file_type != ext[1:]
+            or request.file_size != grant.declared_bytes):
+        _reject_uploaded_object(grant.file_path)
+        raise uploads._not_authorised()
     try:
-        # Try to get file metadata by listing the path
-        storage_list = supabase_admin.storage.from_("documents").list(
-            path="/".join(request.file_path.split("/")[:-1])  # Get parent folder
-        )
-        filename = request.file_path.split("/")[-1]
-        file_exists = any(f.get("name") == filename for f in storage_list)
-
-        if not file_exists:
-            raise HTTPException(
-                status_code=400,
-                detail="File not found in storage. Please upload the file first.",
-            )
-    except HTTPException:
-        raise
-    except Exception as e:
-        # If we can't verify, proceed anyway - ingestion will fail if file doesn't exist
-        pass
-
-    # Generate document ID
-    document_id = uuid4()
-
+        with stored_file(grant.file_path, grant.declared_bytes) as (path, actual_size):
+            validate_content(path, request.file_type)
+    except FileRejected as error:
+        _reject_uploaded_object(grant.file_path)
+        raise HTTPException(400, detail=str(error)) from None
+    except Exception:
+        raise HTTPException(503, detail="The uploaded file could not be checked. Please try again.") from None
+    document_id = str(uuid4())
+    data = {"id": document_id, "user_id": str(user_id), "filename": request.filename,
+        "file_path": grant.file_path, "file_type": request.file_type, "file_size": actual_size, "status": "pending"}
     try:
-        # Insert record into documents table
-        document_data = {
-            "id": str(document_id),
-            "user_id": str(user_id),
-            "filename": request.filename,
-            "file_path": request.file_path,
-            "file_type": request.file_type,
-            "file_size": request.file_size,
-            "status": "pending",
-        }
+        rows = supabase_admin.table("documents").insert(data).execute().data
+        if not rows:
+            raise ValueError("No inserted document")
+        uploads.complete(user_id, grant.upload_id, grant.file_path, document_id=document_id)
+    except Exception:
+        # Keep the document/grant so expiry cannot delete a live document. A
+        # failed response never starts an untracked ingestion.
+        raise HTTPException(503, detail="Could not register the upload. Please try again.") from None
+    background_tasks.add_task(process_document, document_id)
+    return DocumentResponse(**rows[0], session_id=None)
 
-        db_response = supabase_admin.table("documents").insert(document_data).execute()
 
-        if not db_response.data:
-            raise HTTPException(
-                status_code=500, detail="Failed to create document record in database"
-            )
-
-        created_document = db_response.data[0]
-
-        # Trigger async document processing
-        background_tasks.add_task(process_document, str(document_id))
-
-        return DocumentResponse(
-            id=UUID(created_document["id"]),
-            filename=created_document["filename"],
-            file_type=created_document["file_type"],
-            file_size=created_document["file_size"],
-            status=created_document["status"],
-            created_at=created_document["created_at"],
-            ai_title=created_document.get("ai_title"),
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail="Failed to register document"
-        )
+def _reject_uploaded_object(path: str) -> None:
+    try:
+        supabase_admin.storage.from_("documents").remove([path])
+    except Exception:
+        # The used grant retains the path; expiry + orphan sweep retry removal.
+        logger.error("Rejected upload cleanup pending")
+        raise HTTPException(503, detail="The uploaded file could not be removed. Please try again.") from None
 
 
 @router.get("/", response_model=DocumentListResponse)
-async def list_documents(user_id: UUID = Depends(get_user_id_from_token)):
+def list_documents(user_id: UUID = Depends(get_user_id_from_token)):
     """
     List all documents for the authenticated user.
 
@@ -375,6 +194,7 @@ async def list_documents(user_id: UUID = Depends(get_user_id_from_token)):
             sessions_response = (
                 supabase_admin.table("quiz_sessions")
                 .select("id, document_id, created_at")
+                .eq("user_id", str(user_id))
                 .in_("document_id", doc_ids)
                 .order("created_at", desc=True)
                 .execute()
@@ -408,7 +228,7 @@ async def list_documents(user_id: UUID = Depends(get_user_id_from_token)):
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)
-async def get_document(
+def get_document(
     document_id: UUID, user_id: UUID = Depends(get_user_id_from_token)
 ):
     """
@@ -444,8 +264,8 @@ async def get_document(
         error_message = None
         if doc["status"] == "failed":
             stored_reason = doc.get("error_message") or ""
-            if stored_reason == "No text could be extracted from the document":
-                error_message = "No text could be extracted from the document"
+            if stored_reason in PUBLIC_FAILURES:
+                error_message = stored_reason
             elif re.fullmatch(r"File exceeds [0-9]+MB limit", stored_reason):
                 error_message = "File exceeds the size limit"
             elif re.fullmatch(r"Unsupported file type: [a-z0-9]{1,10}", stored_reason):
@@ -457,6 +277,7 @@ async def get_document(
             supabase_admin.table("quiz_sessions")
             .select("id")
             .eq("document_id", str(document_id))
+            .eq("user_id", str(user_id))
             .order("created_at", desc=True)
             .limit(1)
             .execute()
@@ -498,7 +319,7 @@ async def get_document(
 
 
 @router.get("/{document_id}/concepts", response_model=DocumentConceptsResponse)
-async def get_document_concepts_endpoint(
+def get_document_concepts_endpoint(
     document_id: UUID, user_id: UUID = Depends(get_user_id_from_token)
 ):
     """
@@ -563,10 +384,10 @@ async def get_document_concepts_endpoint(
 
 
 @router.post("/{document_id}/search", response_model=SearchResponse)
-async def search_document(
+def search_document(
     document_id: UUID,
     search_request: SearchRequest,
-    user_id: UUID = Depends(get_user_id_from_token),
+    user_id: UUID = Depends(require_write_limit),
 ):
     """
     Search for relevant chunks within a document.
@@ -606,12 +427,10 @@ async def search_document(
                 detail=f"Document is not ready for search. Current status: {doc['status']}",
             )
 
-        # Retrieve relevant chunks
-        results = retrieve_relevant_chunks(
-            query=search_request.query,
-            document_id=str(document_id),
-            top_k=search_request.top_k,
-        )
+        limits.consume(user_id, "search")
+        with spend.reservation(user_id, "search", str(uuid4()), "0.001"):
+            results = retrieve_relevant_chunks(query=search_request.query,
+                document_id=str(document_id), user_id=str(user_id), top_k=search_request.top_k)
 
         # Convert to ChunkResult models
         chunk_results = [
@@ -628,6 +447,8 @@ async def search_document(
             document_id=str(document_id),
             results=chunk_results,
         )
+    except spend.SpendCapReached:
+        raise
     except HTTPException:
         raise
     except Exception as e:
@@ -701,103 +522,24 @@ def _calculate_progress(concepts: list[dict]) -> tuple[int, int, int, int, int, 
 
 
 @router.delete("/{document_id}", status_code=204)
-async def delete_document(
-    document_id: UUID,
-    user_id: UUID = Depends(get_user_id_from_token),
-):
-    """
-    Delete a document and all associated data.
-
-    This removes:
-    - Questions associated with the document's quiz sessions
-    - Quiz sessions for the document
-    - Chunks in the database
-    - Vector embeddings in Qdrant
-    - The file in Supabase Storage
-    - The document record itself
-
-    Args:
-        document_id: The ID of the document to delete.
-        user_id: The authenticated user's ID (from token).
-
-    Returns:
-        204 No Content on success.
-
-    Raises:
-        HTTPException: 404 if document not found or doesn't belong to user.
-        HTTPException: 500 if deletion fails.
-    """
+def delete_document(document_id: UUID, user_id: UUID = Depends(require_write_limit)):
+    from app.services.account_data import delete_document_data
+    rows = supabase_admin.table("documents").select("*").eq("id", str(document_id)).eq("user_id", str(user_id)).execute().data
+    if not rows:
+        raise HTTPException(404, detail="Document not found")
+    doc = rows[0]
+    # Retain the owner/path until every external delete succeeds. Daily cleanup
+    # retries this state; 204 is reserved for a completed removal.
+    supabase_admin.table("documents").update({"status": "failed", "error_message": "deletion_pending"}).eq("id", str(document_id)).eq("user_id", str(user_id)).execute()
     try:
-        # Verify document exists and belongs to user
-        response = (
-            supabase_admin.table("documents")
-            .select("*")
-            .eq("id", str(document_id))
-            .eq("user_id", str(user_id))
-            .execute()
-        )
-
-        if not response.data or len(response.data) == 0:
-            raise HTTPException(status_code=404, detail="Document not found")
-
-        doc = response.data[0]
-        file_path = doc.get("file_path")
-
-        # Delete questions via quiz_sessions
-        # First get all session IDs for this document
-        sessions_response = (
-            supabase_admin.table("quiz_sessions")
-            .select("id")
-            .eq("document_id", str(document_id))
-            .execute()
-        )
-
-        if sessions_response.data:
-            session_ids = [s["id"] for s in sessions_response.data]
-            # Delete questions for all sessions
-            for session_id in session_ids:
-                supabase_admin.table("questions").delete().eq(
-                    "session_id", session_id
-                ).execute()
-
-        # Delete quiz_sessions
-        supabase_admin.table("quiz_sessions").delete().eq(
-            "document_id", str(document_id)
-        ).execute()
-
-        # Delete chunks
-        supabase_admin.table("chunks").delete().eq(
-            "document_id", str(document_id)
-        ).execute()
-
-        # Delete document record
-        supabase_admin.table("documents").delete().eq("id", str(document_id)).execute()
-
-        # Delete vectors from Qdrant (best-effort)
-        try:
-            delete_document_vectors(str(document_id))
-        except Exception as e:
-            logger.warning(f"Failed to delete vectors from Qdrant: {e}")
-
-        # Delete file from storage (best-effort)
-        if file_path:
-            try:
-                supabase_admin.storage.from_("documents").remove([file_path])
-            except Exception as e:
-                logger.warning(f"Failed to delete file from storage: {e}")
-
-        return Response(status_code=204)
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(
-            status_code=500, detail="Failed to delete document"
-        )
+        delete_document_data(str(user_id), doc)
+    except Exception:
+        raise HTTPException(503, detail="The document is still being removed. Please try again.") from None
+    return Response(status_code=204)
 
 
 @router.get("/progress/summary", response_model=DocumentProgressSummaryResponse)
-async def get_progress_summary(user_id: UUID = Depends(get_user_id_from_token)):
+def get_progress_summary(user_id: UUID = Depends(get_user_id_from_token)):
     """
     Get progress summary for all documents.
 
@@ -893,7 +635,7 @@ async def get_progress_summary(user_id: UUID = Depends(get_user_id_from_token)):
 
 
 @router.get("/{document_id}/progress", response_model=DocumentProgressResponse)
-async def get_document_progress(
+def get_document_progress(
     document_id: UUID, user_id: UUID = Depends(get_user_id_from_token)
 ):
     """
