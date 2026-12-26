@@ -27,7 +27,8 @@ export function isConsentRequired(error: unknown): error is ApiError {
 }
 
 /** Waits before the second and third try of a register that answered "try again". */
-const REGISTER_RETRY_WAITS_MS = [1000, 2000];
+// A busy server answers each try after up to five seconds; this outlasts about a minute of it.
+const REGISTER_RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 8000];
 
 /** A 503 from register means the stored file could not be checked yet; the upload is still usable. */
 function canRegisterAgain(error: unknown): boolean {
