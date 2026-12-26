@@ -50,6 +50,7 @@ class FakePostgrest:
     def __init__(self, **tables: list[dict]):
         self.tables: dict[str, list[dict]] = defaultdict(list, tables)
         self.requests: list[httpx.Request] = []
+        self.rpc_handlers: dict = {}
         #: Called with each request before it is served; raise or change
         #: `tables` here to model an outage or another worker.
         self.before = lambda request: None
@@ -64,12 +65,18 @@ class FakePostgrest:
     def table(self, name: str):
         return self._client.table(name)
 
+    def rpc(self, name: str, params: dict):
+        return self._client.rpc(name, params)
+
     def sent(self, method: str, table: str) -> list[httpx.Request]:
         return [r for r in self.requests if r.method == method and r.url.path == f"/{table}"]
 
     def _serve(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         self.before(request)
+        if request.url.path.startswith("/rpc/"):
+            name = request.url.path.removeprefix("/rpc/")
+            return httpx.Response(200, json=self.rpc_handlers[name](json.loads(request.content)))
         table = request.url.path.strip("/")
         filters = [(k, v) for k, v in request.url.params.multi_items() if k not in _NOT_FILTERS]
         rows = [r for r in self.tables[table] if all(_matches(r, k, v) for k, v in filters)]
