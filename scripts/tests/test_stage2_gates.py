@@ -512,6 +512,37 @@ class GatesTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--only", result.stdout)
 
+class JobBoundaryTests(unittest.TestCase):
+    def test_daily_marker_is_looked_up_on_the_day_the_job_runs(self):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import stage2_gates
+        gate = stage2_gates.Gates(SimpleNamespace(job_ran=False))
+        gate.wait, gate.job_wait, gate.pause = .02, .02, .001
+        gate.backend = "http://unused.invalid"
+        first = {"id": "first"}
+        def rows(table, **filters):
+            if table == "upload_grants":
+                return [{"status": "expired"}]
+            if filters["key"] == "daily:2030-01-02:uploads":
+                return [{"started_at": "2030-01-02T00:00:01+00:00"}]
+            return []
+        with patch.object(gate, "account", side_effect=[first, {"id": "abandoned"}, {"id": "rejected"}]), \
+             patch.object(gate, "upload", return_value="document"), \
+             patch.object(gate, "files", side_effect=lambda bucket, prefix: ["existing"] if prefix == "first" else []), \
+             patch.object(gate, "set_limit"), patch.object(gate, "restore"), \
+             patch.object(gate, "http", return_value=(403, {"detail": {"error": "storage_full"}}, {})), \
+             patch.object(gate, "start", return_value=(200, {}, {})), patch.object(gate, "finish"), \
+             patch.object(gate, "grant", return_value={"upload_id": "grant", "file_path": "orphan"}), \
+             patch.object(gate, "put"), patch.object(gate, "rest"), patch.object(gate, "rows", side_effect=rows), \
+             patch.object(gate, "register", return_value=(400, {"detail": "This file is not a valid PDF."}, {})), \
+             patch.object(gate, "window", side_effect=lambda label: nullcontext()), \
+             patch("stage2_gates.utc", side_effect=["2030-01-01T23:59:59+00:00", "2030-01-02T00:00:02+00:00", "2030-01-02T00:00:03+00:00"]):
+            gate.gate4()
+
+
 class EvalOwnerTests(unittest.TestCase):
     def check_adapter(self, name, missing=False):
         from contextlib import contextmanager

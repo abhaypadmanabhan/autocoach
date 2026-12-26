@@ -548,11 +548,11 @@ class Gates:
         def clean(_):
             for user, grant in abandoned:
                 grants = self.rows("upload_grants", id=grant["upload_id"])
-                if any(row.get("status") == "pending" for row in grants) or grant["file_path"] in self.files("documents", user["id"]):
+                if any(row.get("status") != "expired" for row in grants) or grant["file_path"] in self.files("documents", user["id"]):
                     return False
             if self.args.job_ran:
                 return True
-            windows = self.rows("shared_rate_windows", key="daily:" + marker[:10] + ":uploads")
+            windows = self.rows("shared_rate_windows", key="daily:" + utc()[:10] + ":uploads")
             return any(row.get("started_at", "") >= marker for row in windows)
         self.poll(lambda: None, clean, self.job_wait)
         print(f"JOB WINDOW END {utc()}", flush=True)
@@ -577,9 +577,10 @@ class Gates:
             self.upload(self.account(), data, name, hostile=True)
             self.api("GET", "/health", None)
         user = self.account()
-        status, _, _ = self.http("POST", self.supabase, "/storage/v1/object/avatars/" + user["id"] + "/avatar.png", user=user,
+        status, body, _ = self.http("POST", self.supabase, "/storage/v1/object/avatars/" + user["id"] + "/avatar.png", user=user,
             raw=b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', headers={"Content-Type": "image/svg+xml"}, expected=None)
         require(status in (400, 403, 413, 415, 422), "SVG avatar was accepted")
+        self.readable(body)
         marker = "STAGE2CANARY" + uuid4().hex.upper()
         user = self.account()
         data = pdf_bytes("Cells use membranes to control transport. Ribosomes make proteins. Mitochondria release energy. "
