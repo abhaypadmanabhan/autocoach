@@ -56,6 +56,14 @@ def test_limit_examples_and_rpc(database, key, cap, filename):
     assert json.loads(request.content)["p_admin"] is None
 
 
+def test_consume_counts_against_the_callers_day(database):
+    database.rpc_handlers["stage2_count"] = lambda body: {"allowed": True, "count": 1, "limit": 5}
+    assert limits.consume(UID, "quiz", day="2026-12-24") == 1
+    assert json.loads(database.requests[-1].content)["p_day"] == "2026-12-24"
+    limits.consume(UID, "quiz")
+    assert json.loads(database.requests[-1].content)["p_day"] == limits._day()
+
+
 @pytest.mark.parametrize("response,filename", [
     ({"error": "consent_required"}, "error.consent-required.json"),
     ({"error": "storage_full", "scope": "user", "limit": 262144000}, "error.storage-full.user.json"),

@@ -303,6 +303,7 @@ BEGIN
  IF docs>=cap THEN RETURN jsonb_build_object('allowed',false,'error','documents','limit',cap); END IF;
  -- Count only after consent and document count, refund all later refusals.
  result := public.stage2_count(p_user,'upload',1,(now() AT TIME ZONE 'UTC')::date,p_admin);
+ IF result ? 'error' THEN RETURN result; END IF;
  IF NOT (result->>'allowed')::boolean THEN RETURN result || jsonb_build_object('error','upload'); END IF;
  SELECT value INTO STRICT cap FROM public.plan_limits l WHERE l.plan=v_plan AND key='stored_bytes';
  IF ubytes+p_bytes>cap THEN
