@@ -24,12 +24,13 @@ def main():
             return
         from app.services.text_extraction import extract_pdf_pages, extract_pptx_slides
         if kind == "pdf":
-            units, count = extract_pdf_pages(path, max_pages=caps["pdf_pages"])
+            result = extract_pdf_pages(path, max_pages=caps["pdf_pages"])
         elif kind == "pptx":
-            units, count = extract_pptx_slides(path, max_slides=caps["pptx_slides"], max_unzipped=caps["unzipped_bytes"])
+            result = extract_pptx_slides(path, max_slides=caps["pptx_slides"], max_unzipped=caps["unzipped_bytes"])
         else:
             raise ValueError("This file could not be read.")
-        print(json.dumps({"units": units, "count": count, "memory_limit_warning": warning}))
+        print(json.dumps({"units": result.units, "count": result.count,
+                          "truncated": result.truncated, "memory_limit_warning": warning}))
     except Exception as error:
         # Parser exception messages may contain document text or enormous data.
         from app.services.file_validation import FileRejected

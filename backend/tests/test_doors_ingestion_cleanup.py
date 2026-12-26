@@ -121,6 +121,7 @@ def test_orphan_sweep_preserves_live_documents_pending_grants_and_young_objects(
 
 
 def test_failed_daily_piece_does_not_stop_the_others(monkeypatch):
+    monkeypatch.setattr(daily_cleanup,'repair_stale_documents',lambda: None)
     monkeypatch.setattr(shared_rate_limit,'check',lambda *_a: None)
     failed, healthy = Mock(side_effect=OSError()), Mock()
     monkeypatch.setattr(daily_cleanup,'PIECES',{'bad':failed,'good':healthy})
@@ -131,7 +132,7 @@ def test_failed_daily_piece_does_not_stop_the_others(monkeypatch):
 
 def test_completed_deletions_still_reconcile_late_spend(monkeypatch):
     monkeypatch.setattr(daily_cleanup,'rows',lambda table, **_kw:
-        [{'user_id':'gone','completed_at':'earlier'}] if table == 'account_deletions' else [])
+        [{'user_id':'gone','completed_at':'earlier'}] if table == 'account_deletions' and 'since' in _kw else [])
     forget = Mock(return_value=0)
     resume = Mock()
     monkeypatch.setattr(spend,'forget',forget)

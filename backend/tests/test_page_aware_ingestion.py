@@ -184,9 +184,9 @@ class _Recorder:
 class _Table:
     def __init__(self, db, name):
         self.db, self.name, self._op = db, name, None
+        self._filters = {}
 
     def update(self, data):
-        self.db.updates.append((self.name, data))
         self._op, self._data = "update", data
         return self
 
@@ -199,7 +199,8 @@ class _Table:
             self.db.inserted_chunks.extend(rows)
         return self
 
-    def eq(self, *_a, **_k):
+    def eq(self, key, value):
+        self._filters[key] = value
         return self
 
     def or_(self, *_a, **_k):
@@ -213,6 +214,9 @@ class _Table:
 
     def execute(self):
         if self.name == "documents" and self._op == "update":
+            if any(self.db.document["row"].get(k) != v for k, v in self._filters.items()):
+                return SimpleNamespace(data=[])
+            self.db.updates.append((self.name, self._data))
             self.db.document["row"].update(self._data)
             return SimpleNamespace(data=[dict(self.db.document["row"])])
         if self.name == "documents" and self._op == "select":

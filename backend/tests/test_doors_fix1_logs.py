@@ -5,13 +5,14 @@ from unittest.mock import Mock,MagicMock
 import pytest
 from app.services import concepts,quiz_generator as quiz,answer_evaluator as grader
 from app.observability import langfuse as obs
+from app.config import Settings
 
 MARKER='DOORS_PRIVATE_DOCUMENT_AND_ANSWER'
 
 
 @pytest.mark.parametrize('path',['generation','concept_parse','concept_insert','title','grading'])
 def test_r7_production_logs_never_include_private_material(monkeypatch,caplog,path):
-    monkeypatch.setattr(obs,'get_settings',lambda: SimpleNamespace(environment='production'))
+    monkeypatch.setattr(obs,'get_settings',lambda: Settings.model_construct(environment='production'))
     db=MagicMock()
     db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data=[]
     db.table.return_value.select.return_value.eq.return_value.single.return_value.execute.return_value.data={}

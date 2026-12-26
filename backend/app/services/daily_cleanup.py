@@ -41,36 +41,68 @@ def sweep_orphans():
 
 
 def retry_deletions(*, include_completed: bool = True):
-    for row in rows("account_deletions"):
+    pending = 0
+    records = rows("account_deletions", completed_at=None)
+    if include_completed:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+        records += rows("account_deletions", since=("completed_at", cutoff))
+    for row in {record["user_id"]: record for record in records}.values():
+        unfinished = False
         try:
             if row.get("completed_at"):
-                if not include_completed:
-                    continue
                 cleanup_user_external(row["user_id"])
             else:
-                resume_deletion(row["user_id"])
+                if resume_deletion(row["user_id"])["status"] == "pending":
+                    unfinished = True
             # Completed tombstones also catch a late pre-deletion transaction.
             spend.forget(row["user_id"])
             forget_write_window(row["user_id"])
         except Exception as error:
+            unfinished = True
             logger.error("Account cleanup retry failed (%s)", type(error).__name__)
+        if unfinished:
+            pending += 1
     for doc in rows("documents", error_message="deletion_pending"):
         try:
             delete_document_data(doc["user_id"], doc)
         except Exception as error:
+            pending += 1
             logger.error("Document cleanup pending (%s)", type(error).__name__)
+    return pending
+
+
+def repair_stale_documents():
+    from app.services.ingestion import REGISTRATION_FAILURE_MESSAGE
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    for doc in rows("documents", status="pending", before=("created_at", cutoff)):
+        (supabase_admin.table("documents").update({"status": "failed", "error_message": REGISTRATION_FAILURE_MESSAGE})
+         .eq("id", doc["id"]).eq("user_id", doc["user_id"]).eq("status", "pending")
+         .lt("created_at", cutoff).or_("error_message.is.null,error_message.neq.deletion_pending").execute())
+    # A crashed ingestion worker cannot run its finally block. Its bounded
+    # extraction/model calls finish well inside this one-hour recovery lease.
+    for doc in rows("documents", status="processing", error_message="deletion_pending", before=("updated_at", cutoff)):
+        (supabase_admin.table("documents").update({"status": "failed"}).eq("id", doc["id"])
+         .eq("user_id", doc["user_id"]).eq("status", "processing").eq("error_message", "deletion_pending")
+         .lt("updated_at", cutoff).execute())
 
 
 PIECES = {"uploads": expire_uploads, "orphans": sweep_orphans, "deletions": retry_deletions,
           "spend": spend.release_expired, "rates": shared_rate_limit.cleanup}
 
 
-def run_once() -> dict[str, str]:
+def run_once() -> dict[str, str | int]:
     # Deletion recovery is hourly and is also available on every CLI invocation.
     outcomes = {}
     try:
-        retry_deletions(include_completed=False)
-        outcomes["unfinished_deletions"] = "ok"
+        repair_stale_documents()
+    except Exception as error:
+        outcomes["pending_documents"] = "failed"
+        logger.error("Pending document repair failed (%s)", type(error).__name__)
+    try:
+        pending = retry_deletions(include_completed=False)
+        outcomes["unfinished_deletions"] = "pending" if pending else "ok"
+        if pending:
+            outcomes["unfinished_deletions_count"] = pending
     except Exception as error:
         outcomes["unfinished_deletions"] = "failed"
         logger.error("Hourly deletion retry failed (%s)", type(error).__name__)
@@ -88,8 +120,10 @@ def run_once() -> dict[str, str]:
             logger.error("Daily cleanup claim %s failed (%s)", name, type(error).__name__)
             continue
         try:
-            operation()
-            outcomes[name] = "ok"
+            pending = operation()
+            outcomes[name] = "pending" if name == "deletions" and pending else "ok"
+            if name == "deletions" and pending:
+                outcomes["deletions_count"] = pending
         except Exception as error:
             outcomes[name] = "failed"
             logger.error("Daily cleanup %s failed (%s)", name, type(error).__name__)

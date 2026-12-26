@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError, field_validator
 from app.core.supabase import supabase_admin
 from app.services.work_stops import propagate_stop
 from app.observability.langfuse import observe
-from app.services.llm import call_kimi, SpendCapReached
+from app.services.llm import call_kimi, SpendCapReached, token_bound
 from app.services.prompt_material import strip_tags, material, MATERIAL_RULE
 
 logger = logging.getLogger(__name__)
@@ -21,10 +21,9 @@ DOCUMENT_CONTENT_OPEN_TAG = "<document_content>"
 DOCUMENT_CONTENT_CLOSE_TAG = "</document_content>"
 
 # Concept extraction reads the whole document when it fits this budget
-# (tokens estimated as chars / 4); larger documents are sampled in evenly
-# spaced windows that together stay inside it.
-CONCEPT_PROMPT_BUDGET_TOKENS = 300_000
-CHARS_PER_TOKEN = 4
+# using the same conservative token estimate as the charged model layer;
+# larger documents are sampled in evenly spaced windows inside it.
+CONCEPT_PROMPT_BUDGET_TOKENS = 800_000
 CONCEPT_SAMPLE_WINDOWS = 10
 # Room for 30 concepts, each with a description, reasons and evidence indices.
 CONCEPT_MAX_TOKENS = 12_000
@@ -71,26 +70,26 @@ def _chunk_entry(chunk: dict, position: int) -> str:
     return f"[chunk {index}] {_sanitize_document_content(str(chunk.get('content', '')))}"
 
 
-def _select_concept_chunks(chunks: List[dict], budget_chars: int) -> List[dict]:
+def _select_concept_chunks(chunks: List[dict], budget_tokens: int) -> List[dict]:
     """
-    Every chunk when the document fits budget_chars; otherwise evenly spaced
+    Every chunk when the document fits budget_tokens; otherwise evenly spaced
     contiguous windows, the first starting at the first chunk and the last
-    ending at the last chunk, each holding at most budget_chars / windows.
+    ending at the last chunk, each holding at most budget_tokens / windows.
     """
-    sizes = [len(_chunk_entry(c, i)) + 2 for i, c in enumerate(chunks)]
-    if sum(sizes) <= budget_chars:
+    sizes = [token_bound(_chunk_entry(c, i) + "\n\n") for i, c in enumerate(chunks)]
+    if sum(sizes) <= budget_tokens:
         return chunks
 
     last = len(chunks) - 1
     windows = min(CONCEPT_SAMPLE_WINDOWS, len(chunks))
-    window_chars = budget_chars // windows
+    window_tokens = budget_tokens // windows
     picked: set[int] = set()
     for k in range(windows):
         anchor = round(k * last / (windows - 1)) if windows > 1 else 0
         step = -1 if k == windows - 1 and windows > 1 else 1
         used = 0
         i = anchor
-        while 0 <= i <= last and used + sizes[i] <= window_chars:
+        while 0 <= i <= last and used + sizes[i] <= window_tokens:
             picked.add(i)
             used += sizes[i]
             i += step
@@ -203,15 +202,7 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
             logger.info(f"Concepts already exist for document {document_id}, skipping extraction.")
             return
 
-        sample_chunks = _select_concept_chunks(
-            chunks, CONCEPT_PROMPT_BUDGET_TOKENS * CHARS_PER_TOKEN
-        )
-        if len(sample_chunks) < len(chunks):
-            logger.warning(
-                f"[concepts] document {document_id} over budget: "
-                f"sampled {len(sample_chunks)}/{len(chunks)} chunks"
-            )
-        document_content = _build_document_content(sample_chunks)
+        document_content = _build_document_content([])
 
         system_prompt = (
             "You are an expert curriculum designer. Extract key learning concepts from study material.\n\n"
@@ -255,8 +246,14 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
             f'}}'
         )
 
+        system_prompt += "\n" + MATERIAL_RULE
+        fixed_tokens = token_bound(system_prompt + user_prompt) + 16
+        sample_chunks = _select_concept_chunks(chunks, max(0, CONCEPT_PROMPT_BUDGET_TOKENS - fixed_tokens))
+        if len(sample_chunks) < len(chunks):
+            logger.warning("Concept sample: document_id=%s chunks=%s/%s", document_id, len(sample_chunks), len(chunks))
+        user_prompt = user_prompt.replace(document_content, _build_document_content(sample_chunks), 1)
         logger.info("Calling Kimi for concept extraction...")
-        response_text = call_kimi(system_prompt + "\n" + MATERIAL_RULE, user_prompt, max_tokens=CONCEPT_MAX_TOKENS)
+        response_text = call_kimi(system_prompt, user_prompt, max_tokens=CONCEPT_MAX_TOKENS)
 
         if not response_text:
             logger.error("Empty response from LLM for concept extraction.")
@@ -442,7 +439,7 @@ def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
             "[concepts] Supabase query failed for concepts table: %s", type(e).__name__
         )
         raise HTTPException(
-            status_code=500, detail=f"Failed to query concepts table: {str(e)}"
+            status_code=500, detail="Failed to fetch concepts. Please try again."
         )
 
     # Validate response shape
