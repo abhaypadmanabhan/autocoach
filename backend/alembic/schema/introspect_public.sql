@@ -54,6 +54,37 @@ select jsonb_build_object(
           left join pg_roles r on r.oid = a.grantee
           where coalesce(r.rolname, 'PUBLIC') in ('anon', 'authenticated', 'service_role', 'PUBLIC')
           group by t.relname, coalesce(r.rolname, 'PUBLIC')) g),
+  'function_grants', (select coalesce(jsonb_agg(jsonb_build_object(
+      'name', name, 'args', args, 'grantee', grantee, 'privileges', privs)
+      order by name,args,grantee), '[]'::jsonb)
+    from (select p.proname as name,pg_get_function_identity_arguments(p.oid) as args,
+      coalesce(r.rolname,'PUBLIC') as grantee,jsonb_agg(a.privilege_type order by a.privilege_type) as privs
+      from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+      cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+      left join pg_roles r on r.oid=a.grantee
+      where n.nspname='public' and p.prokind in ('f','p')
+        and coalesce(r.rolname,'PUBLIC') in ('PUBLIC','anon','authenticated','service_role')
+      group by p.proname,pg_get_function_identity_arguments(p.oid),coalesce(r.rolname,'PUBLIC')) g),
+  'sequence_grants', (select coalesce(jsonb_agg(jsonb_build_object(
+      'name',name,'grantee',grantee,'privileges',privs) order by name,grantee),'[]'::jsonb)
+    from (select c.relname as name,coalesce(r.rolname,'PUBLIC') as grantee,
+      jsonb_agg(a.privilege_type order by a.privilege_type) as privs
+      from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      cross join lateral aclexplode(coalesce(c.relacl,acldefault('S',c.relowner))) a
+      left join pg_roles r on r.oid=a.grantee
+      where n.nspname='public' and c.relkind='S'
+      and coalesce(r.rolname,'PUBLIC') in ('PUBLIC','anon','authenticated','service_role')
+      group by c.relname,coalesce(r.rolname,'PUBLIC')) g),
+  'default_privileges', (select coalesce(jsonb_agg(jsonb_build_object(
+      'owner',owner,'schema',schema,'kind',kind,'grantee',grantee,'privileges',privs)
+      order by owner,schema,kind,grantee),'[]'::jsonb)
+    from (select owner.rolname as owner,coalesce(n.nspname,'*') as schema,d.defaclobjtype as kind,
+      coalesce(r.rolname,'PUBLIC') as grantee,jsonb_agg(a.privilege_type order by a.privilege_type) as privs
+      from pg_default_acl d join pg_roles owner on owner.oid=d.defaclrole
+      left join pg_namespace n on n.oid=d.defaclnamespace
+      cross join lateral aclexplode(d.defaclacl) a left join pg_roles r on r.oid=a.grantee
+      where d.defaclnamespace=0 or n.nspname='public'
+      group by owner.rolname,n.nspname,d.defaclobjtype,coalesce(r.rolname,'PUBLIC')) g),
   'sequences', (select coalesce(jsonb_agg(c.relname order by c.relname), '[]'::jsonb)
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind = 'S'),
