@@ -28,4 +28,4 @@ export const DATA_COMPANIES: DataCompany[] = [
 ];
 
 /** The promise about AI companies, said the same way on the landing page, the privacy page and the consent screen. */
-export const AI_PROMISE = "The outside AI companies keep nothing and may not train on your documents or answers.";
+export const AI_PROMISE = "The AI companies keep nothing and may not train on your documents or answers.";

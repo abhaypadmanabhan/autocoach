@@ -157,6 +157,8 @@ export default function SettingsPage() {
                         alt="Avatar"
                         width={96}
                         height={96}
+                        // Straight from storage: Next's optimiser refuses hosts it is not configured for.
+                        unoptimized
                         className="object-cover"
                       />
                     ) : (
@@ -241,8 +243,8 @@ export default function SettingsPage() {
                 <div>
                   <Label>Analytics</Label>
                   <p className="text-[13px] text-[var(--fg-secondary)] mt-0.5">
-                    Share anonymous usage events to help improve AutoCoach. No
-                    document content or personal data is included.
+                    Share usage events to help improve AutoCoach. They carry your
+                    account ID, never your name, email or document content.
                   </p>
                 </div>
                 <Checkbox

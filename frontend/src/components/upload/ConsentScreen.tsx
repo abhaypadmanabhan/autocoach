@@ -25,7 +25,7 @@ export function ConsentScreen({
       <h1
         ref={headingRef}
         tabIndex={-1}
-        className="font-display uppercase text-[36px] leading-[1.1] font-medium tracking-[-0.02em] text-[var(--fg-primary)] outline-none"
+        className="font-display uppercase text-[28px] sm:text-[36px] leading-[1.1] font-medium tracking-[-0.02em] text-[var(--fg-primary)] outline-none"
       >
         Your file goes to outside AI companies
       </h1>
@@ -40,7 +40,7 @@ export function ConsentScreen({
         outside AI companies. {AI_PROMISE}
       </p>
 
-      <h2 className="mt-8 text-[16px] font-medium text-[var(--fg-primary)]">Who gets your file or its text</h2>
+      <h2 className="mt-6 text-[16px] font-medium text-[var(--fg-primary)]">Who gets your file or its text</h2>
       <ul className="mt-2 list-none space-y-2 p-0 text-[15px] leading-[1.6] text-[var(--fg-secondary)]">
         {DATA_COMPANIES.filter((company) => company.getsUploads).map((company) => (
           <li key={company.name}>
@@ -59,7 +59,7 @@ export function ConsentScreen({
         </a>
       </p>
 
-      <div className="mt-8 flex flex-wrap gap-4">
+      <div className="mt-6 flex flex-wrap gap-4">
         <Button size="xl" className="text-[15px]" onClick={onAgree}>
           Agree and upload
         </Button>
