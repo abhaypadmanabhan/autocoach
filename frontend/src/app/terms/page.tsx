@@ -6,7 +6,7 @@ export const metadata: Metadata = {
   description: "The terms that govern your use of AutoCoach.",
 };
 
-const LAST_UPDATED = "June 11, 2026";
+const LAST_UPDATED = "December 25, 2026";
 const CONTACT_EMAIL = "abhaypadmanabhan98@gmail.com";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -86,12 +86,8 @@ export default function TermsPage() {
         <Section title="Account & termination">
           <p>
             You are responsible for safeguarding your account credentials. You may stop using the
-            service at any time and request account deletion by emailing{" "}
-            <a className="text-[var(--accent-text)]" href={`mailto:${CONTACT_EMAIL}`}>
-              {CONTACT_EMAIL}
-            </a>
-            . We may suspend or terminate accounts for breach of these terms or to protect the
-            service.
+            service at any time and delete your account in Settings. We may suspend or terminate
+            accounts for breach of these terms or to protect the service.
           </p>
         </Section>
 

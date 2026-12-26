@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useRef, useState } from "react";
-import { motion, MotionConfig, useInView } from "motion/react";
+import { type ReactNode, useState } from "react";
+import { motion, MotionConfig } from "motion/react";
 import {
   ArrowRight,
   Check,
@@ -23,6 +23,8 @@ import {
 } from "@/components/ui/accordion";
 import { BrandMark, LogoGlyph, SignatureMotif } from "@/components/primitives-acx/BrandMark";
 import { Kbd } from "@/components/primitives-acx/Kbd";
+import { AI_PROMISE } from "@/lib/dataCompanies";
+import { FREE_PLAN, PASSES_NOTE } from "@/lib/freePlan";
 import { cn } from "@/lib/utils";
 
 const NAV_LINKS = [
@@ -672,99 +674,33 @@ function Engine() {
 /* 06 — Pricing                                                        */
 /* ------------------------------------------------------------------ */
 
-const FREE_FEATURES = [
-  "2 documents",
-  "5 quiz sessions per day",
-  "Concept extraction + mastery tracking",
-  "Daily review queue",
-];
-
-const PRO_FEATURES = [
-  "Unlimited documents",
-  "Unlimited quiz sessions",
-  "Free-text answers with AI grading",
-  "Priority question generation",
-  "Early access to new question types",
-];
-
 function Pricing() {
-  const priceRef = useRef<HTMLDivElement>(null);
-  const isInView = useInView(priceRef, { once: true, margin: "-60px" });
-
   return (
     <SectionShell id="pricing">
       <Reveal>
-        <DisplayHeading>Free to start. $8 when it sticks.</DisplayHeading>
+        <DisplayHeading>Free to start.</DisplayHeading>
       </Reveal>
-      <div className="mt-12 grid gap-6 md:grid-cols-2 max-w-[880px]">
+      <div className="mt-12 grid items-start gap-6 md:grid-cols-2 max-w-[880px]">
         <Reveal>
-          <div className="border border-[var(--line-subtle)] bg-[var(--bg-base)] p-6 sm:p-8 h-full flex flex-col">
-            <p className="kicker">Free</p>
-            <p className="mt-4 font-mono text-[44px] tabular-nums leading-none">
-              $0
-              <span className="text-[14px] text-[var(--fg-tertiary)]"> /forever</span>
-            </p>
-            <p className="mt-3 text-[13px] text-[var(--fg-secondary)]">
-              Everything you need to find out it works.
-            </p>
-            <ul className="mt-6 space-y-2.5 text-[14px] text-[var(--fg-secondary)] flex-1 list-none p-0">
-              {FREE_FEATURES.map((f) => (
-                <li key={f} className="flex items-start gap-2.5">
-                  <span className="font-mono text-[var(--fg-disabled)]">—</span>
-                  {f}
+          <div className="border-2 border-[var(--ink)] bg-[var(--bg-base)] p-6 sm:p-8">
+            <h3 className="font-display text-[32px] font-semibold leading-none tracking-[-0.02em]">Free</h3>
+            <ul className="mt-6 space-y-2.5 text-[15px] text-[var(--fg-secondary)] list-none p-0">
+              {FREE_PLAN.map((item) => (
+                <li key={item} className="flex items-start gap-2.5">
+                  <Check className="h-4 w-4 mt-1 shrink-0 text-[var(--accent-text)]" />
+                  {item}
                 </li>
               ))}
             </ul>
-            <Button variant="outline" block className="mt-8" asChild>
+            <Button variant="outline" size="xl" block className="mt-8 text-[15px]" asChild>
               <Link href="/signup">Start free</Link>
             </Button>
           </div>
         </Reveal>
         <Reveal delay={0.08}>
-          <div className="relative border-2 border-[var(--ink)] bg-[var(--bg-base)] p-6 sm:p-8 h-full flex flex-col">
-            <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-[var(--accent)]" />
-            <div className="flex items-center justify-between">
-              <p className="kicker">Pro</p>
-              <span className="font-mono text-[10px] uppercase tracking-[0.1em] border border-[var(--accent)] text-[var(--accent-text)] px-1.5 py-px">
-                Recommended
-              </span>
-            </div>
-            <div ref={priceRef} className="relative mt-4 inline-block">
-              <p className="font-mono text-[44px] tabular-nums leading-none">
-                $8
-                <span className="text-[14px] text-[var(--fg-tertiary)]"> /month</span>
-              </p>
-              <div
-                className="pointer-events-none absolute inset-0 flex items-center"
-                aria-hidden
-              >
-                <span className="inline-block w-[110%] -rotate-[10deg] origin-left">
-                  <span
-                    className={cn(
-                      "block h-[2px] w-full bg-[var(--ink)] origin-left scale-x-0",
-                      isInView && "anim-hairline-draw",
-                    )}
-                  />
-                </span>
-              </div>
-            </div>
-            <p className="mt-3 text-[13px] text-[var(--fg-secondary)]">
-              For exam season, certification grinds, and people with more than two PDFs.
-            </p>
-            <ul className="mt-6 space-y-2.5 text-[14px] text-[var(--fg-secondary)] flex-1 list-none p-0">
-              {PRO_FEATURES.map((f) => (
-                <li key={f} className="flex items-start gap-2.5">
-                  <Check className="h-4 w-4 mt-0.5 shrink-0 text-[var(--accent-text)]" />
-                  {f}
-                </li>
-              ))}
-            </ul>
-            <div
-              aria-disabled="true"
-              className="mt-8 w-full border border-[var(--line-default)] px-1.5 py-2.5 text-center font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-tertiary)] pointer-events-none select-none"
-            >
-              Coming soon
-            </div>
+          <div className="border border-[var(--line-default)] bg-[var(--bg-base)] p-6 sm:p-8">
+            <h3 className="font-display text-[32px] font-semibold leading-none tracking-[-0.02em]">Pro</h3>
+            <p className="mt-6 text-[15px] leading-[1.65] text-[var(--fg-secondary)]">{PASSES_NOTE}</p>
           </div>
         </Reveal>
       </div>
@@ -791,15 +727,11 @@ const FAQS = [
   },
   {
     q: "Is my data private?",
-    a: "Your documents are stored in your account and used only to generate your questions. They're never shared with other users or used to train models. Delete a document and its content, chunks, and index entries are removed.",
+    a: `Your documents stay in your account and other users never see them. To make and grade your questions, we send their text to outside AI companies. ${AI_PROMISE} Delete a document and its file, text and index entries are removed. You can export your data or delete your account in Settings.`,
   },
   {
     q: "What happens when I get something wrong?",
     a: "The concept's mastery score drops, the adaptive selector starts targeting it, and its review date moves closer. Wrong answers are the most useful signal in the system — they decide what you see next.",
-  },
-  {
-    q: "Can I cancel Pro anytime?",
-    a: "Yes. Cancel in settings and you keep Pro until the end of the billing period, then drop to the free tier. Your documents and mastery history stay intact.",
   },
 ];
 

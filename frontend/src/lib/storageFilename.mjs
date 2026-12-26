@@ -1,5 +1,6 @@
 // @ts-check
-// Shared with the backend storage3 contract test. iOS uses the same literal vectors.
+// The web app no longer names stored files: the backend chooses the path. Kept because the
+// backend storage3 contract test (backend/tests/test_storage_filename_contract.py) runs it.
 /** @param {string} filename @returns {string} */
 export function storageFilename(filename) {
   const dot = filename.lastIndexOf(".");

@@ -5,6 +5,10 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 import ts from "typescript";
 
+import { ApiError } from "../lib/api";
+import * as freePlan from "../lib/freePlan";
+import * as uploadModule from "../lib/upload";
+
 // Run the real Upload page with React state and service boundaries replaced. No DOM or new dependency.
 type Handler = (event: Record<string, unknown>) => unknown;
 interface Props {
@@ -19,6 +23,15 @@ interface Node { type: unknown; props: Props; parent: Node | null }
 const runtime: { slots: unknown[]; next: number; opened: number } = { slots: [], next: 0, opened: 0 };
 let polledDocument: { status: string; error_message: string | null } | undefined;
 const Pass = ({ children }: Props) => children;
+interface UploadHook {
+  upload: (...args: unknown[]) => Promise<unknown>;
+  uploading: boolean; progress: number; stage: string; error: string | null;
+}
+const idle: UploadHook = {
+  upload: () => new Promise(() => {}), uploading: false, progress: 0, stage: "idle", error: null,
+};
+let uploadHook = idle;
+let agreed = true;
 const stubs: Record<string, unknown> = {
   react: {
     useState: (initial: unknown) => {
@@ -32,13 +45,18 @@ const stubs: Record<string, unknown> = {
   },
   "next/navigation": { useRouter: () => ({}) },
   "@/hooks/useUploadDocument": {
-    useUploadDocument: () => ({
-      upload: () => new Promise(() => {}), uploading: false, progress: 0, stage: "idle", error: null,
-    }),
+    useUploadDocument: () => uploadHook,
   },
   "@/hooks/useDocuments": { usePollDocumentStatus: () => ({ document: polledDocument }) },
   "@/lib/supabase/client": {},
   "@/lib/analytics": {},
+  "@/lib/freePlan": freePlan,
+  "@/lib/upload": uploadModule,
+  "@/lib/uploadConsent": {
+    hasUploadConsent: () => agreed,
+    setUploadConsent: (_userId: string | null, value: boolean) => { agreed = value; },
+  },
+  "@/components/upload/ConsentScreen": { ConsentScreen: "consent-screen" },
   "@/lib/utils": { cn: (...names: unknown[]) => names.filter(Boolean).join(" ") },
   "@/components/layout/AppShell": { AppShell: Pass, PageContainer: Pass, Section: Pass },
   "@/components/ui/button": { Button: "button" },
@@ -68,7 +86,7 @@ function render(): Node[] {
   walk(UploadPage!(), null);
   return nodes;
 }
-const reset = () => { runtime.slots = []; runtime.opened = 0; };
+const reset = () => { runtime.slots = []; runtime.opened = 0; uploadHook = idle; agreed = true; };
 const text = (value: unknown): string =>
   Array.isArray(value) ? value.map(text).join("")
     : typeof value === "string" ? value
@@ -139,4 +157,77 @@ test("Upload shows a failed document reason once, with a fallback for null", () 
     polledDocument = undefined;
     reset();
   }
+});
+
+const pdf = () => new File(["x"], "cells.pdf");
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+async function pick(file: File) {
+  const input = render().find((node) => node.type === "input");
+  assert.ok(input?.props.onChange);
+  input.props.onChange({ target: { files: [file], value: "cells.pdf" } });
+  await settle();
+}
+const consentScreen = () => render().find((node) => node.type === "consent-screen")?.props as
+  | { file: File; reason: string | null; onAgree: () => void; onBack: () => void }
+  | undefined;
+
+test("the first upload waits for consent, then sends the same file and remembers the answer", async () => {
+  reset();
+  agreed = false;
+  const sent: unknown[][] = [];
+  uploadHook = { ...idle, upload: (...args: unknown[]) => { sent.push(args); return new Promise(() => {}); } };
+  const file = pdf();
+  await pick(file);
+  const screen = consentScreen();
+  assert.ok(screen, "the consent screen must show");
+  assert.equal(screen.file, file);
+  assert.equal(screen.reason, null);
+  assert.equal(sent.length, 0);
+
+  screen.onAgree();
+  assert.equal(consentScreen(), undefined);
+  assert.deepEqual(sent.flat(), [file, true]);
+  assert.equal(agreed, true);
+
+  reset();
+  uploadHook = { ...idle, upload: (...args: unknown[]) => { sent.push(args); return new Promise(() => {}); } };
+  await pick(file);
+  assert.equal(consentScreen(), undefined, "a remembered answer is not asked again");
+  assert.equal(sent.length, 2);
+});
+
+test("going back from consent sends nothing and returns to the picker", async () => {
+  reset();
+  agreed = false;
+  uploadHook = { ...idle, upload: () => assert.fail("nothing may be sent") };
+  await pick(pdf());
+  consentScreen()!.onBack();
+  assert.equal(consentScreen(), undefined);
+  assert.equal(agreed, false);
+  chooser(render());
+});
+
+test("when the server has no consent on record the screen returns with the server's sentence", async () => {
+  reset();
+  uploadHook = { ...idle, upload: async () => { throw new ApiError("Please confirm first.", 403, "consent_required"); } };
+  await pick(pdf());
+  assert.equal(consentScreen()?.reason, "Please confirm first.");
+  assert.equal(agreed, false);
+});
+
+test("a file that can never be uploaded does not ask for consent", async () => {
+  reset();
+  agreed = false;
+  await pick(new File(["x"], "notes.txt"));
+  assert.equal(consentScreen(), undefined);
+});
+
+test("a refused upload shows its sentence with a way to try again and a way back", async () => {
+  reset();
+  uploadHook = { ...idle, upload: async () => { throw new Error("refused"); } };
+  await pick(pdf());
+  uploadHook = { ...uploadHook, error: "Your storage is full." };
+  const nodes = render();
+  assert.equal(nodes.filter((node) => node.props.role === "alert").map((node) => text(node.props.children)).join(), "Your storage is full.");
+  assert.deepEqual(buttons(nodes).map((node) => text(node.props.children).trim()), ["Try again", "Try another file"]);
 });

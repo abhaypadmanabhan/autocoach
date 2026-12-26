@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback } from "react";
 import { createBrowserClient } from "@/lib/supabase/client";
 
 const AVATAR_BUCKET = "avatars";
+/** The types the avatars bucket accepts. SVG is left out: it can carry scripts. */
+export const AVATAR_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
 export function useAvatar(userId: string | null) {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -71,13 +73,13 @@ export function useAvatar(userId: string | null) {
 
       try {
         // Validate file type
-        if (!file.type.startsWith("image/")) {
-          throw new Error("Please select an image file");
+        if (!AVATAR_TYPES.includes(file.type)) {
+          throw new Error("That picture type doesn't work. Use a PNG, JPEG or WebP.");
         }
 
         // Validate file size (max 2MB)
         if (file.size > 2 * 1024 * 1024) {
-          throw new Error("Image must be less than 2MB");
+          throw new Error("That picture is over the 2 MB limit.");
         }
 
         const path = getAvatarPath(userId);
