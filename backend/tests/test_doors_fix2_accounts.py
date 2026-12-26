@@ -220,3 +220,19 @@ def test_r3_a_registration_under_an_hour_old_is_left_waiting(world, monkeypatch)
     _age(db, did, 15)
     daily_cleanup.run_once()
     assert _left(db, did) == [("failed",)]
+
+
+def test_r3_old_document_with_a_live_worker_keeps_its_pointer_while_it_is_being_deleted(world, monkeypatch):
+    db, uid, did, *_ = world
+    monkeypatch.setattr(ingestion, "supabase_admin", db)
+    monkeypatch.setattr(daily_cleanup, "PIECES", {})
+    query(db.url, "ALTER TABLE public.documents DISABLE TRIGGER documents_updated_at")
+    query(db.url, "UPDATE public.documents SET status='processing',error_message=NULL,"
+          "created_at=now()-interval '61 minutes',updated_at=now()-interval '61 minutes' WHERE id=%s", (did,))
+    query(db.url, "ALTER TABLE public.documents ENABLE TRIGGER documents_updated_at")
+    # The worker has just come back from a wait and refreshed its row.
+    assert ingestion._update_live_document(did, {"status": "processing"}, uid)
+    with pytest.raises(RuntimeError):
+        accounts.delete_document_data(uid, accounts.rows("documents", id=did)[0])
+    daily_cleanup.run_once()
+    assert query(db.url, "SELECT status,error_message FROM public.documents WHERE id=%s", (did,)) == [("processing", "deletion_pending")]

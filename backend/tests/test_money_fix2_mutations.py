@@ -16,9 +16,9 @@ from tests.test_money_fix1_mutations import ROOT, environment
 
 TARGETS = {
     "1_budget_69_calls": "tests/test_money_fix1_db.py::test_five_largest_starts_leave_room_for_another_student_and_upload",
-    "1_trim_removed": "tests/test_stage2_regressions.py::test_one_account_holds_two_open_quiz_reservations_at_most",
+    "1_trim_removed": "tests/test_stage2_regressions.py::test_one_account_keeps_its_five_most_recent_quiz_reservations",
     "1_grace_removed": "tests/test_money_fix1_db.py::test_five_largest_starts_leave_room_for_another_student_and_upload",
-    "1_trim_in_flight": "tests/test_stage2_regressions.py::test_one_account_holds_two_open_quiz_reservations_at_most",
+    "1_trim_in_flight": "tests/test_stage2_regressions.py::test_one_account_keeps_its_five_most_recent_quiz_reservations",
     "2_paid_failure_refunded": "tests/test_money_fix1_db.py::test_twelve_paid_failures_are_counted_and_stop_after_five",
     "3_fault_uses_attempt": "tests/test_money_fix1_db.py::test_database_draw_fault_is_retryable_without_attempt",
     "3_full_month_ends_quiz": "tests/test_money_fix1_db.py::test_expired_quiz_waits_for_room_and_resumes",

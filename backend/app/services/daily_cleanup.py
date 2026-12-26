@@ -80,12 +80,12 @@ def repair_stale_documents():
          .lt("created_at", cutoff).or_("error_message.is.null,error_message.neq.deletion_pending").execute())
     # A crashed ingestion worker cannot run its finally block. Its bounded
     # extraction/model calls finish well inside this one-hour recovery lease.
-    # The lease counts from created_at: every retry and every new delete writes
-    # the row again, so updated_at would never get an hour old.
-    for doc in rows("documents", status="processing", error_message="deletion_pending", before=("created_at", cutoff)):
+    # The lease is the row's last write: a live worker refreshes it, and the deletion marker is
+    # written once only (account_data.delete_document_data), so retries do not restart it.
+    for doc in rows("documents", status="processing", error_message="deletion_pending", before=("updated_at", cutoff)):
         (supabase_admin.table("documents").update({"status": "failed"}).eq("id", doc["id"])
          .eq("user_id", doc["user_id"]).eq("status", "processing").eq("error_message", "deletion_pending")
-         .lt("created_at", cutoff).execute())
+         .lt("updated_at", cutoff).execute())
 
 
 PIECES = {"uploads": expire_uploads, "orphans": sweep_orphans, "deletions": retry_deletions,

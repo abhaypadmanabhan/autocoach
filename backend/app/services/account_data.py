@@ -75,7 +75,13 @@ def delete_document_data(user_id: str, document: dict) -> None:
     # conditional status writes. A running writer must finish before erasure
     # may drop the only durable pointer to its vectors.
     marked = (supabase_admin.table("documents").update({"error_message": "deletion_pending"})
-              .eq("user_id", user_id).eq("id", did).execute().data)
+              .eq("user_id", user_id).eq("id", did)
+              .or_("error_message.is.null,error_message.neq.deletion_pending").execute().data)
+    if not marked:
+        # Already marked by an earlier attempt: read it without writing. A retry must not restart the
+        # row's clock, which the hourly job reads to tell a dead ingestion worker from a live one.
+        marked = (supabase_admin.table("documents").select("id,status").eq("user_id", user_id).eq("id", did)
+                  .eq("error_message", "deletion_pending").execute().data)
     if not marked:
         return
     if marked[0]["status"] == "processing":
