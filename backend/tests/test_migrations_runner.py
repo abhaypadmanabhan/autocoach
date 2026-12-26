@@ -393,3 +393,23 @@ def test_new_head_downgrade_keeps_security_boundary(database):
     assert "redeploy the previous service-role build" in result.stderr
     assert execute(database, "SELECT version_num FROM public.alembic_version") == [(db_check.HEAD,)]
     assert db_check.fingerprint(database) == before
+
+
+def test_stage2_table_lock_timeout_rolls_back_cleanly(legacy_database):
+    import time
+    before = db_check.fingerprint(legacy_database)
+    blocker = psycopg2.connect(legacy_database)
+    try:
+        with blocker.cursor() as cursor:
+            cursor.execute("LOCK TABLE public.questions IN ACCESS SHARE MODE")
+        started = time.monotonic()
+        result = runner(legacy_database, MIGRATION_LOCK_TIMEOUT="5s", MIGRATION_STATEMENT_TIMEOUT="60s")
+        elapsed = time.monotonic() - started
+        assert result.returncode != 0
+        assert "migrations failed: OperationalError" in result.stderr
+        assert 4.5 <= elapsed < 15
+        assert execute(legacy_database, "SELECT version_num FROM public.alembic_version") == [(LEGACY_HEAD,)]
+        assert db_check.fingerprint(legacy_database) == before
+    finally:
+        blocker.rollback()
+        blocker.close()

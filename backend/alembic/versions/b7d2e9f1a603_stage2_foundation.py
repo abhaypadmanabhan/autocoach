@@ -11,6 +11,7 @@ branch_labels = None
 depends_on = None
 
 SQL = r"""
+LOCK TABLE public.questions, public.chunks, public.user_concept_mastery, public.concepts, public.quiz_sessions, public.documents, public.user_daily_usage, public.user_onboarding, public.users IN ACCESS EXCLUSIVE MODE;
 CREATE TABLE IF NOT EXISTS public.plan_limits (
   plan text NOT NULL CHECK (plan IN ('free','pro','admin','service')),
   key text NOT NULL, value numeric NOT NULL CHECK (value >= 0),
@@ -93,7 +94,8 @@ END $$;
 
 CREATE OR REPLACE FUNCTION public.stage2_identity(p_user uuid)
 RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
- SELECT jsonb_build_object('plan',public.stage2_plan(p_user,NULL),'email',(SELECT email FROM auth.users WHERE id=p_user))
+ SELECT jsonb_build_object('plan',public.stage2_plan(p_user,NULL),'email',(SELECT email FROM auth.users WHERE id=p_user),
+   'email_confirmed',coalesce((SELECT email_confirmed_at IS NOT NULL FROM auth.users WHERE id=p_user),false))
 $$;
 
 CREATE OR REPLACE FUNCTION public.stage2_count(p_user uuid,p_key text,p_amount bigint,p_day date,p_admin text DEFAULT NULL)
@@ -169,7 +171,7 @@ BEGIN
  IF p_maximum < 0 THEN RAISE EXCEPTION 'negative draw'; END IF;
  SELECT * INTO r FROM public.spend_reservations WHERE id=p_id FOR UPDATE;
  IF NOT FOUND OR r.status <> 'open' OR r.expires_at <= now() OR r.spent+r.drawn+p_maximum>r.reserved THEN RETURN jsonb_build_object('allowed',false); END IF;
- UPDATE public.spend_reservations SET drawn=drawn+p_maximum,expires_at=now()+interval '2 hours' WHERE id=p_id;
+ UPDATE public.spend_reservations SET drawn=drawn+p_maximum,expires_at=greatest(expires_at,now()+interval '2 hours') WHERE id=p_id;
  INSERT INTO public.spend_draws(reservation_id,maximum) VALUES(p_id,p_maximum) RETURNING id INTO d;
  RETURN jsonb_build_object('allowed',true,'draw_id',d);
 END $$;
@@ -229,13 +231,14 @@ BEGIN
 END $$;
 CREATE OR REPLACE FUNCTION public.stage2_spend_forget(p_user uuid)
 RETURNS bigint LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
-DECLARE r record; removed bigint;
+DECLARE r record; remaining bigint;
 BEGIN
  FOR r IN SELECT id FROM public.spend_reservations WHERE user_id=p_user AND status='open' ORDER BY month,id LOOP
    PERFORM public.stage2_spend_finalize(r.id,false);
  END LOOP;
- DELETE FROM public.spend_reservations WHERE user_id=p_user;
- GET DIAGNOSTICS removed=ROW_COUNT; RETURN removed;
+ DELETE FROM public.spend_reservations WHERE user_id=p_user AND status='closed';
+ SELECT count(*) INTO remaining FROM public.spend_reservations WHERE user_id=p_user;
+ RETURN remaining;
 END $$;
 
 CREATE OR REPLACE FUNCTION public.stage2_rate_check(p_key text,p_limit integer,p_window integer)
@@ -336,7 +339,7 @@ BEGIN
  RETURN jsonb_build_object('allowed',true);
 END $$;
 CREATE OR REPLACE FUNCTION public.stage2_upload_document_deleted()
-RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
 BEGIN
  -- Also covers registration followed by deletion before the caller linked it.
  UPDATE public.upload_grants SET status='expired',document_id=coalesce(document_id,OLD.id)

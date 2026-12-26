@@ -22,6 +22,10 @@ class SpendStopped(SpendCapReached):
     """The shared budget refused work, including a database outage."""
 
 
+class _SpendDatabaseUnavailable(SpendStopped):
+    """Distinguish an unknown database outcome from a known budget refusal."""
+
+
 _active: ContextVar["Reservation | None"] = ContextVar("spend_reservation", default=None)
 _draw: ContextVar[tuple[str, str] | None] = ContextVar("spend_draw", default=None)
 
@@ -38,7 +42,7 @@ def _call(name: str, params: dict) -> object:
         result = supabase_admin.rpc(name, params).execute().data
     except Exception as error:
         logger.error("Spend database call %s failed (%s)", name, type(error).__name__)
-        raise SpendStopped("Shared spend budget is unavailable") from None
+        raise _SpendDatabaseUnavailable("Shared spend budget is unavailable") from None
     if result is None or (isinstance(result, dict) and not result.get("allowed")):
         raise SpendStopped("Shared spend budget has no room")
     if isinstance(result, dict):
@@ -71,8 +75,13 @@ class Reservation:
         pending = _draw.get()
         if pending is None or pending[0] != self.id:
             raise SpendStopped("There is no matching model draw")
-        _call("stage2_spend_settle", {"p_id": self.id, "p_draw": pending[1], "p_actual": _money(actual_cost_usd)})
-        _draw.set(None)
+        actual = _money(actual_cost_usd)
+        try:
+            _call("stage2_spend_settle", {"p_id": self.id, "p_draw": pending[1], "p_actual": actual})
+        except _SpendDatabaseUnavailable:
+            logger.error("Paid model cost could not settle; expiry will charge any outstanding draw ceiling")
+        finally:
+            _draw.set(None)
 
     def close(self) -> None:
         if _call("stage2_spend_close", {"p_id": self.id}) is not True:
@@ -132,5 +141,9 @@ def release_expired() -> int:
 
 
 def forget(user_id: str | UUID) -> int:
-    """Charge outstanding ceilings, close and remove this account's spend rows."""
+    """Reconcile and remove closed rows, returning how many user rows remain.
+
+    Stop new account work first. Repeat until zero: a concurrent open reservation
+    survives this pass and is reconciled by the next one.
+    """
     return int(_call("stage2_spend_forget", {"p_user": str(user_id)}))

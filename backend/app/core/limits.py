@@ -38,7 +38,7 @@ def plan_of(user_id: str | UUID) -> str:
     row = _rpc("stage2_identity", {"p_user": str(user_id)})
     if not isinstance(row, dict) or row.get("plan") not in {"free", "pro"}:
         raise _unavailable()
-    if str(row.get("email") or "").strip().lower() in get_settings().get_admin_emails():
+    if row.get("email_confirmed") is True and str(row.get("email") or "").strip().lower() in get_settings().get_admin_emails():
         return "admin"
     return row["plan"]
 

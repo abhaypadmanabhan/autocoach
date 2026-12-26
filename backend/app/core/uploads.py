@@ -106,7 +106,12 @@ def expire() -> list[str]:
 
 
 def cancel(user_id: str | UUID, upload_id: str | UUID) -> None:
-    """Cancel only a pending owner grant and refund its original day's unit."""
+    """Refund a pending grant only when its signed link never left the backend.
+
+    Use after signed-link creation failed before delivery. A delivered or
+    abandoned upload must wait for its two-hour expiry: cancel cannot revoke
+    a signed link that the client already has.
+    """
     result = _rpc("stage2_upload_cancel", {"p_user": str(user_id), "p_id": str(upload_id)})
     if not isinstance(result, dict) or not result.get("allowed"):
         raise _not_authorised()

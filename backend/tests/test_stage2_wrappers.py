@@ -26,7 +26,7 @@ def database(monkeypatch):
     def identity(body):
         row = next((r for r in fake.tables["users"] if r["id"] == body["p_user"]), {})
         auth = next((r for r in fake.tables["auth_users"] if r["id"] == body["p_user"]), {})
-        return {"plan": "pro" if str(row.get("plan_type", "")).strip().lower() == "pro" else "free", "email": auth.get("email")}
+        return {"plan": "pro" if str(row.get("plan_type", "")).strip().lower() == "pro" else "free", "email": auth.get("email"), "email_confirmed": auth.get("email_confirmed_at") is not None}
     fake.rpc_handlers["stage2_identity"] = identity
     limits._cache.clear()
     return fake
@@ -101,7 +101,7 @@ def test_rate_example_and_fail_closed(database):
 def test_plan_missing_row_admin_and_cache_expiry(database, monkeypatch):
     assert limits.plan_of(UID) == "free"
     database.tables["users"].append({"id": UID, "plan_type": "pro", "email": "owner@example.test"})
-    database.tables["auth_users"].append({"id": UID, "email": "owner@example.test"})
+    database.tables["auth_users"].append({"id": UID, "email": "owner@example.test", "email_confirmed_at": "2026-12-25T00:00:00Z"})
     assert limits.plan_of(UID) == "pro"
     monkeypatch.setattr(limits, "get_settings", lambda: type("Settings", (), {"get_admin_emails": lambda self: {"owner@example.test"}})())
     assert limits.plan_of(UID) == "admin"
@@ -167,7 +167,7 @@ def test_close_failure_never_replaces_result_or_original_error(database, body_er
 
 def test_admin_email_is_from_sign_in_identity(database, monkeypatch):
     database.tables["users"].append({"id": UID, "email": "owner@example.test", "plan_type": "free"})
-    database.rpc_handlers["stage2_identity"] = lambda body: {"plan": "free", "email": "student@example.test"}
+    database.rpc_handlers["stage2_identity"] = lambda body: {"plan": "free", "email": "student@example.test", "email_confirmed": True}
     monkeypatch.setattr(limits, "get_settings", lambda: SimpleNamespace(get_admin_emails=lambda: {"owner@example.test"}))
     assert limits.plan_of(UID) == "free"
 
@@ -198,3 +198,29 @@ def test_upload_cost_and_cancel_wrappers(database):
     with pytest.raises(HTTPException) as error:
         uploads.cancel(UID, "44444444-4444-4444-8444-444444444444")
     assert_error(error, "error.upload-not-authorised.json")
+
+
+def test_settle_database_failure_preserves_paid_result_and_allows_next_draw(database, caplog):
+    database.rpc_handlers.update({
+        "stage2_spend_reserve": lambda body: {"allowed": True, "id": str(uuid4()), "reserved": "1"},
+        "stage2_spend_draw": lambda body: {"allowed": True, "draw_id": str(uuid4())},
+        "stage2_spend_close": lambda body: True,
+    })
+    def failed_settle(body):
+        raise ConnectionError("fixture database failure")
+    database.rpc_handlers["stage2_spend_settle"] = failed_settle
+    with spend.reservation(UID, "quiz", "settlement-failure", "1"):
+        spend.draw("0.01")
+        spend.settle("0.005")
+        spend.draw("0.01")
+        database.rpc_handlers["stage2_spend_settle"] = lambda body: {"allowed": True}
+        spend.settle("0.005")
+    assert "settle" in caplog.text.lower()
+
+
+def test_admin_requires_confirmed_sign_in_email(database, monkeypatch):
+    monkeypatch.setattr(limits, "get_settings", lambda: SimpleNamespace(get_admin_emails=lambda: {"owner@example.test"}))
+    database.rpc_handlers["stage2_identity"] = lambda body: {"plan": "free", "email": "owner@example.test", "email_confirmed": False}
+    assert limits.plan_of(UID) == "free"
+    database.rpc_handlers["stage2_identity"] = lambda body: {"plan": "free", "email": "owner@example.test", "email_confirmed": True}
+    assert limits.plan_of(UID) == "admin"
