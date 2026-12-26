@@ -319,6 +319,9 @@ class Gates:
             print(f"LOG WINDOW {label} END {utc()}", flush=True)
         if position is not None:
             require(self.model_log.stat().st_size == position, "refused request made a model call in its isolated log window")
+        elif no_models:
+            # Without a call log this window proves nothing by itself: say so instead of a silent PASS.
+            print(f'skipped: no model call log; read the provider log for window "{label}"', flush=True)
 
     def poll(self, fetch, done, timeout=None, long=False):
         deadline = time.monotonic() + (timeout or self.wait)

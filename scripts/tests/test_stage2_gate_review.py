@@ -271,3 +271,22 @@ class MemoryProofTests(unittest.TestCase):
         with patch.object(gate, 'limit', return_value=100), patch.object(gate, 'process_memory', return_value=101):
             with self.assertRaisesRegex(gates.GateFailure, 'exceeded the memory'):
                 with gate.memory_measurement(): pass
+
+
+class CallLogNoticeTests(unittest.TestCase):
+    def test_a_zero_call_window_without_a_call_log_says_it_proved_nothing(self):
+        import contextlib
+        import io
+        import sys
+        from types import SimpleNamespace
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        import stage2_gates as gates
+        gate = gates.Gates(SimpleNamespace())
+        gate.model_log = None
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            with gate.window('refused start; zero model calls', no_models=True): pass
+            with gate.window('ordinary window'): pass
+        lines = printed.getvalue().splitlines()
+        self.assertEqual(sum('skipped: no model call log' in line for line in lines), 1, lines)
+        self.assertIn('skipped: no model call log; read the provider log for window "refused start; zero model calls"', lines)
