@@ -10,6 +10,12 @@ struct AppRoot: View {
     @State private var api: APIClient?
     @State private var didPurgeExports = false
 
+    static var signInClientOptions: SupabaseClientOptions {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = nil
+        return .init(global: .init(session: URLSession(configuration: configuration)))
+    }
+
     var body: some View {
         Group {
             #if DEBUG
@@ -33,7 +39,8 @@ struct AppRoot: View {
             guard auth == nil, api == nil, AppConfig.isConfigured else { return }
             let supabase = SupabaseClient(
                 supabaseURL: AppConfig.supabaseURL!,
-                supabaseKey: AppConfig.supabaseKey!
+                supabaseKey: AppConfig.supabaseKey!,
+                options: Self.signInClientOptions
             )
             let auth = AuthStore(supabase: supabase)
             self.auth = auth

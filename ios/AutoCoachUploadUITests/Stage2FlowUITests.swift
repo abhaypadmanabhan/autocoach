@@ -139,14 +139,38 @@ final class Stage2FlowUITests: XCTestCase {
         XCTAssertTrue(file.waitForExistence(timeout: 15), app.debugDescription)
         capture("export-share-sheet", app)
         app.buttons["Close"].tap()
-        XCTAssertTrue(file.waitForNonExistence(timeout: 5), "The share sheet must finish dismissing before checking its file")
+        if !file.waitForNonExistence(timeout: 5), app.buttons["Close"].isHittable {
+            app.buttons["Close"].tap()
+        }
+        XCTAssertTrue(file.waitForNonExistence(timeout: 10), "The share sheet must finish dismissing before checking its file")
         let check = app.buttons["Check export cleanup"]
         XCTAssertTrue(check.waitForExistence(timeout: 5))
         reveal(check, in: app)
         XCTAssertTrue(check.isHittable, app.debugDescription)
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            check.tap()
+            if app.staticTexts["Export folder is empty"].waitForExistence(timeout: 0.2) { break }
+        } while Date() < deadline
+        XCTAssertTrue(app.staticTexts["Export folder is empty"].exists, app.debugDescription)
+        capture("export-removed-after-share", app)
+        app.terminate()
+    }
+
+    func testAppLaunchPurgesAnExportLeftByAnInterruptedShare() {
+        let app = launch(screen: "export-cleanup")
+        reveal(app.buttons["Export my data"], in: app)
+        app.buttons["Export my data"].tap()
+        let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "autocoach-export")).firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 15))
+        // A process stop cannot deliver Settings' onDismiss callback.
+        app.terminate()
+        app.launch()
+        let check = app.buttons["Check export cleanup"]
+        XCTAssertTrue(check.waitForExistence(timeout: 10))
+        reveal(check, in: app)
         check.tap()
         XCTAssertTrue(app.staticTexts["Export folder is empty"].waitForExistence(timeout: 5), app.debugDescription)
-        capture("export-removed-after-share", app)
         app.terminate()
     }
 

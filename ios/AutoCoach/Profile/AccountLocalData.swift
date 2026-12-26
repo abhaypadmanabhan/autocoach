@@ -11,6 +11,13 @@ struct AccountLocalData {
 
     private func deletionKey(_ userID: String) -> String { "acx.deletion.unknown." + userID.lowercased() }
 
+    var pendingUnknownDeletion: String? {
+        let prefix = "acx.deletion.unknown."
+        return preferences.dictionaryRepresentation().keys.sorted().first {
+            $0.hasPrefix(prefix) && preferences.bool(forKey: $0)
+        }.map { String($0.dropFirst(prefix.count)) }
+    }
+
     func markUnknownDeletion(userID: String) {
         preferences.set(true, forKey: deletionKey(userID))
     }

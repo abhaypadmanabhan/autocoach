@@ -91,6 +91,7 @@ final class Stage2ContractTests: XCTestCase {
         XCTAssertTrue(text.contains("Error reports already sent to Sentry are not removed"))
         XCTAssertTrue(text.contains("voice answers"))
         XCTAssertTrue(text.contains("on-device speech recognition"))
+        XCTAssertTrue(text.contains("On other phones or in other languages, audio is sent to Apple"))
         XCTAssertTrue(text.contains("account id and the time of deletion"))
         XCTAssertTrue(text.contains("old sign-ins stay refused"))
     }

@@ -182,7 +182,7 @@ enum PrivacyCopy {
                 "OpenRouter — routes document text and answers for quizzes, answer grading and search indexing to AI model hosts that keep nothing and may not train on it.",
                 "Langfuse — timings and costs of AI calls; no document or answer text from the live app.",
                 "Sentry — error reports.",
-                "Apple — voice answers are transcribed with on-device speech recognition where supported. On other phones, audio is sent to Apple for speech recognition.",
+                "Apple — voice answers are transcribed with on-device speech recognition where supported. On other phones or in other languages, audio is sent to Apple for speech recognition.",
                 "Vercel and Railway — application hosting."
             ])
         ]),

@@ -79,13 +79,26 @@ final class AuthStore {
         switch event {
         case .initialSession:
             if let user = session?.user { signedIn(as: user) }
-            else { state = .signedOut }
+            else {
+                state = .signedOut
+                finishUnknownDeletion()
+            }
         case .signedIn, .tokenRefreshed, .userUpdated:
             if let user = session?.user { signedIn(as: user) }
         case .signedOut, .userDeleted:
             needsAppleAgeConfirmation = false
             state = .signedOut
+            finishUnknownDeletion()
         default: break
+        }
+    }
+
+    /// The SDK can remove the session before a screen-owned request can retry.
+    private func finishUnknownDeletion() {
+        guard userID == nil, let id = localData.pendingUnknownDeletion else { return }
+        Task {
+            guard userID == nil, localData.hasUnknownDeletion(userID: id) else { return }
+            await accountDeleted(userID: id, notice: AccountDataController.unknownDeletionOutcome)
         }
     }
 
@@ -239,11 +252,18 @@ final class AuthStore {
 
     func accountDeleted(userID: String, notice: String) async {
         guard !discardDeletionIfAccountChanged(userID: userID) else { return }
+        let needsSignOut = self.userID == userID.lowercased()
         localData.clearCaches(userID: userID)
         accountNotice = notice
         signInErrorMessage = nil
         needsAppleAgeConfirmation = false
         state = .signedOut
+        // The SDK already removed an unknown-deletion session. Starting another
+        // asynchronous sign-out here could capture the next account's session.
+        if !needsSignOut {
+            await localData.cancelReminders()
+            return
+        }
         // System notification services must not hold the saved sign-in open.
         async let reminders: Void = localData.cancelReminders()
         try? await supabase.auth.signOut(scope: .local)

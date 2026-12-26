@@ -13,6 +13,8 @@ final class Fix1URLProtocol: URLProtocol, @unchecked Sendable {
         var body = Data("{}".utf8)
         var delay: TimeInterval = 0
         var error: URLError.Code?
+        var headers: [String: String] = [:]
+        var beforeDelivery: (@Sendable () -> Void)?
     }
     struct State {
         var requests: [URLRequest] = []
@@ -42,10 +44,11 @@ final class Fix1URLProtocol: URLProtocol, @unchecked Sendable {
             return state.respond(recorded)
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + reply.delay) { [self] in
+            reply.beforeDelivery?()
             guard !stopped.withLock({ $0 }) else { return }
             if let error = reply.error { client?.urlProtocol(self, didFailWithError: URLError(error)); return }
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: reply.status,
-                                                                httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+                                                                httpVersion: nil, headerFields: reply.headers)!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: reply.body)
             client?.urlProtocolDidFinishLoading(self)
         }
@@ -126,7 +129,12 @@ final class Fix1RegressionTests: XCTestCase {
     }
     private func accountModel() async throws -> (AccountDataController, AuthStore, SupabaseClient) {
         let (supabase, api, _) = try clients()
-        let auth = AuthStore(supabase: supabase)
+        let defaults = UserDefaults(suiteName: "fix1-account-\(UUID())")!
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        folders.append(folder)
+        let local = AccountLocalData(store: .init(directory: folder), balances: defaults, preferences: defaults,
+                                     consent: .init(defaults: defaults), cancelReminders: {})
+        let auth = AuthStore(supabase: supabase, localData: local)
         try await TestNetwork.wait { auth.state == .signedIn }
         return (AccountDataController(api: api, auth: auth), auth, supabase)
     }

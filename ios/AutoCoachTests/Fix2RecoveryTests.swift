@@ -123,6 +123,7 @@ final class Fix2RecoveryTests: XCTestCase {
             try await TestNetwork.wait { Fix1URLProtocol.state.withLock { $0.requests.contains { $0.url!.path == "/me" } } }
             await auth.signOut()
             await auth.signIn(email: "b@example.com", password: "password123")
+            cancellations = 0
             local.store.write(["private": "B's topics"], to: TodayModel.snapshotFileName)
             let export = AccountDataController.exportDirectory.appendingPathComponent("next-account.json")
             try FileManager.default.createDirectory(at: AccountDataController.exportDirectory, withIntermediateDirectories: true)
