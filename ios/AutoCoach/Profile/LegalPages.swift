@@ -160,6 +160,7 @@ enum PrivacyCopy {
         LegalSection(id: "01", title: "Data we collect", blocks: [
             .bullets([
                 "Account data. Your email address, name, and password (stored as a hash) via our authentication provider, Supabase.",
+                "Confirmations. We store when you confirmed you are 18 or older and when you agreed to AI processing.",
                 "Uploaded documents. PDF and PPTX files you upload, the text extracted from them, AI-generated titles and concept lists, and vector embeddings derived from that text.",
                 "Study activity. Quiz sessions, questions, your answers, correctness, mastery scores, XP, and daily usage counts.",
                 "Diagnostics. Error reports help us fix problems. The iPhone app does not send product analytics."
@@ -178,7 +179,7 @@ enum PrivacyCopy {
             .bullets([
                 "Supabase — authentication, database, and file storage.",
                 "Qdrant Cloud — the search index of your document text.",
-                "OpenRouter — routes document text and answers to AI model hosts that keep nothing and may not train on it.",
+                "OpenRouter — routes document text and answers for quizzes, answer grading and search indexing to AI model hosts that keep nothing and may not train on it.",
                 "Langfuse — timings and costs of AI calls; no document or answer text from the live app.",
                 "Sentry — error reports.",
                 "Vercel and Railway — application hosting."
@@ -187,7 +188,8 @@ enum PrivacyCopy {
         LegalSection(id: "04", title: "Retention & deletion", blocks: [
             .bullets([
                 "Deleting a document in the app removes the file, its extracted text chunks, and its vector embeddings.",
-                "Account and study data are kept while your account is active. Delete account in Settings removes your rows, files, search index and sign-in record. If some files cannot be removed immediately, sign-in is turned off and removal keeps retrying."
+                "Account and study data are kept while your account is active. Delete account in Settings removes your rows, files, search index and sign-in record. If some files cannot be removed immediately, sign-in is turned off and removal keeps retrying.",
+                "Error reports already sent to Sentry are not removed when you delete your account."
             ])
         ]),
         LegalSection(id: "05", title: "Your rights", blocks: [

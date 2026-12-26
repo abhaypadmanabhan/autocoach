@@ -85,6 +85,10 @@ final class Stage2ContractTests: XCTestCase {
         for removed in ["Moonshot", "OpenAI", "PostHog", "under 13"] { XCTAssertFalse(text.contains(removed), removed) }
         XCTAssertTrue(text.contains("Settings"))
         XCTAssertTrue(text.contains("18 and older"))
+        XCTAssertTrue(text.contains("when you confirmed you are 18 or older"))
+        XCTAssertTrue(text.contains("when you agreed to AI processing"))
+        XCTAssertTrue(text.contains("search indexing"))
+        XCTAssertTrue(text.contains("Error reports already sent to Sentry are not removed"))
     }
 
 }

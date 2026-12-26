@@ -44,6 +44,10 @@ final class Stage2FlowUITests: XCTestCase {
         XCTAssertFalse(pending.label.contains("Answer"), pending.label)
         XCTAssertTrue(unanswered.label.contains("Not answered"), unanswered.label)
         XCTAssertFalse(unanswered.label.contains("Answer"), unanswered.label)
+        for row in [pending, unanswered] {
+            XCTAssertFalse(row.label.contains("UNGRaded KEY"), row.label)
+            XCTAssertFalse(row.label.contains("UNGRaded EXPLANATION"), row.label)
+        }
         capture("unfinished-results-graded", app)
         app.swipeUp()
         capture("unfinished-results-pending", app)
@@ -89,13 +93,43 @@ final class Stage2FlowUITests: XCTestCase {
         app.terminate()
     }
 
-    func testExportOffersTheJSONFileInTheShareSheet() {
-        let app = launch(screen: "settings")
+    func testDeletionWithNoAnswerKeepsSessionAndAllowsRetry() {
+        let app = launch(screen: "settings", result: "delete-unknown")
+        openDelete(app)
+        typeDELETE(app)
+        app.buttons["Delete my account"].tap()
+        XCTAssertTrue(app.staticTexts["We got no answer, so we can't tell whether your account was deleted."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Delete my account"].isEnabled)
+        capture("delete-no-answer", app)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Delete account"].exists)
+        app.terminate()
+    }
+
+    func testUnauthorizedDeletionReturnsToWelcomeWithUnknownOutcome() {
+        let app = launch(screen: "settings", result: "delete-unauthorized")
+        openDelete(app)
+        typeDELETE(app)
+        app.buttons["Delete my account"].tap()
+        XCTAssertTrue(app.staticTexts["We got no answer, so we can't tell whether your account was deleted."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Continue with email"].exists)
+        capture("delete-unauthorized-welcome", app)
+        app.terminate()
+    }
+
+    func testExportOffersTheJSONFileAndRemovesItWhenShareCloses() {
+        let app = launch(screen: "export-cleanup")
         reveal(app.buttons["Export my data"], in: app)
         app.buttons["Export my data"].tap()
         let file = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "autocoach-export")).firstMatch
         XCTAssertTrue(file.waitForExistence(timeout: 15), app.debugDescription)
         capture("export-share-sheet", app)
+        app.buttons["Close"].tap()
+        let check = app.buttons["Check export cleanup"]
+        XCTAssertTrue(check.waitForExistence(timeout: 5))
+        check.tap()
+        XCTAssertTrue(app.staticTexts["Export folder is empty"].waitForExistence(timeout: 5))
+        capture("export-removed-after-share", app)
         app.terminate()
     }
 

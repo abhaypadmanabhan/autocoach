@@ -21,3 +21,19 @@ Google sign-in, direct profile reads, unrelated screen restyling.
 
 Assumptions: the shared examples define the wire contract; all proof is local.
 The orchestrator owns staging, repository scan/review and release gates.
+
+## Review fixes
+
+Agreement belongs to the signed-in account on this phone. Missing identity and a legacy
+phone-wide agreement both require consent. Closing an account removes that account's local
+agreement, Today snapshot, streak, credit ledger, XP balance and scheduled study reminders.
+Ordinary sign-out keeps local study data.
+
+Account deletion has a 30-second deadline. A refusal keeps the sign-in; a lost answer or
+502/504 says the outcome is unknown. A 401 clears the local sign-in and shows the same
+unknown-outcome sentence on Welcome. Logout sets UI state before waiting for the server.
+
+Registration retries only a per-minute refusal, three tries with the same grant and
+exponential waits. A lost answer or server failure sends the student to Library, because a
+document may already exist. Exports use a fixed temporary folder cleared on controller
+creation and share dismissal. Example payloads are excluded from the Release app.
