@@ -69,12 +69,12 @@ def is_pro(plan_type: str | None) -> bool:
 
 def consume_quiz_usage_or_429(user_id: str | UUID, day: str | None = None) -> int:
     """The database checks and counts all plans in the same statement."""
-    return limits.consume(user_id, "quiz")
+    return limits.consume(user_id, "quiz", day=day)
 
 
 def refund_quiz_usage(user_id: str | UUID, day: str) -> None:
     limits.give_back(user_id, "quiz", day=day)
 
 
-def enforce_review_limit_or_429(user_id: str | UUID) -> int:
-    return limits.consume(user_id, "review")
+def enforce_review_limit_or_429(user_id: str | UUID, day: str | None = None) -> int:
+    return limits.consume(user_id, "review", day=day)

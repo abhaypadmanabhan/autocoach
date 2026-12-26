@@ -90,7 +90,7 @@ def create_quiz_session(
             # selector to its due concepts. It does not use up the quiz quota;
             # it has its own daily cap.
             day = _get_today_str()
-            enforce_review_limit_or_429(user_id)
+            enforce_review_limit_or_429(user_id, day)
             try:
                 picked = pick_review_document(str(user_id))
                 if not picked:

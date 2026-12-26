@@ -25,7 +25,7 @@ def test_usage_helpers_never_bypass_count(monkeypatch, helper, key):
     consume=MagicMock(return_value=7)
     monkeypatch.setattr(limits,"consume",consume)
     assert helper("u") == 7
-    consume.assert_called_once_with("u",key)
+    consume.assert_called_once_with("u",key,day=None)
 
 def test_settings_parses_admin_emails_to_normalized_set():
     cfg=Settings(_env_file=None,qdrant_url="http://test",qdrant_api_key="test",admin_emails=" Owner@Example.com,second@example.com, ,OWNER@example.com ")

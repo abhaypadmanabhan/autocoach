@@ -48,7 +48,7 @@ def test_quiz_usage_calls_atomic_foundation(monkeypatch):
     consume = MagicMock(return_value=1)
     monkeypatch.setattr(limits, "consume", consume)
     assert usage.consume_quiz_usage_or_429("owner") == 1
-    consume.assert_called_once_with("owner", "quiz")
+    consume.assert_called_once_with("owner", "quiz", day=None)
 
 
 def test_unfinished_fixture_and_real_session_hide_keys(monkeypatch):

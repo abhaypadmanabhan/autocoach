@@ -200,6 +200,24 @@ def test_question_limit_refuses_before_count_and_models(world):
     assert query(world.url, "SELECT count(*) FROM public.user_daily_usage WHERE user_id=%s", (world.uid,)) == [(0,)]
 
 
+@pytest.mark.parametrize("mode", ["standard", "review"])
+def test_failed_start_crossing_midnight_refunds_the_counted_day(world, monkeypatch, mode):
+    # The route captured yesterday; the foundation's clock now says today.
+    monkeypatch.setattr(sessions, "_get_today_str", lambda: "2026-12-24")
+    monkeypatch.setattr(limits, "_day", lambda: "2026-12-25")
+    query(world.url, "UPDATE public.plan_limits SET value=0.01 WHERE plan='service' AND key='model_budget_usd_month'")
+    if mode == "review":
+        monkeypatch.setattr(sessions, "pick_review_document", lambda uid: (world.doc, [str(uuid4())]))
+        response = TestClient(app).post("/quiz/sessions/", json={"mode": "review"})
+        rows = query(world.url, "SELECT day::text,used FROM public.usage_counters WHERE user_id=%s AND key='review'", (world.uid,))
+    else:
+        response = world.start()
+        rows = query(world.url, "SELECT date::text,quizzes_used FROM public.user_daily_usage WHERE user_id=%s", (world.uid,))
+    assert response.status_code == 503
+    assert not world.transport.calls
+    assert rows == [("2026-12-24", 0)]
+
+
 def test_reserved_quiz_generates_and_grades_when_month_is_full(world, monkeypatch):
     response = world.start(3)
     assert response.status_code == 200, response.text

@@ -146,7 +146,7 @@ def test_quiz_usage_for_pro_is_counted(mocker):
     from app.services.usage import consume_quiz_usage_or_429
     uid = uuid4()
     assert consume_quiz_usage_or_429(uid) == 1
-    consume.assert_called_once_with(uid, "quiz")
+    consume.assert_called_once_with(uid, "quiz", day=None)
 
 
 from tests.money_fakes import offline_money  # explicit offline unit edges
