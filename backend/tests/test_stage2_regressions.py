@@ -648,3 +648,75 @@ def test_authorize_preserves_count_error_when_deletion_arrives_while_waiting(cle
     finally:
         blocker.close()
         authorizer.close()
+
+
+def _exact(url):
+    got = query(url, """SELECT m.month,m.spent = coalesce((SELECT sum(r.spent) FROM public.spend_reservations r WHERE r.month=m.month),0),
+      m.reserved = coalesce((SELECT sum(CASE WHEN r.status='open' THEN r.reserved ELSE r.spent END)
+      FROM public.spend_reservations r WHERE r.month=m.month),0),0<=m.spent AND m.spent<=m.reserved AND m.reserved<=m.budget
+      FROM public.model_months m ORDER BY month""")
+    assert all(all(row[1:]) for row in got), got
+
+
+def _rollover(url):
+    query(url, """INSERT INTO public.model_months(month,budget,reserved,spent)
+      SELECT (month-interval '1 month')::date,budget,reserved,spent FROM public.model_months;
+      UPDATE public.spend_reservations SET month=(month-interval '1 month')::date;
+      DELETE FROM public.model_months WHERE month=date_trunc('month',now() AT TIME ZONE 'UTC')::date""")
+
+
+def test_a_refused_start_does_not_close_one_of_the_five_started_quizzes(clean):
+    uid = user(clean)
+    query(clean, "UPDATE public.plan_limits SET value=5 WHERE plan='service' AND key='model_budget_usd_month'")
+    original = reserve(clean, uid, "started-0", "1", ttl=3600)
+    draw = rpc(clean, "stage2_spend_draw", original["id"], "0.1")
+    rpc(clean, "stage2_spend_settle", original["id"], draw["draw_id"], "0.1")
+    query(clean, "UPDATE public.spend_reservations SET expires_at=now()+interval '117 minutes',created_at=now()-interval '3 minutes' WHERE id=%s", (original["id"],))
+    for n in range(1, 5):
+        assert reserve(clean, uid, f"started-{n}", "1", ttl=7200 + n)["allowed"]
+    # Closing started-0 would free 0.9, which is not room for 1: the start is refused and nothing is closed.
+    assert reserve(clean, uid, "refused-sixth", "1") == {"allowed": False}
+    assert query(clean, "SELECT status FROM public.spend_reservations WHERE id=%s", (original["id"],)) == [("open",)]
+    assert rpc(clean, "stage2_spend_draw", original["id"], "0.1")["allowed"]
+    _exact(clean)
+
+
+def test_two_starts_at_the_turn_of_the_month_do_not_deadlock_around_expiry(clean):
+    uid = user(clean)
+    old = reserve(clean, uid, "old", "1")
+    _rollover(clean)
+    blocker = psycopg2.connect(clean)
+    early = psycopg2.connect(clean, application_name="rollover-early")
+    late = psycopg2.connect(clean, application_name="rollover-late")
+    try:
+        query(clean, "UPDATE public.spend_reservations SET expires_at=clock_timestamp()+interval '400 milliseconds' WHERE id=%s", (old["id"],))
+        with blocker.cursor() as c:
+            c.execute("SELECT 1 FROM public.model_months FOR UPDATE")
+        with early.cursor() as c:
+            c.execute("SELECT now()")  # this transaction's clock stops just before the old hold expires
+        query(clean, "SELECT pg_sleep(0.5)")
+
+        def start(conn, ref):
+            try:
+                with conn, conn.cursor() as c:
+                    c.execute("SET LOCAL statement_timeout='6s'")
+                    c.execute("SELECT public.stage2_spend_reserve(%s,'quiz',%s,1,7200)", (uid, ref))
+                    return c.fetchone()[0]
+            except psycopg2.Error as error:
+                return {"sqlstate": error.pgcode}
+        with ThreadPoolExecutor(2) as pool:
+            later = pool.submit(start, late, "late")
+            wait_for_lock(clean, "rollover-late", later)
+            earlier = pool.submit(start, early, "early")
+            deadline = time.monotonic() + 8
+            while not earlier.done():
+                if query(clean, "SELECT 1 FROM pg_stat_activity WHERE application_name='rollover-early' AND wait_event_type='Lock'"):
+                    break
+                assert time.monotonic() < deadline
+                time.sleep(0.005)
+            blocker.commit()
+            results = [earlier.result(10), later.result(10)]
+        assert not any("sqlstate" in result for result in results), results
+        _exact(clean)
+    finally:
+        blocker.close(); early.close(); late.close()

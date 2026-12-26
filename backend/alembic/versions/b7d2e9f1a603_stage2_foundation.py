@@ -144,18 +144,18 @@ END $$;
 CREATE OR REPLACE FUNCTION public.stage2_spend_reserve(p_user uuid,p_feature text,p_ref text,p_amount numeric,p_ttl integer DEFAULT 7200)
 RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE m public.model_months; r public.spend_reservations; mon date := date_trunc('month',now() AT TIME ZONE 'UTC')::date; a50 boolean; a80 boolean; cap numeric;
+  held integer; idle integer; freed numeric;
 BEGIN
  IF EXISTS(SELECT 1 FROM public.account_deletions WHERE user_id=p_user) THEN
    RETURN jsonb_build_object('allowed',false,'error','account_deleted');
  END IF;
  IF p_amount <= 0 OR p_ttl <= 0 THEN RAISE EXCEPTION 'positive amount and expiry required'; END IF;
+ -- Reserving and expiring are the only work that locks more than one month row (around the turn of
+ -- the month). They take this lock first, one at a time, so they cannot deadlock each other.
+ PERFORM pg_advisory_xact_lock(20261225,3);
  PERFORM public.stage2_spend_expire();
  SELECT value INTO STRICT cap FROM public.plan_limits WHERE plan='service' AND key='model_budget_usd_month';
  INSERT INTO public.model_months(month,budget) VALUES(mon,cap) ON CONFLICT DO NOTHING;
- -- Month rows are locked oldest first everywhere (expiry does the same), so a quiz start that closes
- -- one of the account's reservations from last month cannot deadlock with another start.
- PERFORM 1 FROM public.model_months WHERE month<mon AND month IN (SELECT o.month FROM public.spend_reservations o
-   WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open') ORDER BY month FOR UPDATE;
  SELECT * INTO m FROM public.model_months WHERE month=mon FOR UPDATE;
  -- A lowered budget stops new work without invalidating work already promised.
  UPDATE public.model_months SET budget=greatest(cap,reserved) WHERE month=mon;
@@ -167,16 +167,29 @@ BEGIN
    -- beyond those, at what they spent, when they are idle (no call in flight) and older than two minutes
    -- (a newer one is still being started); a resumed quiz reserves again. If five are still open the
    -- new one is refused, so one account never holds more than five.
-   FOR r IN SELECT * FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place
-       FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open') ranked
-     WHERE place>4 AND drawn=0 AND created_at<now()-interval '2 minutes' ORDER BY month, id LOOP
-     PERFORM public.stage2_spend_close(r.id);
-   END LOOP;
-   IF (SELECT count(*) FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz'
-        AND o.status='open') >= 5 THEN
+   -- A start that will be refused closes nothing: first see whether closing the idle ones leaves a
+   -- free place and room in the month for this one.
+   SELECT count(*), count(*) FILTER (WHERE place>4 AND drawn=0 AND created_at<now()-interval '2 minutes'),
+          coalesce(sum(reserved-spent) FILTER (WHERE place>4 AND drawn=0 AND created_at<now()-interval '2 minutes' AND month=mon),0)
+     INTO held, idle, freed
+     FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place
+       FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open') ranked;
+   IF held-idle >= 5 THEN
      RETURN jsonb_build_object('allowed',false);
    END IF;
-   SELECT * INTO m FROM public.model_months WHERE month=mon;
+   IF m.reserved-freed+p_amount <= cap THEN
+     FOR r IN SELECT * FROM (SELECT o.*, row_number() OVER (ORDER BY o.expires_at DESC, o.id DESC) AS place
+         FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz' AND o.status='open') ranked
+       WHERE place>4 AND drawn=0 AND created_at<now()-interval '2 minutes' ORDER BY month, id LOOP
+       PERFORM public.stage2_spend_close(r.id);
+     END LOOP;
+     -- One from last month can start a call between the count and the close.
+     IF (SELECT count(*) FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz'
+          AND o.status='open') >= 5 THEN
+       RETURN jsonb_build_object('allowed',false);
+     END IF;
+     SELECT * INTO m FROM public.model_months WHERE month=mon;
+   END IF;
  END IF;
  IF m.reserved+p_amount > cap THEN
    UPDATE public.model_months SET stopped_at=coalesce(stopped_at,now()) WHERE month=mon;
@@ -251,6 +264,7 @@ CREATE OR REPLACE FUNCTION public.stage2_spend_expire()
 RETURNS integer LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE r record; released integer := 0;
 BEGIN
+ PERFORM pg_advisory_xact_lock(20261225,3);
  FOR r IN SELECT id FROM public.spend_reservations WHERE status='open' AND expires_at<=now() ORDER BY month,id LOOP
    IF public.stage2_spend_finalize(r.id,true) THEN released := released+1; END IF;
  END LOOP;

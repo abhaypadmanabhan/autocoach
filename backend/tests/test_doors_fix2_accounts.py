@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import logging
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
@@ -236,3 +237,24 @@ def test_r3_old_document_with_a_live_worker_keeps_its_pointer_while_it_is_being_
         accounts.delete_document_data(uid, accounts.rows("documents", id=did)[0])
     daily_cleanup.run_once()
     assert query(db.url, "SELECT status,error_message FROM public.documents WHERE id=%s", (did,)) == [("processing", "deletion_pending")]
+
+
+def test_r4_a_late_upload_of_a_deleted_account_is_swept_even_after_its_retries_ended(world, monkeypatch):
+    db, uid, *_ = world
+    gid = str(uuid4()); path = f"{uid}/{gid}/late.pdf"
+    query(db.url, "INSERT INTO public.upload_grants(id,user_id,file_path,declared_bytes) VALUES (%s,%s,%s,1)", (gid, uid, path))
+    assert accounts.request_deletion(uid, "old-token")["status"] == "deleted"
+    assert query(db.url, "SELECT id FROM public.upload_grants WHERE file_path=%s", (path,)) == []
+    # A link issued before the deletion is used after it, and storage is down for the week of retries.
+    old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    query(db.url, "UPDATE public.account_deletions SET completed_at=now()-interval '8 days' WHERE user_id=%s", (uid,))
+    db.objects["documents"][path] = old
+    stranger = f"{uuid4()}/before-links.pdf"
+    db.objects["documents"][stranger] = old
+    retried = Mock()
+    monkeypatch.setattr(daily_cleanup, "cleanup_user_external", retried)
+    daily_cleanup.retry_deletions()
+    assert uid not in [call.args[0] for call in retried.call_args_list]  # the week of retries is over
+    daily_cleanup.sweep_orphans()
+    assert path not in db.objects["documents"]
+    assert stranger in db.objects["documents"]

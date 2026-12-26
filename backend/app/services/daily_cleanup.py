@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
+from uuid import UUID
 
 from fastapi import HTTPException
 
@@ -15,6 +16,15 @@ logger = logging.getLogger(__name__)
 def expire_uploads():
     paths = uploads.expire()
     remove_objects("documents", paths)
+
+
+def _account_was_deleted(folder: str) -> bool:
+    """Deleting an account removes its link rows, so a late upload is known by its account's folder."""
+    try:
+        owner = str(UUID(folder))
+    except ValueError:
+        return False
+    return bool(rows("account_deletions", user_id=owner))
 
 
 def sweep_orphans():
@@ -34,9 +44,9 @@ def sweep_orphans():
         if supabase_admin.table("documents").select("id").eq("file_path", path).limit(1).execute().data:
             continue
         grants = supabase_admin.table("upload_grants").select("status,expires_at").eq("file_path", path).execute().data or []
-        if not grants:
-            # No upload link was ever issued for this path, so the file is older than upload links.
-            # Removing files that were stored before this job existed needs the owner's yes.
+        if not grants and not _account_was_deleted(path.split("/", 1)[0]):
+            # No upload link is on record for this path and its account still exists, so the file
+            # is older than upload links. Removing those needs the owner's yes.
             continue
         now = datetime.now(timezone.utc)
         if any(g["status"] != "expired" and datetime.fromisoformat(g["expires_at"].replace("Z", "+00:00")) > now for g in grants):
