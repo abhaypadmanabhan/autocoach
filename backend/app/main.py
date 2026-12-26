@@ -78,7 +78,7 @@ if settings.sentry_dsn:
         )
         sentry_enabled = True
     except Exception as e:
-        logger.warning("Sentry client init failed: %s", e)
+        logger.warning("Sentry client init failed (%s)", type(e).__name__)
 
 
 

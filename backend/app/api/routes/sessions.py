@@ -177,8 +177,7 @@ def create_quiz_session(
     except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
-        logger.error(f"Failed to create quiz session: {e}")
-        logger.error("Failed to create quiz session: %s", e, exc_info=True)
+        logger.error("Failed to create quiz session for user %s (%s)", user_id, type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to create quiz session"
         )
@@ -222,8 +221,7 @@ def get_session_status(session_id: UUID, user_id=Depends(enforce_quiz_rate_limit
     except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
-        logger.error(f"Failed to get session status: {e}")
-        logger.error("Failed to get session status: %s", e, exc_info=True)
+        logger.error("Failed to get session %s status (%s)", session_id, type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to get session status"
         )
@@ -287,7 +285,7 @@ def get_current_quiz_question(
     except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
-        logger.error("Failed to get current question: %s", e, exc_info=True)
+        logger.error("Failed to get session %s current question (%s)", session_id, type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to get current question"
         )
@@ -355,7 +353,7 @@ def submit_quiz_answer(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
-        logger.error("Failed to submit answer: %s", e, exc_info=True)
+        logger.error("Failed to submit session %s question %s answer (%s)", session_id, question_id, type(e).__name__)
         raise HTTPException(
             status_code=500, detail="Failed to submit answer"
         )
@@ -394,7 +392,7 @@ def get_answer_verdict(
         status_code = 404 if "not found" in detail.lower() else 409
         raise HTTPException(status_code=status_code, detail=detail)
     except Exception as e:
-        logger.error("Failed to fetch answer verdict: %s", e, exc_info=True)
+        logger.error("Failed to fetch session %s answer verdict (%s)", session_id, type(e).__name__)
         raise HTTPException(status_code=500, detail="Failed to fetch answer verdict")
 
     r = result["result"]
@@ -442,7 +440,7 @@ def get_next_question(
     except (HTTPException, SpendCapReached):
         raise
     except Exception as e:
-        logger.error("Failed to fetch next question: %s", e, exc_info=True)
+        logger.error("Failed to fetch session %s next question (%s)", session_id, type(e).__name__)
         raise HTTPException(status_code=500, detail="Failed to fetch next question")
 
     status = result.get("status")

@@ -201,7 +201,8 @@ def test_production_logs_never_include_exception_text(paid, monkeypatch, caplog,
 
 
 def test_all_model_and_session_logs_accept_only_ids_and_exception_classes():
-    for module in (llm, embeddings, session_manager):
+    from app.api.routes import sessions, xp, onboarding, health
+    for module in (llm, embeddings, session_manager, sessions, xp, onboarding, health):
         tree = ast.parse(Path(module.__file__).read_text())
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
                  and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
@@ -209,6 +210,7 @@ def test_all_model_and_session_logs_accept_only_ids_and_exception_classes():
         assert calls
         for call in calls:
             location = f"{module.__name__}:{call.lineno}"
+            assert call.func.attr != "exception", location
             assert isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str), location
             assert not call.keywords, location
             for value in call.args[1:]:

@@ -84,7 +84,7 @@ def redeem_xp(
             raise RuntimeError("Quiz credit changed concurrently")
         
     except Exception as e:
-        logger.error(f"Failed to grant credit after deducting XP for user {user_id}: {e}")
+        logger.error("Failed to grant credit after deducting XP for user %s (%s)", user_id, type(e).__name__)
         # Attempt refund
         supabase_admin.table("users").update({"total_xp": current_xp}).eq(
             "id", str(user_id)
