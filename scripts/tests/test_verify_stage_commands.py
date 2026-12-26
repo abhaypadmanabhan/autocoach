@@ -13,7 +13,7 @@ class VerifyCommandsTests(unittest.TestCase):
     def test_list_and_usage_include_old_and_new_commands(self):
         result = subprocess.run([str(ROOT / "scripts/verify"), "--list"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        expected = ["upload-storage", "ios-upload", "ios-upload-ui", "stage-smoke", "env", "db-empty"]
+        expected = ["upload-storage", "ios-upload", "ios-upload-ui", "stage-smoke", "stage2-gates", "env", "db-empty"]
         self.assertEqual(result.stdout.splitlines(), expected)
         usage = subprocess.run([str(ROOT / "scripts/verify"), "unknown"], capture_output=True, text=True)
         self.assertEqual(usage.returncode, 2)

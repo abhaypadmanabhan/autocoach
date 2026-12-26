@@ -353,15 +353,25 @@ def _live_load_concepts(document_id: str) -> list[dict]:
 
 
 def _live_generate(document_id: str, concept: dict, requested_type: str, mode: str) -> Optional[dict]:
+    from uuid import uuid4
+    from app.core import spend
+    from app.core.supabase import supabase_admin
+    from app.services.session_manager import quiz_reservation_usd
     from app.services.quiz_generator import generate_single_question  # lazy
 
-    return generate_single_question(
-        document_id=document_id,
-        concept=concept,
-        difficulty="medium",
-        question_types=[requested_type],
-        verify=(mode != "q1"),
-    )
+    owners = supabase_admin.table("documents").select("user_id").eq("id", document_id).execute().data or []
+    if len(owners) != 1 or not owners[0].get("user_id"):
+        raise ValueError("Eval document has no trusted owner")
+    user_id = str(owners[0]["user_id"])
+    with spend.reservation(user_id, "eval_quiz", str(uuid4()), quiz_reservation_usd(1)):
+        return generate_single_question(
+            document_id=document_id,
+            user_id=user_id,
+            concept=concept,
+            difficulty="medium",
+            question_types=[requested_type],
+            verify=(mode != "q1"),
+        )
 
 
 def _live_solver(model: str) -> SolveFn:
