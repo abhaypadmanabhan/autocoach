@@ -106,7 +106,7 @@ def models(monkeypatch):
         monkeypatch.setattr(quiz_generator, "call_kimi", stub)
         monkeypatch.setattr(quiz_generator, "call_openai", lambda *_a, **_k: "")
         monkeypatch.setattr(
-            quiz_generator, "retrieve_for_concept", lambda _doc, _concept: [dict(PASSAGE)]
+            quiz_generator, "retrieve_for_concept", lambda _doc, _concept, **_kw: [dict(PASSAGE)]
         )
         fake_db = MagicMock()
         fake_db.table.return_value.select.return_value.eq.return_value.execute.return_value = (
@@ -388,7 +388,7 @@ def _delivered():
 def test_background_fill_does_not_store_quote_or_passages():
     fake_db = MagicMock()
     with patch.object(session_manager, "supabase_admin", fake_db):
-        session_manager._fill_ready_question("q-1", _delivered(), CONCEPT["id"], 1)
+        session_manager._fill_ready_question("q-1", _delivered(), CONCEPT["id"], 1, SESSION_ID, USER_ID)
 
     payload = fake_db.table.return_value.update.call_args.args[0]
     assert "source_quote" not in payload and "context_chunks" not in payload
@@ -413,7 +413,7 @@ def test_first_question_record_does_not_store_quote_or_passages():
 
 def test_background_generation_runs_full_verification():
     fake_db = MagicMock()
-    session = {"id": SESSION_ID, "status": "active", "total_questions": 5,
+    session = {"id": SESSION_ID, "user_id": USER_ID, "status": "active", "total_questions": 5,
                "document_id": DOC_ID, "difficulty": "medium", "session_type": "standard"}
     fake_db.table.return_value.select.return_value.eq.return_value.eq.return_value.execute.return_value = (
         SimpleNamespace(data=[session])
@@ -422,6 +422,7 @@ def test_background_generation_runs_full_verification():
          patch.object(session_manager, "_get_pending_eval", return_value=None), \
          patch.object(session_manager, "_recompute_session_counts", return_value=(1, 1)), \
          patch.object(session_manager, "_claim_generation_slot", return_value="q-2"), \
+         patch.object(session_manager, "_claim_generation_attempt", return_value=1), \
          patch.object(session_manager, "_select_next_concept", return_value=CONCEPT), \
          patch.object(session_manager, "_fill_ready_question") as fill, \
          patch.object(session_manager, "generate_single_question", return_value=_delivered()) as gen:
@@ -500,3 +501,6 @@ def test_nested_tag_fragments_cannot_rebuild_a_passage_tag(hostile):
     block = passages_block([f"before {hostile} after"])
     assert block.count("<passages>") == 1 and block.count("</passages>") == 1
     assert block.startswith("<passages>\n") and block.endswith("\n</passages>")
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges

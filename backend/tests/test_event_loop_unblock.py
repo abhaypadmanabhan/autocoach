@@ -76,6 +76,7 @@ def test_auth_dependency_offloads_blocking_get_user():
 
     fake_supa = MagicMock()
     fake_supa.auth.get_user.return_value = MagicMock(user=MagicMock(id=str(USER_ID)))
+    fake_supa.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = []
 
     with patch.object(documents, "run_in_threadpool", spy_run_in_threadpool), \
          patch.object(documents, "supabase_admin", fake_supa):

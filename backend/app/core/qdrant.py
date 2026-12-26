@@ -33,71 +33,35 @@ VECTOR_SIZE = 1536  # OpenAI text-embedding-3-small dimensions
 
 
 def ensure_collection_exists(collection_name: str = DEFAULT_COLLECTION_NAME) -> None:
-    """
-    Check if a collection exists in Qdrant, create it if not.
-
-    Args:
-        collection_name: Name of the collection to check/create.
-    """
-    try:
-        # Get list of existing collections
-        collections = qdrant_client.get_collections()
-        collection_names = [c.name for c in collections.collections]
-        
-        if collection_name in collection_names:
-            logger.info(f"Collection '{collection_name}' already exists")
-            return
-        
-        # Create collection
-        qdrant_client.create_collection(
-            collection_name=collection_name,
-            vectors_config=VectorParams(
-                size=VECTOR_SIZE,
-                distance=Distance.COSINE
-            )
-        )
-        logger.info(f"Created collection '{collection_name}' with vector size {VECTOR_SIZE}")
-        
-        # Create payload index for document_id to enable filtering
-        try:
-            qdrant_client.create_payload_index(
-                collection_name=collection_name,
-                field_name="document_id",
-                field_schema="keyword"
-            )
-            logger.info(f"Created payload index for document_id in '{collection_name}'")
-        except Exception as e:
-            # Index might already exist, which is fine
-            logger.info(f"Payload index creation note: {e}")
-    except Exception as e:
-        logger.error(f"Failed to ensure collection exists: {e}")
-        raise
+    names = {c.name for c in qdrant_client.get_collections().collections}
+    if collection_name not in names:
+        qdrant_client.create_collection(collection_name=collection_name,
+            vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE))
+    create_document_id_index(collection_name)
 
 
 def create_document_id_index(collection_name: str = DEFAULT_COLLECTION_NAME) -> None:
-    """
-    Create payload index for document_id field.
-    Call this once for existing collections.
+    # Qdrant treats creating an existing keyword index as an idempotent operation.
+    for key in ("document_id", "user_id"):
+        qdrant_client.create_payload_index(collection_name=collection_name,
+            field_name=key, field_schema="keyword", wait=True)
 
-    Args:
-        collection_name: Name of the collection to create index on.
-    """
-    try:
-        qdrant_client.create_payload_index(
-            collection_name=collection_name,
-            field_name="document_id",
-            field_schema="keyword"
-        )
-        logger.info(f"Created document_id index on '{collection_name}'")
-    except Exception as e:
-        logger.info(f"Index creation note: {e}")
+
+def owner_filter(user_id: str, document_id: str | None = None) -> Filter:
+    if not user_id or not str(user_id).strip():
+        raise ValueError("A vector owner is required")
+    conditions = [FieldCondition(key="user_id", match=MatchValue(value=str(user_id)))]
+    if document_id is not None:
+        conditions.append(FieldCondition(key="document_id", match=MatchValue(value=str(document_id))))
+    return Filter(must=conditions)
 
 
 def store_vectors(
     document_id: str,
     chunks: list[dict],
     embeddings: list[list[float]],
-    collection_name: str = DEFAULT_COLLECTION_NAME
+    collection_name: str = DEFAULT_COLLECTION_NAME,
+    *, user_id: str,
 ) -> list[str]:
     """
     Store vector embeddings in Qdrant.
@@ -111,6 +75,7 @@ def store_vectors(
     Returns:
         List of point IDs (UUIDs) that were stored.
     """
+    owner_filter(user_id, document_id)
     if not chunks or not embeddings:
         logger.warning("No chunks or embeddings to store")
         return []
@@ -133,6 +98,7 @@ def store_vectors(
                 vector=embedding,
                 payload={
                     "document_id": document_id,
+                    "user_id": str(user_id),
                     "content": chunk["content"],
                     "chunk_index": chunk["chunk_index"],
                     "metadata": metadata,
@@ -152,46 +118,40 @@ def store_vectors(
         logger.info(f"Stored {len(points)} vectors in collection '{collection_name}'")
         return point_ids
     except Exception as e:
-        logger.error(f"Failed to store vectors: {e}")
+        logger.error(f"Failed to store vectors: {type(e).__name__}")
         # A document whose upload stops part-way is marked failed; do not
         # leave its earlier batches behind as orphan points.
-        delete_document_vectors(document_id, collection_name)
+        delete_document_vectors(document_id, collection_name, user_id=user_id)
         raise
 
 
-def delete_document_vectors(
-    document_id: str,
-    collection_name: str = DEFAULT_COLLECTION_NAME
-) -> None:
-    """
-    Delete all vectors associated with a document from Qdrant.
+def delete_document_vectors(document_id: str, collection_name: str = DEFAULT_COLLECTION_NAME,
+                            *, user_id: str) -> None:
+    qdrant_client.delete(collection_name=collection_name,
+        points_selector=owner_filter(user_id, document_id), wait=True)
 
-    Args:
-        document_id: The ID of the document whose vectors should be deleted.
-        collection_name: Name of the Qdrant collection to delete from.
-    """
-    try:
-        qdrant_client.delete(
-            collection_name=collection_name,
-            points_selector=Filter(
-                must=[
-                    FieldCondition(
-                        key="document_id",
-                        match=MatchValue(value=document_id)
-                    )
-                ]
-            )
-        )
-        logger.info(f"Deleted vectors for document {document_id} from collection '{collection_name}'")
-    except Exception as e:
-        logger.warning(f"Failed to delete vectors for document {document_id}: {e}")
+
+def delete_user_vectors(user_id: str, collection_name: str = DEFAULT_COLLECTION_NAME) -> None:
+    qdrant_client.delete(collection_name=collection_name,
+        points_selector=owner_filter(user_id), wait=True)
+
+
+def delete_legacy_document_vectors(document_id: str, *, user_id: str,
+                                   collection_name: str = DEFAULT_COLLECTION_NAME) -> None:
+    """Only deletion recovery, after the caller proves document ownership in Postgres."""
+    from qdrant_client.models import IsEmptyCondition, PayloadField
+    owner_filter(user_id, document_id)
+    qdrant_client.delete(collection_name=collection_name, wait=True, points_selector=Filter(
+        must=[FieldCondition(key="document_id", match=MatchValue(value=document_id)),
+              IsEmptyCondition(is_empty=PayloadField(key="user_id"))]))
 
 
 def search_vectors(
     query_embedding: list[float],
     document_id: str,
     top_k: int = 5,
-    collection_name: str = DEFAULT_COLLECTION_NAME
+    collection_name: str = DEFAULT_COLLECTION_NAME,
+    *, user_id: str,
 ) -> list[dict]:
     """
     Search for similar vectors in Qdrant filtered by document_id.
@@ -210,19 +170,13 @@ def search_vectors(
         chunks.embedding_id at ingestion) and "metadata" is {"page": n} or
         {"slide": n}, or {} for points stored before page-aware ingestion.
     """
+    owner_filter(user_id, document_id)
     try:
         # Search in Qdrant using query_points (new API)
         results_wrapper = qdrant_client.query_points(
             collection_name=collection_name,
             query=query_embedding,
-            query_filter=Filter(
-                must=[
-                    FieldCondition(
-                        key="document_id",
-                        match=MatchValue(value=document_id)
-                    )
-                ]
-            ),
+            query_filter=owner_filter(user_id, document_id),
             limit=top_k
         )
         
@@ -243,7 +197,7 @@ def search_vectors(
         logger.info(f"Search found {len(results)} results for document {document_id}")
         return results
     except Exception as e:
-        logger.error(f"Failed to search vectors: {e}")
+        logger.error(f"Failed to search vectors: {type(e).__name__}")
         raise
 
 
@@ -251,7 +205,7 @@ def search_vectors(
 try:
     ensure_collection_exists()
 except Exception as e:
-    logger.error(f"Failed to initialize Qdrant collection: {e}")
+    logger.error(f"Failed to initialize Qdrant collection: {type(e).__name__}")
 
 
 async def keepalive_loop(interval_s: int) -> None:
@@ -274,7 +228,7 @@ async def keepalive_loop(interval_s: int) -> None:
                 await asyncio.to_thread(qdrant_client.get_collections)
                 logger.debug("Qdrant keep-alive ping ok")
             except Exception as e:
-                logger.warning("Qdrant keep-alive ping failed: %s", e)
+                logger.warning("Qdrant keep-alive ping failed: %s", type(e).__name__)
     except asyncio.CancelledError:
         logger.info("Qdrant keep-alive stopped")
         raise

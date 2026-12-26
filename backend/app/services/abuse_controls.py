@@ -3,12 +3,11 @@ from uuid import UUID
 from fastapi import HTTPException
 
 from app.core.supabase import supabase_admin
-from app.services.usage import has_unlimited
+from app.core import limits
 
 
 def enforce_max_documents(user_id: UUID, max_documents: int) -> None:
-    if has_unlimited(user_id):
-        return
+    max_documents = limits.limit_value("documents", limits.plan_of(user_id))
 
     response = (
         supabase_admin.table("documents")

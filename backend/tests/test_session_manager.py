@@ -658,7 +658,7 @@ def test_stale_heal_fails_closed_after_attempt_cap():
 
     fail_writes = [
         u for u in fake.updates
-        if u["table"] == "questions" and u["payload"].get("is_correct") is False
+        if u["table"] == "questions" and (u["payload"].get("eval_result") or {}).get("failed") is True
     ]
     assert len(fail_writes) == 1
     assert ("is", "is_correct", "null") in fail_writes[0]["filters"]
@@ -1020,7 +1020,8 @@ def test_is_semantically_duplicate_flags_near_identical():
     fake = _FakeSupabase(sessions=[_make_active_session()], questions=[prior])
     with patch.object(session_manager, "supabase_admin", fake), \
          patch.object(session_manager, "get_embeddings", return_value=[_IDENT]):
-        assert session_manager._is_semantically_duplicate("near dup", SESSION_ID) is True
+        with session_manager._quiz_reservation(_make_active_session()):
+            assert session_manager._is_semantically_duplicate("near dup", SESSION_ID) is True
 
 
 def test_is_semantically_duplicate_passes_distinct_question():
@@ -1030,7 +1031,8 @@ def test_is_semantically_duplicate_passes_distinct_question():
     fake = _FakeSupabase(sessions=[_make_active_session()], questions=[prior])
     with patch.object(session_manager, "supabase_admin", fake), \
          patch.object(session_manager, "get_embeddings", return_value=[_DISTINCT]):
-        assert session_manager._is_semantically_duplicate("distinct", SESSION_ID) is False
+        with session_manager._quiz_reservation(_make_active_session()):
+            assert session_manager._is_semantically_duplicate("distinct", SESSION_ID) is False
 
 
 def test_is_semantically_duplicate_fails_open_when_embedding_unavailable():
@@ -1040,7 +1042,8 @@ def test_is_semantically_duplicate_fails_open_when_embedding_unavailable():
     fake = _FakeSupabase(sessions=[_make_active_session()], questions=[prior])
     with patch.object(session_manager, "supabase_admin", fake), \
          patch.object(session_manager, "get_embeddings", return_value=[]):
-        assert session_manager._is_semantically_duplicate("q", SESSION_ID) is False
+        with session_manager._quiz_reservation(_make_active_session()):
+            assert session_manager._is_semantically_duplicate("q", SESSION_ID) is False
 
 
 def test_is_semantically_duplicate_ignores_rows_without_embedding():
@@ -1050,7 +1053,8 @@ def test_is_semantically_duplicate_ignores_rows_without_embedding():
     fake = _FakeSupabase(sessions=[_make_active_session()], questions=[no_emb])
     with patch.object(session_manager, "supabase_admin", fake), \
          patch.object(session_manager, "get_embeddings", return_value=[_IDENT]):
-        assert session_manager._is_semantically_duplicate("q", SESSION_ID) is False
+        with session_manager._quiz_reservation(_make_active_session()):
+            assert session_manager._is_semantically_duplicate("q", SESSION_ID) is False
 
 
 def test_is_semantically_duplicate_only_checks_recent_window():
@@ -1069,7 +1073,8 @@ def test_is_semantically_duplicate_only_checks_recent_window():
     assert session_manager.SEMANTIC_DEDUP_WINDOW == 3
     with patch.object(session_manager, "supabase_admin", fake), \
          patch.object(session_manager, "get_embeddings", return_value=[_IDENT]):
-        assert session_manager._is_semantically_duplicate("q", SESSION_ID) is False
+        with session_manager._quiz_reservation(_make_active_session()):
+            assert session_manager._is_semantically_duplicate("q", SESSION_ID) is False
 
 
 # --- generator retry (integration: consecutive Qs are not near-duplicates) ---
@@ -1182,3 +1187,6 @@ def test_generate_single_question_skips_dedup_without_session_id():
     dup_mock.assert_not_called()
     assert gen_mock.call_count == 1
     assert result["question_text"] == "Explain LSM trees."
+
+
+from tests.money_fakes import offline_money  # explicit offline unit edges

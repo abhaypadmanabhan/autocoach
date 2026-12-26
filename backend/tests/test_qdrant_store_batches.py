@@ -16,7 +16,7 @@ def _chunks(n):
 def test_large_document_is_upserted_in_bounded_batches():
     n = 2 * qdrant_module.UPSERT_BATCH_SIZE + 37
     with patch.object(qdrant_module.qdrant_client, "upsert") as upsert:
-        ids = qdrant_module.store_vectors("doc-id", _chunks(n), [[0.1] * 3] * n)
+        ids = qdrant_module.store_vectors("doc-id", _chunks(n), [[0.1] * 3] * n, user_id="u")
 
     sizes = [len(call.kwargs["points"]) for call in upsert.call_args_list]
     assert sizes == [qdrant_module.UPSERT_BATCH_SIZE, qdrant_module.UPSERT_BATCH_SIZE, 37]
@@ -31,6 +31,6 @@ def test_a_failed_batch_removes_the_points_already_stored():
         qdrant_module.qdrant_client, "upsert", side_effect=[None, RuntimeError("boom")]
     ), patch.object(qdrant_module, "delete_document_vectors") as cleanup:
         with pytest.raises(RuntimeError):
-            qdrant_module.store_vectors("doc-id", _chunks(n), [[0.1] * 3] * n)
+            qdrant_module.store_vectors("doc-id", _chunks(n), [[0.1] * 3] * n, user_id="u")
 
-    cleanup.assert_called_once_with("doc-id", "documents")
+    cleanup.assert_called_once_with("doc-id", "documents", user_id="u")

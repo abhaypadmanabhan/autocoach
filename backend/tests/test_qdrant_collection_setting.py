@@ -43,9 +43,9 @@ def staging(monkeypatch):
 
 def test_every_vector_call_uses_the_configured_collection(staging):
     staging.module.create_document_id_index()
-    staging.module.store_vectors("doc", [{"content": "c", "chunk_index": 0}], [[0.1]])
-    staging.module.search_vectors([0.1], "doc")
-    staging.module.delete_document_vectors("doc")
+    staging.module.store_vectors("doc", [{"content": "c", "chunk_index": 0}], [[0.1]], user_id="u")
+    staging.module.search_vectors([0.1], "doc", user_id="u")
+    staging.module.delete_document_vectors("doc", user_id="u")
 
     calls = [(name, kwargs) for name, _args, kwargs in staging.client.mock_calls if name != "get_collections"]
     assert {name for name, _ in calls} == {
@@ -57,7 +57,7 @@ def test_every_vector_call_uses_the_configured_collection(staging):
 def test_a_failed_upload_cleans_up_in_the_configured_collection(staging):
     staging.client.upsert.side_effect = RuntimeError("timeout")
     with pytest.raises(RuntimeError):
-        staging.module.store_vectors("doc", [{"content": "c", "chunk_index": 0}], [[0.1]])
+        staging.module.store_vectors("doc", [{"content": "c", "chunk_index": 0}], [[0.1]], user_id="u")
     assert staging.client.delete.call_args.kwargs["collection_name"] == COLLECTION
 
 
@@ -66,7 +66,7 @@ def test_the_health_probe_checks_the_configured_collection(staging):
         health = _load_fresh(health_module)
 
     status, _ = health._probe_qdrant()  # the cluster only has "documents"
-    assert COLLECTION in status
+    assert status == "error: LookupError"
 
     staging.client.get_collections.return_value = SimpleNamespace(
         collections=[SimpleNamespace(name=COLLECTION)]
@@ -84,6 +84,7 @@ def test_the_collection_defaults_to_the_production_name(monkeypatch):
 
 def _settings(monkeypatch, environment, collection=None):
     monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
     if collection is None:
         monkeypatch.delenv("QDRANT_COLLECTION", raising=False)
     else:
@@ -120,7 +121,7 @@ def test_other_environments_need_no_new_variable(monkeypatch, environment):
 
 def test_the_app_process_does_not_start_on_staging_without_a_collection(tmp_path):
     """The real import uvicorn makes, away from any local .env file."""
-    env = {**os.environ, "ENVIRONMENT": "staging", "PYTHONPATH": str(Path(__file__).parents[1])}
+    env = {**os.environ, "ENVIRONMENT": "staging", "OPENROUTER_API_KEY": "dummy", "PYTHONPATH": str(Path(__file__).parents[1])}
     env.pop("QDRANT_COLLECTION", None)
     started = subprocess.run(
         [sys.executable, "-c", "import app.main"],

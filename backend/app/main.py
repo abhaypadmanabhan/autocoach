@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import re
 from contextlib import asynccontextmanager
 
 # Configure logging FIRST, before importing any app modules. The Langfuse
@@ -29,6 +28,7 @@ from app.api.routes import (  # noqa: E402
     review,
     xp,
     onboarding,
+    me,
 )
 from app.config import get_settings  # noqa: E402
 from app.core.qdrant import keepalive_loop as qdrant_keepalive_loop  # noqa: E402
@@ -40,6 +40,30 @@ settings = get_settings()
 # Compute allowed origins BEFORE app creation
 cors_origins = settings.get_cors_origins()
 
+def _private_error_event(event, _hint):
+    """Error reports contain stack locations, never request data or locals."""
+    event.pop("request", None)
+    event.pop("user", None)
+    event.pop("breadcrumbs", None)
+    allowed = {"Monthly model budget reached 50%", "Monthly model budget reached 80%", "Model call cost exceeded its ceiling"}
+    message = event.pop("message", None)
+    extra = event.pop("extra", {})
+    logentry = event.pop("logentry", {})
+    if message in allowed:
+        event["message"] = message
+        if message == "Model call cost exceeded its ceiling":
+            event["extra"] = {key: value for key, value in extra.items()
+                              if key in {"actual_usd", "draw_usd"} and isinstance(value, (float, int))}
+    template = logentry.get("message")
+    if isinstance(template, str) and (template in allowed or (logentry.get("params") and "%" in template)):
+        event["logentry"] = {"message": template}
+    for exception in event.get("exception", {}).get("values", []):
+        exception["value"] = exception.get("type", "Error")
+        for frame in exception.get("stacktrace", {}).get("frames", []):
+            frame.pop("vars", None)
+    return event
+
+
 # Sentry initialization
 sentry_enabled = False
 if settings.sentry_dsn:
@@ -48,10 +72,14 @@ if settings.sentry_dsn:
         sentry_sdk.init(
             dsn=settings.sentry_dsn,
             environment=settings.environment,
+            send_default_pii=False,
+            max_request_body_size="never",
+            include_local_variables=False,
+            before_send=_private_error_event,
         )
         sentry_enabled = True
     except Exception as e:
-        logger.warning("Sentry client init failed: %s", e)
+        logger.warning("Sentry client init failed (%s)", type(e).__name__)
 
 
 
@@ -76,9 +104,17 @@ async def lifespan(app: FastAPI):
         qdrant_keepalive_loop(settings.qdrant_keepalive_interval_s)
     )
 
+    from app.services.daily_cleanup import loop as daily_cleanup_loop
+    daily_task = asyncio.create_task(daily_cleanup_loop())
+
     yield
 
     # Shutdown
+    daily_task.cancel()
+    try:
+        await daily_task
+    except asyncio.CancelledError:
+        pass
     keepalive_task.cancel()
     try:
         await keepalive_task
@@ -108,7 +144,7 @@ app.add_middleware(
     allow_credentials=settings.cors_allow_credentials,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
-    expose_headers=["Content-Length"],
+    expose_headers=["Content-Length", "Content-Disposition"],
     max_age=600,  # Cache preflight for 10 minutes
 )
 
@@ -129,6 +165,7 @@ app.include_router(sessions.router, prefix="/quiz/sessions", tags=["quiz-session
 app.include_router(review.router, prefix="/review", tags=["review"])
 app.include_router(xp.router, prefix="/xp", tags=["xp"])
 app.include_router(onboarding.router, prefix="/onboarding", tags=["onboarding"])
+app.include_router(me.router, prefix="/me", tags=["me"])
 
 
 @app.get("/")
@@ -137,31 +174,14 @@ async def root():
     return {"message": "AutoCoach API", "docs": "/docs"}
 
 
-# Truncate logged bodies to avoid leaking large payloads / PII into Railway
-# logs, and redact JWT-like tokens an attacker could plant in fields.
-_JWT_RE = re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+")
-_BODY_LOG_LIMIT = 200
-
-
-def _safe_body_for_log(body) -> str:
-    if isinstance(body, bytes):
-        body = body.decode("utf-8", errors="replace")
-    body = str(body)
-    body = _JWT_RE.sub("<jwt_redacted>", body)
-    if len(body) > _BODY_LOG_LIMIT:
-        body = body[:_BODY_LOG_LIMIT] + "...<truncated>"
-    return body
-
-
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     if request.method.upper() == "POST" and request.url.path.endswith("/answer"):
         logger.warning(
-            "422 validation error on %s %s | body=%s | errors=%s",
+            "422 validation error on %s %s | errors=%s",
             request.method,
             request.url.path,
-            _safe_body_for_log(exc.body),
-            exc.errors(),
+            [{"type": item["type"], "loc": item["loc"]} for item in exc.errors()],
         )
 
     return await request_validation_exception_handler(request, exc)

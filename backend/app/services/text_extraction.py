@@ -7,7 +7,9 @@ from pypdf import PdfReader
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
-from app.observability.langfuse import observe
+# Parsers run only inside a bounded child in the ingestion path.
+from app.services.file_validation import FileRejected, check_zip, ExtractionResult, MAX_EMBEDDED_CHARACTERS
+
 
 logger = logging.getLogger(__name__)
 
@@ -42,13 +44,7 @@ def sanitize_text(text: str) -> str:
     return ''.join(cleaned_chars)
 
 
-@observe(
-    name="text_extraction.pdf_pages",
-    as_type="span",
-    capture_input=False,
-    capture_output=False,
-)
-def extract_pdf_pages(file_bytes: bytes) -> tuple[list[dict], int]:
+def extract_pdf_pages(file_bytes: bytes | str, *, max_pages: int = 1500) -> ExtractionResult:
     """
     Extract text from a PDF, one unit per page.
 
@@ -58,26 +54,31 @@ def extract_pdf_pages(file_bytes: bytes) -> tuple[list[dict], int]:
         numbers. Returns ([], 0) if extraction fails.
     """
     try:
-        reader = PdfReader(BytesIO(file_bytes))
+        reader = PdfReader(BytesIO(file_bytes) if isinstance(file_bytes, bytes) else file_bytes)
+        if len(reader.pages) > max_pages:
+            raise FileRejected("This PDF has too many pages. Try a shorter file.")
         units = []
+        remaining = MAX_EMBEDDED_CHARACTERS
+        truncated = False
         for page_number, page in enumerate(reader.pages, 1):
+            if remaining <= 0:
+                truncated = True
+                break
             text = sanitize_text(page.extract_text() or "").strip()
+            truncated |= len(text) > remaining
+            text = text[:remaining]
+            remaining -= len(text)
             if text:
                 units.append({"text": text, "metadata": {"page": page_number}})
         page_count = len(reader.pages)
         logger.info(f"Extracted {len(units)} text pages of {page_count} from PDF")
-        return units, page_count
+        return ExtractionResult(units, page_count, truncated)
+    except FileRejected:
+        raise
     except Exception as e:
-        logger.error(f"Failed to extract text from PDF: {e}")
-        return [], 0
+        raise FileRejected("This PDF could not be read.") from e
 
 
-@observe(
-    name="text_extraction.pdf",
-    as_type="span",
-    capture_input=False,
-    capture_output=False,
-)
 def extract_text_from_pdf(file_bytes: bytes) -> tuple[str, int]:
     """
     Extract text from a PDF file.
@@ -109,10 +110,12 @@ def _table_lines(table) -> list[str]:
     return lines
 
 
-def _shape_lines(shape) -> list[str]:
+def _shape_lines(shape, depth: int = 0) -> list[str]:
     """Text of one shape: text frames, table cells, and grouped shapes."""
+    if depth > 10:
+        raise FileRejected("This presentation has too many nested groups.")
     if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-        return [line for child in shape.shapes for line in _shape_lines(child)]
+        return [line for child in shape.shapes for line in _shape_lines(child, depth + 1)]
     if getattr(shape, "has_table", False):
         return _table_lines(shape.table)
     if getattr(shape, "has_text_frame", False):
@@ -120,13 +123,7 @@ def _shape_lines(shape) -> list[str]:
     return []
 
 
-@observe(
-    name="text_extraction.pptx_slides",
-    as_type="span",
-    capture_input=False,
-    capture_output=False,
-)
-def extract_pptx_slides(file_bytes: bytes) -> tuple[list[dict], int]:
+def extract_pptx_slides(file_bytes: bytes | str, *, max_slides: int = 500, max_unzipped: int = 209715200) -> ExtractionResult:
     """
     Extract text from a PowerPoint file, one unit per slide.
 
@@ -140,9 +137,20 @@ def extract_pptx_slides(file_bytes: bytes) -> tuple[list[dict], int]:
         if extraction fails.
     """
     try:
-        presentation = Presentation(BytesIO(file_bytes))
+        source = BytesIO(file_bytes) if isinstance(file_bytes, bytes) else file_bytes
+        check_zip(source, max_unzipped)
+        if isinstance(source, BytesIO):
+            source.seek(0)
+        presentation = Presentation(source)
+        if len(presentation.slides) > max_slides:
+            raise FileRejected("This presentation has too many slides. Try a shorter file.")
         units = []
+        remaining = MAX_EMBEDDED_CHARACTERS
+        truncated = False
         for slide_number, slide in enumerate(presentation.slides, 1):
+            if remaining <= 0:
+                truncated = True
+                break
             title = slide.shapes.title
             lines = _shape_lines(title) if title is not None else []
             for shape in slide.shapes:
@@ -153,22 +161,20 @@ def extract_pptx_slides(file_bytes: bytes) -> tuple[list[dict], int]:
                 if notes:
                     lines.append(f"Notes: {notes}")
             text = sanitize_text("\n".join(lines)).strip()
+            truncated |= len(text) > remaining
+            text = text[:remaining]
+            remaining -= len(text)
             if text:
                 units.append({"text": text, "metadata": {"slide": slide_number}})
         slide_count = len(presentation.slides)
         logger.info(f"Extracted {len(units)} text slides of {slide_count} from PPTX")
-        return units, slide_count
+        return ExtractionResult(units, slide_count, truncated)
+    except FileRejected:
+        raise
     except Exception as e:
-        logger.error(f"Failed to extract text from PPTX: {e}")
-        return [], 0
+        raise FileRejected("This presentation could not be read.") from e
 
 
-@observe(
-    name="text_extraction.pptx",
-    as_type="span",
-    capture_input=False,
-    capture_output=False,
-)
 def extract_text_from_pptx(file_bytes: bytes) -> tuple[str, int]:
     """
     Extract text from a PowerPoint file.

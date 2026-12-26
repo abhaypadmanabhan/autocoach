@@ -9,8 +9,10 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ValidationError, field_validator
 
 from app.core.supabase import supabase_admin
+from app.services.work_stops import propagate_stop
 from app.observability.langfuse import observe
-from app.services.llm import call_kimi
+from app.services.llm import call_kimi, SpendCapReached, token_bound
+from app.services.prompt_material import strip_tags, material, MATERIAL_RULE
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +21,9 @@ DOCUMENT_CONTENT_OPEN_TAG = "<document_content>"
 DOCUMENT_CONTENT_CLOSE_TAG = "</document_content>"
 
 # Concept extraction reads the whole document when it fits this budget
-# (tokens estimated as chars / 4); larger documents are sampled in evenly
-# spaced windows that together stay inside it.
-CONCEPT_PROMPT_BUDGET_TOKENS = 300_000
-CHARS_PER_TOKEN = 4
+# using the same conservative token estimate as the charged model layer;
+# larger documents are sampled in evenly spaced windows inside it.
+CONCEPT_PROMPT_BUDGET_TOKENS = 800_000
 CONCEPT_SAMPLE_WINDOWS = 10
 # Room for 30 concepts, each with a description, reasons and evidence indices.
 CONCEPT_MAX_TOKENS = 12_000
@@ -61,9 +62,7 @@ class ExtractionResponse(BaseModel):
 
 def _sanitize_document_content(content: str) -> str:
     """Strip prompt envelope tags from untrusted document text."""
-    return content.replace(DOCUMENT_CONTENT_OPEN_TAG, "").replace(
-        DOCUMENT_CONTENT_CLOSE_TAG, ""
-    )
+    return strip_tags(content)
 
 
 def _chunk_entry(chunk: dict, position: int) -> str:
@@ -71,26 +70,26 @@ def _chunk_entry(chunk: dict, position: int) -> str:
     return f"[chunk {index}] {_sanitize_document_content(str(chunk.get('content', '')))}"
 
 
-def _select_concept_chunks(chunks: List[dict], budget_chars: int) -> List[dict]:
+def _select_concept_chunks(chunks: List[dict], budget_tokens: int) -> List[dict]:
     """
-    Every chunk when the document fits budget_chars; otherwise evenly spaced
+    Every chunk when the document fits budget_tokens; otherwise evenly spaced
     contiguous windows, the first starting at the first chunk and the last
-    ending at the last chunk, each holding at most budget_chars / windows.
+    ending at the last chunk, each holding at most budget_tokens / windows.
     """
-    sizes = [len(_chunk_entry(c, i)) + 2 for i, c in enumerate(chunks)]
-    if sum(sizes) <= budget_chars:
+    sizes = [token_bound(_chunk_entry(c, i) + "\n\n") for i, c in enumerate(chunks)]
+    if sum(sizes) <= budget_tokens:
         return chunks
 
     last = len(chunks) - 1
     windows = min(CONCEPT_SAMPLE_WINDOWS, len(chunks))
-    window_chars = budget_chars // windows
+    window_tokens = budget_tokens // windows
     picked: set[int] = set()
     for k in range(windows):
         anchor = round(k * last / (windows - 1)) if windows > 1 else 0
         step = -1 if k == windows - 1 and windows > 1 else 1
         used = 0
         i = anchor
-        while 0 <= i <= last and used + sizes[i] <= window_chars:
+        while 0 <= i <= last and used + sizes[i] <= window_tokens:
             picked.add(i)
             used += sizes[i]
             i += step
@@ -181,7 +180,8 @@ def _chunk_ids_by_index(document_id: str, indices: set[int]) -> dict[int, str]:
             .execute()
         )
     except Exception as e:
-        logger.error(f"[concepts] evidence lookup failed for document {document_id}: {e}")
+        propagate_stop(e)
+        logger.error(f"[concepts] evidence lookup failed for document {document_id}: {type(e).__name__}")
         return {}
     return {row["chunk_index"]: row["id"] for row in (res.data or [])}
 
@@ -202,15 +202,7 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
             logger.info(f"Concepts already exist for document {document_id}, skipping extraction.")
             return
 
-        sample_chunks = _select_concept_chunks(
-            chunks, CONCEPT_PROMPT_BUDGET_TOKENS * CHARS_PER_TOKEN
-        )
-        if len(sample_chunks) < len(chunks):
-            logger.warning(
-                f"[concepts] document {document_id} over budget: "
-                f"sampled {len(sample_chunks)}/{len(chunks)} chunks"
-            )
-        document_content = _build_document_content(sample_chunks)
+        document_content = _build_document_content([])
 
         system_prompt = (
             "You are an expert curriculum designer. Extract key learning concepts from study material.\n\n"
@@ -254,6 +246,12 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
             f'}}'
         )
 
+        system_prompt += "\n" + MATERIAL_RULE
+        fixed_tokens = token_bound(system_prompt + user_prompt) + 16
+        sample_chunks = _select_concept_chunks(chunks, max(0, CONCEPT_PROMPT_BUDGET_TOKENS - fixed_tokens))
+        if len(sample_chunks) < len(chunks):
+            logger.warning("Concept sample: document_id=%s chunks=%s/%s", document_id, len(sample_chunks), len(chunks))
+        user_prompt = user_prompt.replace(document_content, _build_document_content(sample_chunks), 1)
         logger.info("Calling Kimi for concept extraction...")
         response_text = call_kimi(system_prompt, user_prompt, max_tokens=CONCEPT_MAX_TOKENS)
 
@@ -275,7 +273,7 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
             data = json.loads(cleaned_text)
             extraction = ExtractionResponse(**data)
         except (json.JSONDecodeError, ValidationError) as e:
-            logger.error(f"Failed to parse LLM response: {e}\nResponse: {response_text}")
+            logger.error("Failed to parse LLM response: %s", type(e).__name__)
             return
 
         raw_concepts = extraction.concepts
@@ -310,7 +308,8 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
                     created_id = res.data[0]["id"]
                     name_to_id[concept["concept_name"]] = created_id
             except Exception as e:
-                logger.error(f"Failed to insert concept '{concept['concept_name']}': {e}")
+                propagate_stop(e)
+                logger.error("Failed to insert concept for document %s: %s", document_id, type(e).__name__)
 
         logger.info("Linking prerequisite concepts...")
         for concept in concepts:
@@ -333,14 +332,18 @@ def extract_concepts(document_id: str, chunks: List[dict]) -> None:
                         "parent_concept_id": parent_id
                     }).eq("id", current_id).execute()
                 except Exception as e:
-                    logger.error(f"Failed to link parent for concept '{concept['concept_name']}': {e}")
+                    propagate_stop(e)
+                    logger.error("Failed to link parent for document %s: %s", document_id, type(e).__name__)
 
         logger.info(f"Concept extraction completed for document {document_id}")
 
         generate_ai_title(document_id, concepts, chunks)
 
+    except SpendCapReached:
+        raise
     except Exception as e:
-        logger.exception(f"Unexpected error in concept extraction: {e}")
+        propagate_stop(e)
+        logger.error("Concept extraction failed (%s)", type(e).__name__)
 
 
 def generate_ai_title(document_id: str, concepts: List[dict], chunks: List[dict]) -> None:
@@ -374,24 +377,30 @@ def generate_ai_title(document_id: str, concepts: List[dict], chunks: List[dict]
 
             try:
                 ai_response = call_kimi(
-                    system_prompt="You are a helpful assistant that generates short document titles.",
-                    user_prompt=f"{prompt}\n\nText:\n{sample_text}",
+                    system_prompt="You are a helpful assistant that generates short document titles. " + MATERIAL_RULE,
+                    user_prompt=f"{prompt}\n\n" + material("title_input", sample_text),
                 )
                 new_title = ai_response.strip().replace('"', '').replace("Title:", "").strip()
+            except SpendCapReached:
+                raise
             except Exception as e:
-                logger.error(f"LLM title generation failed: {e}")
+                propagate_stop(e)
+                logger.error("LLM title generation failed (%s)", type(e).__name__)
 
         if new_title:
             if len(new_title) > 60:
                 new_title = new_title[:57] + "..."
 
-            logger.info(f"Setting AI title for document {document_id}: {new_title}")
+            logger.info("Setting AI title for document %s", document_id)
             supabase_admin.table("documents").update({"ai_title": new_title}).eq("id", document_id).execute()
         else:
             logger.warning("Failed to generate AI title.")
 
+    except SpendCapReached:
+        raise
     except Exception as e:
-        logger.error(f"Error generating AI title: {e}")
+        propagate_stop(e)
+        logger.error("AI title failed (%s)", type(e).__name__)
 
 
 def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
@@ -425,11 +434,12 @@ def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
             .execute()
         )
     except Exception as e:
+        propagate_stop(e)
         logger.error(
-            f"[concepts] Supabase query failed for concepts table: {type(e).__name__}: {e}"
+            "[concepts] Supabase query failed for concepts table: %s", type(e).__name__
         )
         raise HTTPException(
-            status_code=500, detail=f"Failed to query concepts table: {str(e)}"
+            status_code=500, detail="Failed to fetch concepts. Please try again."
         )
 
     # Validate response shape
@@ -492,9 +502,11 @@ def get_document_concepts(document_id: str, user_id: str) -> list[dict]:
             mastery_map = {m["concept_id"]: m for m in mastery_data}
 
     except Exception as e:
+
+        propagate_stop(e)
         # Log but don't fail - we can return concepts without mastery
         logger.warning(
-            f"[concepts] Mastery query failed (proceeding without mastery): {type(e).__name__}: {e}"
+            "[concepts] Mastery query failed (proceeding without mastery): %s", type(e).__name__
         )
         mastery_map = {}
 
@@ -586,11 +598,12 @@ def get_due_concepts(user_id: str, limit: int = 20) -> list[dict]:
                 selected_practice_col = practice_col
                 break
             except Exception as col_err:
+                propagate_stop(col_err)
                 logger.warning(
                     "[concepts] Due concept query failed using %s for user %s: %s",
                     practice_col,
                     user_id,
-                    col_err,
+                    type(col_err).__name__,
                 )
 
         # Final fallback: return weak concepts only if both practice columns are unavailable
@@ -669,5 +682,7 @@ def get_due_concepts(user_id: str, limit: int = 20) -> list[dict]:
         return result[:limit]
 
     except Exception as e:
-        logger.error(f"[concepts] Failed to fetch due concepts: {e}")
+
+        propagate_stop(e)
+        logger.error(f"[concepts] Failed to fetch due concepts: {type(e).__name__}")
         return []
