@@ -8,6 +8,7 @@ from langfuse import propagate_attributes
 
 from app.config import get_settings
 from app.core.supabase import supabase_admin
+from app.services.work_stops import propagate_stop
 from app.models.quiz import LLMQuestion
 from app.observability.langfuse import observe
 from app.services.question_checks import (
@@ -20,6 +21,7 @@ from app.services.question_checks import (
     solver_task,
     structural_problems,
 )
+from app.services.prompt_material import material, MATERIAL_RULE
 from app.services.retrieval import retrieve_for_concept, retrieve_relevant_chunks
 from app.services.llm import SpendCapReached, call_kimi, call_openai, tag_current_generation
 
@@ -37,7 +39,7 @@ STOP_WORDS = {
     "your", "his", "her", "our", "their", "not", "no", "as", "if", "so",
 }
 
-QUIZ_SYSTEM_PROMPT = """You are an expert tutor writing quiz questions. Write them from the provided content ONLY.
+QUIZ_SYSTEM_PROMPT = MATERIAL_RULE + "\n" + """You are an expert tutor writing quiz questions. Write them from the provided content ONLY.
 
 Rules:
 - Every question must be answerable from the content, and test what the content teaches, not trivia a reader could answer without it
@@ -166,6 +168,7 @@ def _call_quiz_llm(system_prompt: str, user_prompt: str) -> str:
     except SpendCapReached:
         raise
     except Exception as e:
+        propagate_stop(e)
         logger.warning("Kimi quiz generation failed, trying OpenAI fallback: %s", e)
         response = ""
 
@@ -216,6 +219,7 @@ def _distractor_concepts(document_id: str, concept_id: str) -> list[dict]:
             .execute()
         )
     except Exception as e:
+        propagate_stop(e)
         logger.warning("Could not load neighbouring concepts for %s: %s", concept_id, e)
         return []
     concepts = res.data or []
@@ -282,6 +286,7 @@ def _verification_failure(question: dict, passages: list[dict], solver: bool) ->
     except SpendCapReached:
         raise
     except Exception as e:
+        propagate_stop(e)
         logger.warning("[verify] solver call raised, delivering on the free checks: %s", e)
         return None
     if reply is None or not reply["answer"]:
@@ -341,7 +346,7 @@ def _verified_question(
         return _with_citation(question, passages)
     logger.info("[verify] question rejected (%s); regenerating once", failure)
 
-    retry = _regenerate(user_prompt + _REJECTED_SUFFIX.format(reason=failure), focus_concept_ids, passages)
+    retry = _regenerate(user_prompt + _REJECTED_SUFFIX.format(reason=material("rejection_reason", failure)), focus_concept_ids, passages)
     if retry is not None:
         failure = _verification_failure(retry, passages, solver)
         if failure is None:
@@ -349,7 +354,7 @@ def _verified_question(
     logger.info("[verify] retry rejected (%s); falling back to true/false", failure)
 
     fallback = _regenerate(
-        user_prompt + _TRUE_FALSE_FALLBACK_SUFFIX.format(reason=failure), focus_concept_ids, passages
+        user_prompt + _TRUE_FALSE_FALLBACK_SUFFIX.format(reason=material("rejection_reason", failure)), focus_concept_ids, passages
     )
     if fallback is not None and fallback.get("question_type") == "text_tf":
         failure = _verification_failure(fallback, passages, solver)
@@ -368,6 +373,7 @@ def _run_quiz_generation(
     focus_concept_ids: list[str] | None,
     verify_checks: bool = False,
     verify_solver: bool = False,
+    user_id: str | None = None,
 ) -> list[dict]:
     """Core generation logic for `generate_quiz_questions`, split out so the
     public function can wrap it in `propagate_attributes(...)` (#71) without
@@ -383,7 +389,7 @@ def _run_quiz_generation(
             for target in target_concepts:
                 seen = {c["chunk_index"] for c in chunks}
                 chunks.extend(
-                    c for c in retrieve_for_concept(document_id, target)
+                    c for c in retrieve_for_concept(document_id, target, user_id=user_id)
                     if c["chunk_index"] not in seen
                 )
         else:
@@ -399,6 +405,7 @@ def _run_quiz_generation(
             chunks = retrieve_relevant_chunks(
                 query=query,
                 document_id=document_id,
+                user_id=user_id,
                 top_k=top_k,
             )
 
@@ -412,7 +419,7 @@ def _run_quiz_generation(
         context_parts = []
         for i, chunk in enumerate(chunks, 1):
             context_parts.append(f"[Chunk {i}]\n{chunk['content']}")
-        context = "\n\n".join(context_parts)
+        context = material("document_content", "\n\n".join(context_parts))
 
         # Build user prompt
         types_str = ", ".join(question_types)
@@ -431,9 +438,9 @@ def _run_quiz_generation(
                 desc = c.get("description") or c.get("concept_description") or ""
                 cid = concept_id_map.get(name, "")
                 if desc:
-                    focus_details.append(f"- {name} (concept_id: \"{cid}\"): {desc}")
+                    focus_details.append(f"- {material('concept_name', name)} (concept_id: \"{cid}\"): {material('concept_description', desc)}")
                 else:
-                    focus_details.append(f"- {name} (concept_id: \"{cid}\")")
+                    focus_details.append(f"- {material('concept_name', name)} (concept_id: \"{cid}\")")
 
             focus_block = "\n".join(focus_details)
             distractor_block = ""
@@ -448,7 +455,7 @@ def _run_quiz_generation(
                     distractor_block = (
                         "\n\nDISTRACTOR MATERIAL (neighbouring concepts in this document: "
                         "build wrong options from true statements about these, never the answer):\n"
-                        + lines
+                        + material("neighbour_material", lines)
                     )
             focus_instruction = f"""
 
@@ -578,6 +585,7 @@ Return ONLY the JSON object {{"questions": [...]}} with no markdown formatting."
     except SpendCapReached:
         raise
     except Exception as e:
+        propagate_stop(e)
         logger.error(f"Failed to generate quiz questions: {e}")
         return []
 
@@ -630,6 +638,7 @@ def generate_quiz_questions(
             focus_concept_ids,
             verify_checks,
             verify_solver,
+            user_id,
         )
 
 
@@ -730,6 +739,7 @@ def generate_single_question(
         except SpendCapReached:
             raise
         except Exception as e:
+            propagate_stop(e)
             # Dedup is best-effort — a failure here must not drop the question.
             logger.warning(f"[dedup] semantic dedup check failed, using question as-is: {e}")
 

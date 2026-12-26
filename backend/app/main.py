@@ -29,6 +29,7 @@ from app.api.routes import (  # noqa: E402
     review,
     xp,
     onboarding,
+    me,
 )
 from app.config import get_settings  # noqa: E402
 from app.core.qdrant import keepalive_loop as qdrant_keepalive_loop  # noqa: E402
@@ -76,9 +77,17 @@ async def lifespan(app: FastAPI):
         qdrant_keepalive_loop(settings.qdrant_keepalive_interval_s)
     )
 
+    from app.services.daily_cleanup import loop as daily_cleanup_loop
+    daily_task = asyncio.create_task(daily_cleanup_loop())
+
     yield
 
     # Shutdown
+    daily_task.cancel()
+    try:
+        await daily_task
+    except asyncio.CancelledError:
+        pass
     keepalive_task.cancel()
     try:
         await keepalive_task
@@ -129,6 +138,7 @@ app.include_router(sessions.router, prefix="/quiz/sessions", tags=["quiz-session
 app.include_router(review.router, prefix="/review", tags=["review"])
 app.include_router(xp.router, prefix="/xp", tags=["xp"])
 app.include_router(onboarding.router, prefix="/onboarding", tags=["onboarding"])
+app.include_router(me.router, prefix="/me", tags=["me"])
 
 
 @app.get("/")

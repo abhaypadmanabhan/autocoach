@@ -43,9 +43,9 @@ def staging(monkeypatch):
 
 def test_every_vector_call_uses_the_configured_collection(staging):
     staging.module.create_document_id_index()
-    staging.module.store_vectors("doc", [{"content": "c", "chunk_index": 0}], [[0.1]])
-    staging.module.search_vectors([0.1], "doc")
-    staging.module.delete_document_vectors("doc")
+    staging.module.store_vectors("doc", [{"content": "c", "chunk_index": 0}], [[0.1]], user_id="u")
+    staging.module.search_vectors([0.1], "doc", user_id="u")
+    staging.module.delete_document_vectors("doc", user_id="u")
 
     calls = [(name, kwargs) for name, _args, kwargs in staging.client.mock_calls if name != "get_collections"]
     assert {name for name, _ in calls} == {
@@ -57,7 +57,7 @@ def test_every_vector_call_uses_the_configured_collection(staging):
 def test_a_failed_upload_cleans_up_in_the_configured_collection(staging):
     staging.client.upsert.side_effect = RuntimeError("timeout")
     with pytest.raises(RuntimeError):
-        staging.module.store_vectors("doc", [{"content": "c", "chunk_index": 0}], [[0.1]])
+        staging.module.store_vectors("doc", [{"content": "c", "chunk_index": 0}], [[0.1]], user_id="u")
     assert staging.client.delete.call_args.kwargs["collection_name"] == COLLECTION
 
 

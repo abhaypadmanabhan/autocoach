@@ -33,7 +33,8 @@ import logging
 import os
 from typing import Literal, Optional
 
-from langfuse import Langfuse, get_client, observe  # noqa: F401  (re-export observe)
+from langfuse import Langfuse, get_client, observe as _observe
+from functools import wraps
 
 from app.config import Settings, get_settings
 
@@ -51,6 +52,42 @@ logger = logging.getLogger(__name__)
 
 # Module-level singleton. ``None`` when the NOOP path is taken.
 langfuse: Optional[Langfuse] = None
+
+
+def observe(*args, **kwargs):
+    """Choose capture at invocation too, so a later environment change is safe."""
+    def decorate(fn):
+        @wraps(fn)
+        def wrapped(*a, **kw):
+            options = dict(kwargs)
+            if get_settings().environment.strip().lower() == "production":
+                options.update(capture_input=False, capture_output=False)
+                # The SDK records str(exception) even with capture disabled.
+                # Keep the original exception outside its decorator boundary.
+                @wraps(fn)
+                def protected(*pa, **pkw):
+                    try:
+                        return True, fn(*pa, **pkw)
+                    except Exception as error:
+                        try:
+                            get_client().update_current_span(level="ERROR", status_message=type(error).__name__)
+                        except Exception:
+                            pass
+                        return False, (error, error.__traceback__)
+                ok, value = _observe(*args, **options)(protected)(*a, **kw)
+                if not ok:
+                    error, traceback = value
+                    raise error.with_traceback(traceback)
+                return value
+            return _observe(*args, **options)(fn)(*a, **kw)
+        return wrapped
+    return decorate
+
+
+def safe_status_message(error: object) -> str:
+    if get_settings().environment.strip().lower() == "production":
+        return type(error).__name__ if isinstance(error, BaseException) else "ObservationError"
+    return str(error)
 
 
 def _missing_credential(settings: Settings) -> Optional[str]:

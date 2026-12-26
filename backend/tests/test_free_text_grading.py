@@ -122,7 +122,7 @@ def test_passages_reach_the_prompt_inside_their_tag():
     _, kimi, retrieve = _run(_grade(2), document_id=DOC_ID, chunks=chunks)
 
     retrieve.assert_called_once_with(
-        query=f"{QUESTION}\n{REFERENCE}", document_id=DOC_ID, top_k=4
+        query=f"{QUESTION}\n{REFERENCE}", document_id=DOC_ID, user_id=None, top_k=4
     )
     block = _between(_prompt(kimi), "<source_passages>", "</source_passages>")
     assert "In autumn, trees stop making chlorophyll." in block

@@ -398,7 +398,7 @@ def test_free_text_open_book_prompt_judges_the_reference_answer():
     question = {"question_type": "text_free", "question_text": "What do ribosomes do?",
                 "correct_answer": "They assemble proteins.", "context_chunks": CONTEXT}
     prompt = qq.open_book_prompt(question)
-    assert "Reference answer: They assemble proteins." in prompt
+    assert "Reference answer: <reference_answer>\nThey assemble proteins.\n</reference_answer>" in prompt
     assert '"supported" or "unsupported"' in prompt and '"quote"' in prompt
 
 
