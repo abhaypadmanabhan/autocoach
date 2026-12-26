@@ -37,7 +37,7 @@ final class DailyLimitTests: XCTestCase {
         let supabase = SupabaseClient(
             supabaseURL: URL(string: "https://storage.autocoach.test")!,
             supabaseKey: "fixture-publishable",
-            options: .init(auth: .init(storage: UploadSessionStorage(data: try JSONEncoder().encode(session)),
+            options: .init(auth: .init(storage: UploadSessionStorage(data: try JSONEncoder().encode(session)), storageKey: "fixture-session",
                                       autoRefreshToken: false, emitLocalSessionAsInitialSession: true),
                            global: .init(session: URLSession(configuration: configuration)))
         )
@@ -71,7 +71,8 @@ final class DailyLimitTests: XCTestCase {
         XCTAssertTrue(model.quotaBlocked)
         XCTAssertTrue(model.credits.ledger.serverExhausted)
         XCTAssertEqual(model.credits.total, 7)
-        XCTAssertNil(model.toast)
+        XCTAssertEqual(model.toast?.message, quizMessage)
+        XCTAssertEqual(model.toast?.kind, .info)
     }
 
     func testOnlyTheReviewTypeIsReadAsTheReviewCap() {

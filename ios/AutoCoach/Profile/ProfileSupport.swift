@@ -71,6 +71,10 @@ enum ProfileBalanceCache {
     private static let extraKey = "autocoach.credits.extra"
     private static let dayKey = "autocoach.credits.dayUTC"
 
+    static func clear(in defaults: UserDefaults = ProfileAppGroup.defaults) {
+        for key in [xpKey, usedKey, extraKey, dayKey] { defaults.removeObject(forKey: key) }
+    }
+
     static var totalXP: Int {
         get { ProfileAppGroup.defaults.integer(forKey: xpKey) }
         set { ProfileAppGroup.defaults.set(max(0, newValue), forKey: xpKey) }
@@ -302,6 +306,10 @@ enum ProfileSettingsStore {
     static var analyticsOptedOut: Bool {
         get { UserDefaults.standard.bool(forKey: analyticsKey) }
         set { UserDefaults.standard.set(newValue, forKey: analyticsKey) }
+    }
+
+    static func disableReminder(in defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: reminderEnabledKey)
     }
 
     static var reminderEnabled: Bool {

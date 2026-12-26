@@ -17,15 +17,30 @@ actor APIClient {
     private let supabase: SupabaseClient
     private let baseURL: URL
     private let session: URLSession
+    private let accountDeletionSession: URLSession
+    private let quizStartSession: URLSession
+    private let auth: AuthStore?
 
-    init(supabase: SupabaseClient, baseURL: URL, session: URLSession? = nil) {
+    init(supabase: SupabaseClient, baseURL: URL, session: URLSession? = nil, auth: AuthStore? = nil) {
         self.supabase = supabase
         self.baseURL = baseURL
+        self.auth = auth
         let config = URLSessionConfiguration.default
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 20
         config.waitsForConnectivity = true
         self.session = session ?? URLSession(configuration: config)
+        let deletionConfig = URLSessionConfiguration.default
+        deletionConfig.urlCache = nil
+        deletionConfig.timeoutIntervalForRequest = 30
+        deletionConfig.timeoutIntervalForResource = 30
+        self.accountDeletionSession = session ?? URLSession(configuration: deletionConfig)
+        let quizStartConfig = URLSessionConfiguration.default
+        quizStartConfig.urlCache = nil
+        quizStartConfig.timeoutIntervalForRequest = 90
+        quizStartConfig.timeoutIntervalForResource = 90
+        self.quizStartSession = session ?? URLSession(configuration: quizStartConfig)
     }
 
     // MARK: - Typed helpers
@@ -58,6 +73,29 @@ actor APIClient {
         _ = try await validated(path: path, method: "DELETE", query: query, body: nil)
     }
 
+    /// JSON-body deletion for account removal. It is deliberately never retried:
+    /// a lost response cannot tell us whether removal was accepted.
+    func delete<Req: Encodable & Sendable, T: Decodable & Sendable>(
+        _ path: String, body: Req
+    ) async throws -> T {
+        try await send(path: path, method: "DELETE", query: [], body: JSONEncoder().encode(body), retryUnauthorized: false)
+    }
+
+    struct Download: Sendable {
+        let data: Data
+        let filename: String
+    }
+
+    func download(_ path: String) async throws -> Download {
+        let (data, response) = try await validated(path: path, method: "GET", query: [], body: nil)
+        let header = response.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let supplied = header.components(separatedBy: "filename=").dropFirst().first?
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        // Never let a server-supplied filename select a directory.
+        let filename = supplied.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "autocoach-export.json"
+        return Download(data: data, filename: filename.isEmpty ? "autocoach-export.json" : filename)
+    }
+
     // MARK: - Core
 
     /// One request, with a single 401 → refresh → retry cycle baked in.
@@ -65,9 +103,10 @@ actor APIClient {
         path: String,
         method: String,
         query: [URLQueryItem],
-        body: Data?
+        body: Data?,
+        retryUnauthorized: Bool = true
     ) async throws -> T {
-        let data = try await validated(path: path, method: method, query: query, body: body)
+        let (data, _) = try await validated(path: path, method: method, query: query, body: body, retryUnauthorized: retryUnauthorized)
         if data.isEmpty {
             throw APIError.decoding("Empty response body")
         }
@@ -85,13 +124,15 @@ actor APIClient {
         path: String,
         method: String,
         query: [URLQueryItem],
-        body: Data?
-    ) async throws -> Data {
+        body: Data?,
+        retryUnauthorized: Bool = true
+    ) async throws -> (Data, HTTPURLResponse) {
         var refreshed = false
+        var requestUserID: String?
         while true {
-            let (data, response): (Data, URLResponse)
+            let (data, response, userID): (Data, URLResponse, String?)
             do {
-                (data, response) = try await perform(path: path, method: method, query: query, body: body)
+                (data, response, userID) = try await perform(path: path, method: method, query: query, body: body)
             } catch let err as APIError {
                 // `perform` raises typed errors of its own (e.g. `.configMissing`
                 // for an unbuildable URL). Blanket-wrapping them in `.network`
@@ -102,6 +143,7 @@ actor APIClient {
             } catch {
                 throw APIError.network(error.localizedDescription)
             }
+            requestUserID = requestUserID ?? userID
 
             // A non-HTTP `URLResponse` is reachable (custom URL protocols, some
             // proxy failures). Force-casting crashed the app; report it instead.
@@ -110,16 +152,28 @@ actor APIClient {
             }
 
             if http.statusCode == 401 {
-                if !refreshed {
+                // A reply for A must never refresh or close B's newer sign-in.
+                let currentUserID = supabase.auth.currentUser?.id.uuidString.lowercased()
+                if currentUserID != nil, currentUserID != requestUserID { throw APIError.unauthorized }
+                if retryUnauthorized, !refreshed {
                     refreshed = true
                     // Defense in depth: the SDK refreshes automatically, but a
                     // backend 401 means our JWT was rejected — force one refresh
                     // and retry the *same* request once.
-                    try? await supabase.auth.refreshSession()
+                    _ = try? await supabase.auth.refreshSession()
+                    if let current = supabase.auth.currentUser?.id.uuidString.lowercased(), current != requestUserID {
+                        throw APIError.unauthorized
+                    }
                     continue
                 }
                 // Still 401 after refresh — give up and route to login.
-                try? await supabase.auth.signOut()
+                if retryUnauthorized {
+                    let closed: Bool
+                    if let requestUserID, let auth { closed = await auth.accountRequestRefused(userID: requestUserID) }
+                    else { closed = false }
+                    let current = supabase.auth.currentUser?.id.uuidString.lowercased()
+                    if !closed, current == nil || current == requestUserID { try? await supabase.auth.signOut() }
+                }
                 throw APIError.unauthorized
             }
 
@@ -127,7 +181,9 @@ actor APIClient {
                 throw APIErrorDecoder.decode(status: http.statusCode, body: data)
             }
 
-            return data
+            if let userID { await auth?.accountRequestSucceeded(userID: userID) }
+
+            return (data, http)
         }
     }
 
@@ -137,7 +193,7 @@ actor APIClient {
         method: String,
         query: [URLQueryItem],
         body: Data?
-    ) async throws -> (Data, URLResponse) {
+    ) async throws -> (Data, URLResponse, String?) {
         var components = URLComponents()
         components.scheme = baseURL.scheme
         components.host = baseURL.host
@@ -153,17 +209,23 @@ actor APIClient {
 
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 15
+        let isAccountDeletion = method == "DELETE" && path == "/me"
+        let isQuizStart = method == "POST" && path == "/quiz/sessions/"
+        request.timeoutInterval = isAccountDeletion ? 30 : (isQuizStart ? 90 : 15)
         if body != nil {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
 
         // Attach bearer from the live session (SDK refreshes if expired).
+        let userID: String?
         if let session = try? await supabase.auth.session {
             request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
-        }
+            userID = session.user.id.uuidString.lowercased()
+        } else { userID = nil }
 
-        return try await session.data(for: request)
+        let networkSession = isAccountDeletion ? accountDeletionSession : (isQuizStart ? quizStartSession : session)
+        let (data, response) = try await networkSession.data(for: request)
+        return (data, response, userID)
     }
 }

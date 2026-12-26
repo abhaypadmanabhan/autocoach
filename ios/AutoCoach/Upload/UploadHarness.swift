@@ -8,6 +8,7 @@ import SwiftUI
 /// There is no stored login, and every session uses this protocol exclusively.
 struct UploadHarness: View {
     @State private var controller: DocumentUploadController
+    @State private var exportCleanupStatus = ""
     private let auth: AuthStore
     private let api: APIClient
     private let sampleURL: URL
@@ -24,17 +25,22 @@ struct UploadHarness: View {
         let supabase = SupabaseClient(
             supabaseURL: baseURL, supabaseKey: "fixture-publishable",
             options: .init(
-                auth: .init(storage: UploadFixtureSession(), autoRefreshToken: false,
+                auth: .init(storage: UploadFixtureSession(), storageKey: "fixture-session", autoRefreshToken: false,
                             emitLocalSessionAsInitialSession: true),
                 global: .init(session: session)
             )
         )
-        let api = APIClient(supabase: supabase, baseURL: baseURL, session: session)
+        let auth = AuthStore(supabase: supabase)
+        let api = APIClient(supabase: supabase, baseURL: baseURL, session: session, auth: auth)
+        let defaults = UserDefaults(suiteName: "uploadHarness")!
+        defaults.removePersistentDomain(forName: "uploadHarness")
+        let consent = UploadConsent(defaults: defaults)
+        if ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_CONSENT"] != "required" { consent.agree(for: "11111111-1111-1111-1111-111111111111") }
         self.api = api
-        auth = AuthStore(supabase: supabase)
+        self.auth = auth
         _controller = State(initialValue: DocumentUploadController(
-            api: api, supabase: supabase,
-            uploader: .init(baseURL: baseURL, apiKey: "fixture-publishable", configuration: configuration),
+            api: api, supabase: supabase, consent: consent,
+            uploader: .init(configuration: configuration),
             timing: .init(processingTimeout: ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"] == "timeout"
                           ? .seconds(10) : .seconds(120))
         ))
@@ -46,7 +52,33 @@ struct UploadHarness: View {
     }
 
     var body: some View {
-        if !sheetOnly, ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_LIBRARY"] == "1" {
+        if let screen = ProcessInfo.processInfo.environment["STAGE2_SCREEN"] {
+            if auth.state == .signedOut, screen == "settings" {
+                AuthFlowView(auth: auth)
+            } else {
+                NavigationStack {
+                    switch screen {
+                    case "settings", "export-cleanup":
+                        SettingsView(auth: auth, api: api)
+                            .safeAreaInset(edge: .bottom) {
+                                if screen == "export-cleanup" {
+                                    VStack {
+                                        Button("Check export cleanup") {
+                                            let files = try? FileManager.default.contentsOfDirectory(at: AccountDataController.exportDirectory, includingPropertiesForKeys: nil)
+                                            exportCleanupStatus = (files?.isEmpty ?? !FileManager.default.fileExists(atPath: AccountDataController.exportDirectory.path)) ? "Export folder is empty" : "Export file remains"
+                                        }
+                                        Text(exportCleanupStatus)
+                                    }.padding().background(ACXColor.surface)
+                                }
+                            }
+                    case "results": ResultsView(sessionId: "unfinished", api: api, onDone: {})
+                    case "signup": SignupView(auth: auth)
+                    case "apple-age": AppleAgeConfirmationView(auth: auth)
+                    default: WelcomeView(auth: auth)
+                    }
+                }
+            }
+        } else if !sheetOnly, ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_LIBRARY"] == "1" {
             MainTabView(auth: auth, api: api)
         } else {
             sheet
@@ -68,19 +100,22 @@ struct UploadHarness: View {
     }
 }
 
-private struct UploadFixtureSession: AuthLocalStorage {
-    func store(key: String, value: Data) throws {}
-    func remove(key: String) throws {}
-    func retrieve(key: String) throws -> Data? {
+private final class UploadFixtureSession: AuthLocalStorage, Sendable {
+    private let value: OSAllocatedUnfairLock<[String: Data]>
+    init() {
         let now = Date()
         let user = User(id: UUID(uuidString: "11111111-1111-1111-1111-111111111111")!,
                         appMetadata: [:], userMetadata: [:], aud: "authenticated",
                         createdAt: now, updatedAt: now)
-        return try JSONEncoder().encode(Session(
+        let data = try! JSONEncoder().encode(Session(
             accessToken: "fixture-access", tokenType: "bearer", expiresIn: 3600,
             expiresAt: now.timeIntervalSince1970 + 3600, refreshToken: "fixture-refresh", user: user
         ))
+        value = OSAllocatedUnfairLock(initialState: ["fixture-session": data])
     }
+    func store(key: String, value: Data) throws { self.value.withLock { $0[key] = value } }
+    func remove(key: String) throws { value.withLock { _ = $0.removeValue(forKey: key) } }
+    func retrieve(key: String) throws -> Data? { value.withLock { $0[key] } }
 }
 
 // URLProtocol inherits unchecked sendability; mutable cross-thread state is locked.
@@ -89,6 +124,8 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
     private struct State {
         var polls = 0
         var registered: RegisterDocumentRequest?
+        var requiredConsent = false
+        var registerAttempts = 0
     }
     private static let state = OSAllocatedUnfairLock(initialState: State())
 
@@ -101,13 +138,55 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
         var statusCode = 200
         let result = ProcessInfo.processInfo.environment["UPLOAD_FIXTURE_RESULT"]
         let path = request.url!.path
-        if path.hasPrefix("/storage/v1/object/documents/") {
+        if path == "/documents/upload-url" {
+            let shouldRefuse = Self.state.withLock { state in
+                if result == "consent-required", !state.requiredConsent {
+                    state.requiredConsent = true
+                    return true
+                }
+                return false
+            }
+            if shouldRefuse {
+                statusCode = 403
+                let fixture = try! JSONDecoder().decode(FixtureError.self, from: Self.fixture("error.consent-required"))
+                body = try! JSONEncoder().encode(fixture.body)
+            } else {
+                body = Self.fixture("upload-url.response")
+            }
+            delay = 0
+        } else if request.httpMethod == "PUT" {
             body = Data("{}".utf8)
-            let validKey = request.url!.lastPathComponent.range(
-                of: #"^[A-Za-z0-9!.*'() &$=@;:+,?-]+$"#, options: .regularExpression
-            ) != nil
-            statusCode = !validKey ? 400 : (result == "storage-failed" ? 500 : 200)
+            statusCode = result == "storage-failed" ? 500 : 200
             delay = result == "slow-upload" ? 30 : 8
+        } else if path == "/me/export" {
+            body = Self.fixture("me-export.response")
+            delay = 0
+        } else if path == "/me", request.httpMethod == "DELETE" {
+            switch result {
+            case "delete-failed": statusCode = 500
+            case "delete-unknown": statusCode = 502
+            case "delete-unauthorized": statusCode = 401
+            default: statusCode = 200
+            }
+            body = statusCode != 200 ? Data("{}".utf8) : Self.fixture(result == "delete-pending" ? "me-delete.pending.response" : "me-delete.response")
+            delay = 0
+        } else if path == "/auth/v1/logout" {
+            body = Data("{}".utf8)
+            delay = 0
+        } else if path == "/quiz/sessions/unfinished" {
+            var session = try! JSONDecoder().decode([String: JSONValue].self, from: Self.fixture("session.unfinished"))
+            if case .array(var questions) = session["questions"] {
+                for index in [1, 2] {
+                    if case .object(var row) = questions[index] {
+                        row["correct_answer"] = .string("UNGRaded KEY MUST STAY HIDDEN")
+                        row["explanation"] = .string("UNGRaded EXPLANATION MUST STAY HIDDEN")
+                        questions[index] = .object(row)
+                    }
+                }
+                session["questions"] = .array(questions)
+            }
+            body = try! JSONEncoder().encode(session)
+            delay = 0
         } else if path == "/documents" {
             let registered = Self.state.withLock { $0.registered }
             body = try! JSONEncoder().encode(DocumentListResponse(documents: registered.map {
@@ -147,7 +226,11 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
             case "register-rejected": rejection = "Registration rejected"
             default: rejection = nil
             }
-            if !isPoll, let rejection {
+            let registrationAttempt = isPoll ? 0 : Self.state.withLock { $0.registerAttempts += 1; return $0.registerAttempts }
+            if !isPoll, result == "register-503", registrationAttempt == 1 {
+                statusCode = 503
+                body = Data("{}".utf8)
+            } else if !isPoll, let rejection {
                 statusCode = 400
                 body = try! JSONEncoder().encode(["detail": rejection])
             } else {
@@ -169,12 +252,12 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
         let responseStatus = statusCode
         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [self] in
             guard !stopped.withLock({ $0 }) else { return }
-            if result == "interrupted", path.hasPrefix("/storage/") {
+            if result == "interrupted", request.httpMethod == "PUT" {
                 client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
                 return
             }
             let response = HTTPURLResponse(url: request.url!, statusCode: responseStatus,
-                                           httpVersion: nil, headerFields: nil)!
+                                           httpVersion: nil, headerFields: ["Content-Disposition": "attachment; filename=\"autocoach-export-2026-12-25.json\""])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: body)
             client?.urlProtocolDidFinishLoading(self)
@@ -188,6 +271,13 @@ private final class UploadFixtureProtocol: URLProtocol, @unchecked Sendable {
                  file_type: registration.file_type, file_size: registration.file_size,
                  status: status, ai_title: nil, session_id: nil, concept_count: nil,
                  created_at: "2026-12-07T00:00:00Z")
+    }
+
+    private struct FixtureError: Decodable { let body: JSONValue }
+
+    private static func fixture(_ name: String) -> Data {
+        let url = Bundle.main.url(forResource: name, withExtension: "json", subdirectory: "api-stage2")!
+        return try! Data(contentsOf: url)
     }
 
     private func requestBody() -> Data? {

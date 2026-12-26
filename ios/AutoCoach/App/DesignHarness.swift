@@ -48,7 +48,7 @@ struct DesignHarness: View {
                 CreditsSheet(api: api)
             }
             Tab("Profile", systemImage: "person.crop.circle", value: 1) {
-                NavigationStack { SettingsView(auth: auth) }
+                NavigationStack { SettingsView(auth: auth, api: api) }
             }
         }
         .tint(ACXColor.accent)

@@ -56,7 +56,7 @@ struct ResultsView: View {
         VStack(alignment: .leading, spacing: 10) {
             ScreenTitle("Results")
             Hairline()
-            Text("Session complete")
+            Text(status?.status == "active" ? "Session in progress" : "Session complete")
                 .font(ACXFont.display(28))
                 .foregroundStyle(ACXColor.ink)
                 .padding(.top, 6)
@@ -113,10 +113,12 @@ struct ResultsView: View {
                 .font(ACXFont.body(15))
                 .foregroundStyle(ACXColor.ink)
             if let userAnswer = q.user_answer, !userAnswer.isEmpty {
-                answerLine(label: "YOU", text: userAnswer, color: q.is_correct == true ? ACXColor.accent : ACXColor.error)
+                answerLine(label: "Your answer", text: userAnswer, color: q.is_correct == nil ? ACXColor.ink : (q.is_correct == true ? ACXColor.accent : ACXColor.error))
             }
-            answerLine(label: "Answer", text: q.correct_answer, color: ACXColor.ink)
-            if let explanation = q.explanation, !explanation.isEmpty {
+            if let answer = q.gradedAnswer {
+                answerLine(label: "Answer", text: answer, color: ACXColor.ink)
+            }
+            if let explanation = q.gradedExplanation, !explanation.isEmpty {
                 Text(explanation)
                     .font(ACXFont.body(13))
                     .foregroundStyle(ACXColor.muted)
@@ -125,6 +127,7 @@ struct ResultsView: View {
         .padding(.vertical, 12)
         .overlay(alignment: .bottom) { Hairline() }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("results-question-\(q.question_number)")
     }
 
     private func verdictLabel(_ q: SessionQuestionDetail) -> some View {
@@ -134,14 +137,14 @@ struct ResultsView: View {
         case false:
             return StatusPill("Incorrect", state: .failed)
         case nil:
-            return StatusPill("Not graded", state: .pending)
+            return StatusPill(q.pendingLabel, state: .pending)
         }
     }
 
     private func answerLine(label: String, text: String, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(ACXFont.monoBold(10)).kerning(1.2).foregroundStyle(ACXColor.muted)
-            Text(text).font(ACXFont.body(14)).foregroundStyle(color)
+            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(ACXColor.muted)
+            Text(text).font(.body).foregroundStyle(color)
         }
     }
 

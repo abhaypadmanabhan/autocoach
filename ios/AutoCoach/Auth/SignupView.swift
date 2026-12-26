@@ -23,6 +23,7 @@ struct SignupView: View {
     @State private var password: String = ""
     @State private var emailProblem: String?
     @State private var passwordProblem: String?
+    @State private var ageConfirmed = false
     @State private var submitting = false
     @State private var duplicate = false
     @State private var failure: String?
@@ -36,7 +37,7 @@ struct SignupView: View {
         case idle, sending, sent, throttled, failed(String)
     }
 
-    private var isValid: Bool { AuthValidation.isValidSignup(email: email, password: password) }
+    private var isValid: Bool { AuthValidation.isValidSignup(email: email, password: password, ageConfirmed: ageConfirmed) }
 
     var body: some View {
         ScrollView {
@@ -72,7 +73,7 @@ struct SignupView: View {
                     .submitLabel(.next)
                     .onSubmit { focused = .password }
 
-                ACXField(label: "Password", text: $password, placeholder: "AT LEAST 8 CHARACTERS",
+                ACXField(label: "Password", text: $password, placeholder: "At least 8 characters",
                          keyboardType: .default, textContentType: .newPassword,
                          isSecure: true, revealToggle: true, problem: passwordProblem)
                     .focused($focused, equals: .password)
@@ -88,6 +89,12 @@ struct SignupView: View {
                 case nil:       break
                 }
             }
+
+            Toggle("I am 18 or older", isOn: $ageConfirmed)
+                .font(.body)
+                .tint(ACXColor.accent)
+                .padding(.top, 24)
+                .accessibilityIdentifier("signup-age")
 
             if duplicate { duplicateBlock.padding(.top, 24) }
 
@@ -110,7 +117,7 @@ struct SignupView: View {
             .padding(.top, 28)
 
             Button(action: onSignIn) {
-                Text("ALREADY HAVE AN ACCOUNT? → SIGN IN")
+                Text("Already have an account? Sign in")
                     .font(ACXFont.bodySemibold(15))
                     .kerning(1.0)
                     .foregroundStyle(ACXColor.ink)
@@ -176,7 +183,7 @@ struct SignupView: View {
                 .buttonStyle(GhostButtonStyle())
 
                 Button(action: onSignIn) {
-                    Text("← BACK TO SIGN IN")
+                    Text("Back to sign in")
                         .font(ACXFont.bodySemibold(15))
                         .kerning(1.0)
                         .foregroundStyle(ACXColor.ink)
@@ -235,14 +242,15 @@ struct SignupView: View {
     // MARK: - Actions
 
     private func submit() async {
-        guard !submitting, isValid else { return }
+        guard !submitting else { return }
         focused = nil
+        guard isValid else { return }
         submitting = true
         duplicate = false
         failure = nil
         let address = AuthValidation.normalized(email)
 
-        switch await auth.signUp(email: address, password: password) {
+        switch await auth.signUp(email: address, password: password, ageConfirmed: ageConfirmed) {
         case .signedIn:
             // `AuthStore.state` flipped; the root router takes it from here.
             break

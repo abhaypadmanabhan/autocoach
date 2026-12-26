@@ -8,6 +8,13 @@ import Supabase
 struct AppRoot: View {
     @State private var auth: AuthStore?
     @State private var api: APIClient?
+    @State private var didPurgeExports = false
+
+    static var signInClientOptions: SupabaseClientOptions {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = nil
+        return .init(global: .init(session: URLSession(configuration: configuration)))
+    }
 
     var body: some View {
         Group {
@@ -22,16 +29,22 @@ struct AppRoot: View {
             #endif
         }
         .task {
+            if !didPurgeExports {
+                AccountDataController.purgeAbandonedExports()
+                didPurgeExports = true
+            }
             #if DEBUG
             guard !ProcessInfo.processInfo.arguments.contains("-uploadHarness") else { return }
             #endif
             guard auth == nil, api == nil, AppConfig.isConfigured else { return }
             let supabase = SupabaseClient(
                 supabaseURL: AppConfig.supabaseURL!,
-                supabaseKey: AppConfig.supabaseKey!
+                supabaseKey: AppConfig.supabaseKey!,
+                options: Self.signInClientOptions
             )
-            auth = AuthStore(supabase: supabase)
-            api = APIClient(supabase: supabase, baseURL: AppConfig.backendBaseURL)
+            let auth = AuthStore(supabase: supabase)
+            self.auth = auth
+            api = APIClient(supabase: supabase, baseURL: AppConfig.backendBaseURL, auth: auth)
         }
     }
 
@@ -116,7 +129,11 @@ struct RootView: View {
                 // inheriting the previous account's answer.
                 .onAppear { gate = .probing }
         case .signedIn:
-            signedInBody
+            if auth.needsAppleAgeConfirmation {
+                AppleAgeConfirmationView(auth: auth)
+            } else {
+                signedInBody
+            }
         }
     }
 
