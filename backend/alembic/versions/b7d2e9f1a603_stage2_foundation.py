@@ -168,6 +168,11 @@ BEGIN
      WHERE place>1 AND drawn=0 AND (created_at<now()-interval '2 minutes' OR place>4) LOOP
      PERFORM public.stage2_spend_close(r.id);
    END LOOP;
+   -- Reservations with a call in flight cannot be closed, so they could pile up past five: refuse instead.
+   IF (SELECT count(*) FROM public.spend_reservations o WHERE o.user_id=p_user AND o.feature='quiz'
+        AND o.status='open' AND o.month=mon) >= 5 THEN
+     RETURN jsonb_build_object('allowed',false);
+   END IF;
    SELECT * INTO m FROM public.model_months WHERE month=mon;
  END IF;
  IF m.reserved+p_amount > cap THEN
