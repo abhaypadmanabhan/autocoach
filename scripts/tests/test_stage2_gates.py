@@ -334,6 +334,8 @@ class Stack:
                 return 404, {"detail": "Session not found"}, {}
             if path.endswith("/answer"):
                 q = next(row for row in self.tables["questions"] if row["id"] == query["question_id"][0])
+                if method == "GET" and q["user_answer"] is None:
+                    return 409, ({"correct_answer": "private key"} if self.broken == "verdict-key" else {"detail": "Question not answered"}), {}
                 q.update(user_answer=body["answer"], is_correct=True, status="answered")
                 if q["question_number"] == session["total_questions"]:
                     session["status"] = "completed"
@@ -357,6 +359,10 @@ class Stack:
                     item = {key: row.get(key) for key in template["sessions"][0]}
                     item["questions"] = [{key: q.get(key) for key in template["sessions"][0]["questions"][0]}
                         for q in self.session(row["id"])["questions"]]
+                    if self.broken == "export-key":
+                        for q in item["questions"]:
+                            if q["is_correct"] is None:
+                                q["correct_answer"] = "private key"
                     exported["sessions"].append(item)
             return 200, exported, {"Content-Disposition": 'attachment; filename="autocoach-export-' + now()[:10] + '.json"'}
         if path == "/me" and method == "DELETE":
@@ -452,6 +458,18 @@ class GatesTests(unittest.TestCase):
 
     def test_gate7_detects_ungraded_keys(self):
         self.assert_gate(7, True)
+
+    def test_gate1_detects_a_key_in_the_unfinished_export(self):
+        with Stack(broken="export-key") as stack:
+            code, output = self.run_gate(stack, "--only", "1")
+            self.assertEqual(code, 1, output)
+            self.assertIn("ungraded question exposed", output)
+
+    def test_gate1_detects_a_key_in_the_unanswered_verdict_door(self):
+        with Stack(broken="verdict-key") as stack:
+            code, output = self.run_gate(stack, "--only", "1")
+            self.assertEqual(code, 1, output)
+            self.assertIn("ungraded question exposed", output)
 
     def test_default_runs_all_and_selectable_subset_runs_only_requested(self):
         with Stack() as stack:

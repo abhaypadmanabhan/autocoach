@@ -436,6 +436,10 @@ class Gates:
         self.http("POST", self.backend, "/documents/register", user=a, body={
             "upload_id": foreign_grants[0]["id"], "file_path": foreign["file_path"],
             "filename": foreign["filename"], "file_type": foreign["file_type"], "file_size": foreign["file_size"]}, expected=(403, 404))
+        self.no_key(self.api("GET", "/me/export", a))
+        verdict = self.http("GET", self.backend, "/quiz/sessions/" + sa["session_id"] +
+            "/answer?wait_ms=0&question_id=" + sa["first_question"]["question_id"], user=a, expected=(409,))[1]
+        self.no_key(verdict)
         self.no_key(self.api("GET", "/quiz/sessions/" + sa["session_id"], a))
         for suffix in ("/current", "/next?wait_ms=1000"):
             self.no_key(self.api("GET", "/quiz/sessions/" + sa["session_id"] + suffix, a))
@@ -460,7 +464,7 @@ class Gates:
             for item in value:
                 cls.no_key(item)
         elif isinstance(value, dict):
-            if "question_type" in value and value.get("is_correct") is None:
+            if value.get("is_correct") is None:
                 require(value.get("correct_answer") is None and value.get("explanation") is None, "ungraded question exposed its answer or explanation")
             for item in value.values():
                 if isinstance(item, (list, dict)):
