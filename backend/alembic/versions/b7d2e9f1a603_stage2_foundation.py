@@ -421,7 +421,9 @@ UPDATE storage.buckets SET file_size_limit=20971520,allowed_mime_types=ARRAY['ap
 INSERT INTO storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 VALUES('avatars','avatars',true,2097152,ARRAY['image/png','image/jpeg','image/webp']::text[])
 ON CONFLICT(id) DO UPDATE SET public=true,file_size_limit=excluded.file_size_limit,allowed_mime_types=excluded.allowed_mime_types;
-CREATE POLICY public_read ON storage.objects FOR SELECT TO PUBLIC USING(bucket_id='avatars');
+-- The bucket is public, so a picture is served by its public address without this table.
+-- Reading rows here is listing: each account may list only its own folder.
+CREATE POLICY read_own_avatar ON storage.objects FOR SELECT TO authenticated USING(bucket_id='avatars' AND (storage.foldername(name))[1]=(SELECT auth.uid())::text);
 CREATE POLICY upload_own_avatar ON storage.objects FOR INSERT TO authenticated WITH CHECK(bucket_id='avatars' AND name=(SELECT auth.uid())::text || '/avatar.png');
 CREATE POLICY update_own_avatar ON storage.objects FOR UPDATE TO authenticated USING(bucket_id='avatars' AND name=(SELECT auth.uid())::text || '/avatar.png') WITH CHECK(bucket_id='avatars' AND name=(SELECT auth.uid())::text || '/avatar.png');
 CREATE POLICY delete_own_avatar ON storage.objects FOR DELETE TO authenticated USING(bucket_id='avatars' AND (storage.foldername(name))[1]=(SELECT auth.uid())::text);

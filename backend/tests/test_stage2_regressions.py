@@ -321,11 +321,20 @@ def test_avatar_delete_stays_inside_owners_folder(clean):
     assert query(clean, "SELECT count(*) FROM storage.objects WHERE name=%s", (f"{a}/avatar.png",)) == [(0,)]
 
 
+def test_avatar_rows_can_be_listed_only_by_their_owner(clean):
+    a, b = user(clean), user(clean)
+    for uid in (a, b):
+        query(clean, "INSERT INTO storage.objects(bucket_id,name) VALUES ('avatars',%s)", (f"{uid}/avatar.png",))
+    listing = "SELECT name FROM storage.objects WHERE bucket_id='avatars' ORDER BY name"
+    assert query(clean, listing, role="authenticated", user=a) == [(f"{a}/avatar.png",)]
+    assert query(clean, listing, role="anon") == []
+
+
 def test_all_old_storage_policies_are_removed(clean):
     uid = user(clean)
     query(clean, "CREATE POLICY owner_writes_any_bucket ON storage.objects FOR INSERT TO authenticated WITH CHECK ((storage.foldername(name))[1]=(SELECT auth.uid())::text)")
     query(clean, runpy.run_path(str(MIGRATION))["STORAGE_SQL"])
-    assert query(clean, "SELECT policyname FROM pg_policies WHERE schemaname='storage' AND tablename='objects' ORDER BY policyname") == [("delete_own_avatar",), ("public_read",), ("update_own_avatar",), ("upload_own_avatar",)]
+    assert query(clean, "SELECT policyname FROM pg_policies WHERE schemaname='storage' AND tablename='objects' ORDER BY policyname") == [("delete_own_avatar",), ("read_own_avatar",), ("update_own_avatar",), ("upload_own_avatar",)]
     with pytest.raises(psycopg2.errors.InsufficientPrivilege):
         query(clean, "INSERT INTO storage.objects(bucket_id,name) VALUES ('documents',%s)", (f"{uid}/evil.pdf",), role="authenticated", user=uid)
 
