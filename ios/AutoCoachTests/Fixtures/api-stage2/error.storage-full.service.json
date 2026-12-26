@@ -1,0 +1,10 @@
+{
+  "status": 403,
+  "body": {
+    "detail": {
+      "error": "storage_full",
+      "scope": "service",
+      "message": "AutoCoach is not taking new uploads right now. Everything you already added still works."
+    }
+  }
+}

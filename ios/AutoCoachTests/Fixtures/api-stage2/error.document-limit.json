@@ -1,0 +1,6 @@
+{
+  "status": 429,
+  "body": {
+    "detail": "Document limit reached (2). Please delete a document or upgrade your plan."
+  }
+}

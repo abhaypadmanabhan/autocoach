@@ -1,0 +1,11 @@
+{
+  "status": 429,
+  "body": {
+    "detail": {
+      "error": "daily_limit_reached",
+      "type": "quiz",
+      "limit": 5,
+      "message": "You've reached your daily quiz limit of 5."
+    }
+  }
+}

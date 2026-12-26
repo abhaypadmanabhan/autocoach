@@ -1,0 +1,11 @@
+{
+  "status": 403,
+  "body": {
+    "detail": {
+      "error": "storage_full",
+      "scope": "user",
+      "limit_bytes": 262144000,
+      "message": "Your storage is full. Everything you already added still works; new uploads are paused."
+    }
+  }
+}

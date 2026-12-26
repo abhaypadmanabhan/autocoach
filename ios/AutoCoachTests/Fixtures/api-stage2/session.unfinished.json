@@ -1,0 +1,44 @@
+{
+  "session_id": "33333333-3333-4333-8333-333333333333",
+  "document_id": "22222222-2222-4222-8222-222222222222",
+  "status": "active",
+  "difficulty": "medium",
+  "total_questions": 3,
+  "answered_questions": 2,
+  "correct_answers": 1,
+  "score_percentage": null,
+  "started_at": "2026-12-25T10:00:00+00:00",
+  "completed_at": null,
+  "questions": [
+    {
+      "question_id": "aaaaaaaa-0000-4000-8000-000000000001",
+      "question_number": 1,
+      "question_type": "text_mcq",
+      "question_text": "Which organelle makes most of a cell's ATP?",
+      "user_answer": "B",
+      "is_correct": true,
+      "correct_answer": "B",
+      "explanation": "Mitochondria carry out oxidative phosphorylation.\n\nSource: Page 4"
+    },
+    {
+      "question_id": "aaaaaaaa-0000-4000-8000-000000000002",
+      "question_number": 2,
+      "question_type": "text_free",
+      "question_text": "Explain why the inner mitochondrial membrane is folded.",
+      "user_answer": "More surface.",
+      "is_correct": null,
+      "correct_answer": null,
+      "explanation": null
+    },
+    {
+      "question_id": "aaaaaaaa-0000-4000-8000-000000000003",
+      "question_number": 3,
+      "question_type": "text_tf",
+      "question_text": "Ribosomes are bounded by a membrane.",
+      "user_answer": null,
+      "is_correct": null,
+      "correct_answer": null,
+      "explanation": null
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "status": 429,
+  "body": {
+    "detail": {
+      "error": "daily_limit_reached",
+      "type": "review",
+      "limit": 5,
+      "message": "You've reached your daily review limit of 5."
+    }
+  }
+}

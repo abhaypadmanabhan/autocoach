@@ -1,0 +1,82 @@
+{
+  "format": "autocoach-export-v1",
+  "exported_at": "2026-12-25T10:00:00+00:00",
+  "user": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "email": "student@example.com",
+    "full_name": "Sam Student",
+    "plan_type": "free",
+    "total_xp": 120,
+    "created_at": "2026-11-01T09:00:00+00:00"
+  },
+  "onboarding": {
+    "goal": "exam",
+    "experience_level": "beginner",
+    "study_frequency": "daily",
+    "learning_topics": [
+      "biology"
+    ]
+  },
+  "documents": [
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "filename": "Lecture 3 – Cells.pdf",
+      "file_type": "pdf",
+      "file_size": 1048576,
+      "status": "ready",
+      "ai_title": "Cell structure",
+      "page_count": 12,
+      "created_at": "2026-12-01T09:00:00+00:00",
+      "concepts": [
+        {
+          "id": "cccccccc-0000-4000-8000-000000000001",
+          "concept_name": "Mitochondria",
+          "concept_description": "Organelles that make ATP.",
+          "importance": "core",
+          "mastery_score": 62.5,
+          "times_tested": 4,
+          "times_correct": 3,
+          "last_tested_at": "2026-12-20T09:00:00+00:00"
+        }
+      ]
+    }
+  ],
+  "sessions": [
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "document_id": "22222222-2222-4222-8222-222222222222",
+      "session_type": "standard",
+      "status": "completed",
+      "difficulty": "medium",
+      "total_questions": 1,
+      "correct_answers": 1,
+      "started_at": "2026-12-20T09:00:00+00:00",
+      "completed_at": "2026-12-20T09:05:00+00:00",
+      "questions": [
+        {
+          "question_number": 1,
+          "question_type": "text_mcq",
+          "question_text": "Which organelle makes most of a cell's ATP?",
+          "options": [
+            "A. Ribosome",
+            "B. Mitochondrion",
+            "C. Golgi",
+            "D. Nucleus"
+          ],
+          "user_answer": "B",
+          "is_correct": true,
+          "correct_answer": "B",
+          "explanation": "Mitochondria carry out oxidative phosphorylation.",
+          "answered_at": "2026-12-20T09:01:00+00:00"
+        }
+      ]
+    }
+  ],
+  "daily_usage": [
+    {
+      "date": "2026-12-20",
+      "quizzes_used": 1,
+      "extra_quizzes": 0
+    }
+  ]
+}

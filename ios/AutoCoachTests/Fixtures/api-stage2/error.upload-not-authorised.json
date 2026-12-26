@@ -1,0 +1,9 @@
+{
+  "status": 403,
+  "body": {
+    "detail": {
+      "error": "upload_not_authorised",
+      "message": "This upload was not started from the app. Please upload the file again."
+    }
+  }
+}
