@@ -1,7 +1,9 @@
 """Real owner isolation and legacy backfill against one disposable loopback Qdrant."""
 from contextlib import contextmanager
 import importlib.util
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 from uuid import uuid4
@@ -15,6 +17,10 @@ from app.core import qdrant
 
 @pytest.fixture(scope='module')
 def vector_server():
+    docker_ready = shutil.which('docker') and subprocess.run(['docker', 'info'], capture_output=True).returncode == 0
+    # Keep missing Docker an error in CI so a green run proves this test ran.
+    if not docker_ready and not os.environ.get('GITHUB_ACTIONS'):
+        pytest.skip('Docker is not running; owner isolation needs a disposable Qdrant')
     name = f'autocoach-doors-qdrant-{uuid4().hex[:10]}'
     subprocess.run(['docker','run','--detach','--rm','--name',name,'--publish','127.0.0.1::6333','qdrant/qdrant'], capture_output=True, check=True)
     try:
