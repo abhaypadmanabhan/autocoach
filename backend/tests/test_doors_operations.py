@@ -57,11 +57,10 @@ def test_backfill_dry_run_does_not_change_indexes_or_payload(monkeypatch, capsys
     path = Path(__file__).resolve().parents[1] / 'scripts/backfill_vector_owner.py'
     spec = importlib.util.spec_from_file_location('doors_backfill_cli',path)
     module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
-    client = Mock()
-    context = Mock()
-    context.__enter__ = Mock(return_value=client)
-    context.__exit__ = Mock(return_value=False)
-    monkeypatch.setattr(qdrant_client,'QdrantClient',Mock(return_value=context))
+    # Shaped like the real client of the pinned version, which cannot be used in a `with` statement.
+    from unittest.mock import create_autospec
+    client = create_autospec(qdrant_client.QdrantClient, instance=True)
+    monkeypatch.setattr(qdrant_client,'QdrantClient',Mock(return_value=client))
     monkeypatch.setattr(app.config,'get_settings',lambda: SimpleNamespace(
         qdrant_url='http://localhost',qdrant_api_key='dummy',qdrant_collection='documents'))
     monkeypatch.setattr(module,'document_owners',lambda: [])
@@ -69,4 +68,5 @@ def test_backfill_dry_run_does_not_change_indexes_or_payload(monkeypatch, capsys
     module.main()
     client.create_payload_index.assert_not_called()
     client.set_payload.assert_not_called()
+    client.close.assert_called_once_with()
     assert capsys.readouterr().out == "{'documents': 0, 'points': 0, 'would_change': 0}\n"
