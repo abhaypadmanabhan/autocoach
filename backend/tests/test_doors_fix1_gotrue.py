@@ -18,12 +18,21 @@ from test_doors_account_data import PgClient, world
 from test_stage2_database import database, query
 
 SECRET='doors-local-gotrue-fixture-secret-32-characters'
+IMAGE='public.ecr.aws/supabase/gotrue:v2.198.0'
 
 
 @pytest.fixture(scope='module')
 def gotrue(database):
     if not shutil.which('docker') or subprocess.run(['docker','info'],capture_output=True).returncode:
         pytest.skip('Local GoTrue proof requires a running Docker daemon')
+    # The image comes from a public registry that refuses pulls when its data limit for the runner's
+    # address is used up (seen twice on CI). That says nothing about this code: skip, loudly.
+    if subprocess.run(['docker','image','inspect',IMAGE],capture_output=True).returncode:
+        pulled=subprocess.run(['docker','pull',IMAGE],capture_output=True,text=True)
+        if pulled.returncode:
+            if 'toomanyrequests' in pulled.stderr:
+                pytest.skip('Local GoTrue proof skipped: the registry refused the image (toomanyrequests)')
+            raise RuntimeError('Could not pull the local auth image')
     port=urlsplit(database).port
     names=subprocess.check_output(['docker','ps','--filter','name=autocoach-db-check-','--format','{{.Names}}'],text=True).split()
     owner=None
@@ -49,7 +58,7 @@ def gotrue(database):
             'GOTRUE_MAILER_AUTOCONFIRM':'true'}
         args=['docker','run','--detach','--rm','--name',name,'--network',network,'--publish','127.0.0.1::9999']
         for key,value in environment.items(): args.extend(['--env',key+'='+value])
-        subprocess.run([*args,'public.ecr.aws/supabase/gotrue:v2.198.0'],capture_output=True,check=True)
+        subprocess.run([*args,IMAGE],capture_output=True,check=True)
         binding=subprocess.check_output(['docker','port',name,'9999/tcp'],text=True).strip()
         url='http://127.0.0.1:'+binding.rsplit(':',1)[1]
         deadline=time.monotonic()+30
